@@ -2565,6 +2565,141 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
+    // =========================================================================
+    // 自動セーブ＆自動復元システム (localStorage)
+    // =========================================================================
+    const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
+
+    function saveLabData() {
+      try {
+        const saveData = {
+          trackWidth: state.trackWidth,
+          surfaceGrip: state.surfaceGrip,
+          carCount: state.carCount,
+          showSensors: state.showSensors,
+          showRacingLine: state.showRacingLine,
+          showGhost: state.showGhost,
+          waypoints: state.waypoints,
+          ai: state.ai,
+          carSpec: state.carSpec,
+          bestLapTime: state.bestLapTime,
+          bestGhostFrames: state.bestGhostFrames,
+          lastLapTime: state.lastLapTime,
+          // 各車両の学習進捗とAIパラメータを保存
+          carsLearning: (state.cars || []).map(c => ({
+            id: c.id,
+            learnProgress: c.learnProgress ?? 0,
+            learnedParams: c.learnedParams ?? null,
+            bestLap: c.bestLap ?? null,
+            lapCount: c.lapCount ?? 0
+          }))
+        };
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(saveData));
+      } catch (e) {
+        console.warn('オートセーブ失敗（容量超過など）:', e);
+      }
+    }
+
+    function loadLabData() {
+      try {
+        const raw = localStorage.getItem(AUTOSAVE_KEY);
+        if (!raw) return;
+        const data = JSON.parse(raw);
+
+        // 各種数値・設定の復元
+        if (typeof data.trackWidth === 'number') state.trackWidth = data.trackWidth;
+        if (typeof data.surfaceGrip === 'number') state.surfaceGrip = data.surfaceGrip;
+        if (typeof data.carCount === 'number') state.carCount = data.carCount;
+        if (typeof data.showSensors === 'boolean') state.showSensors = data.showSensors;
+        if (typeof data.showRacingLine === 'boolean') state.showRacingLine = data.showRacingLine;
+        if (typeof data.showGhost === 'boolean') state.showGhost = data.showGhost;
+        if (data.ai) Object.assign(state.ai, data.ai);
+        if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
+
+        // コースの復元と再構築
+        if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
+          state.waypoints = data.waypoints;
+          if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
+        }
+
+        // ベストラップ・ゴーストの復元
+        if (data.bestLapTime !== undefined) state.bestLapTime = data.bestLapTime;
+        if (Array.isArray(data.bestGhostFrames)) state.bestGhostFrames = data.bestGhostFrames;
+        if (data.lastLapTime !== undefined) state.lastLapTime = data.lastLapTime;
+
+        // UIスライダーと表示値の同期
+        const syncUI = (id, valId, rawVal, fmt) => {
+          const inp = document.getElementById(id);
+          const val = document.getElementById(valId);
+          if (inp) inp.value = rawVal;
+          if (val) val.textContent = fmt(rawVal);
+        };
+
+        syncUI('inp-track-width', 'val-track-width', state.trackWidth, v => `${v}px`);
+        syncUI('inp-surface-grip', 'val-surface-grip', state.surfaceGrip, v => Number(v).toFixed(2));
+        syncUI('inp-learn-rate', 'val-learn-rate', state.ai.learnRate, v => `${Number(v).toFixed(1)}x`);
+        syncUI('inp-opt-iters', 'val-opt-iters', state.ai.optIterations, v => `${Math.round(v)}回`);
+        syncUI('inp-racingline-agg', 'val-racingline-agg', Math.round(state.ai.racingLineAgg * 100), v => `${v}%`);
+        syncUI('inp-pid-p', 'val-pid-p', state.ai.kp, v => Number(v).toFixed(2));
+        syncUI('inp-pid-i', 'val-pid-i', state.ai.ki, v => Number(v).toFixed(3));
+        syncUI('inp-pid-d', 'val-pid-d', state.ai.kd, v => Number(v).toFixed(2));
+        syncUI('inp-ai-speed', 'val-ai-speed', Math.round(state.ai.targetSpeed * 100), v => `${v}%`);
+        syncUI('inp-ai-brake', 'val-ai-brake', state.ai.cornerBrake, v => Number(v).toFixed(2));
+        syncUI('inp-sensor-len', 'val-sensor-len', state.ai.sensorLen, v => `${v}px`);
+        syncUI('inp-sensor-fov', 'val-sensor-fov', state.ai.sensorFov, v => `${v}°`);
+        syncUI('inp-car-maxspeed', 'val-car-maxspeed', state.carSpec.maxSpeed, v => `${v}`);
+        syncUI('inp-car-accel', 'val-car-accel', state.carSpec.accel, v => `${v}`);
+        syncUI('inp-car-grip', 'val-car-grip', state.carSpec.grip, v => Number(v).toFixed(1));
+        syncUI('inp-car-brake', 'val-car-brake', state.carSpec.brake, v => `${v}`);
+
+        const chkGhost = document.getElementById('chk-ghost');
+        if (chkGhost) chkGhost.checked = state.showGhost;
+        if (el.valCarCount) el.valCarCount.textContent = state.carCount;
+
+        // 車両の生成と学習データの復元
+        if (typeof resetCars === 'function') resetCars();
+        if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
+          data.carsLearning.forEach(savedCar => {
+            const target = state.cars.find(c => c.id === savedCar.id);
+            if (target) {
+              if (savedCar.learnProgress !== undefined) target.learnProgress = savedCar.learnProgress;
+              if (savedCar.learnedParams) target.learnedParams = savedCar.learnedParams;
+              if (savedCar.bestLap !== undefined) target.bestLap = savedCar.bestLap;
+              if (savedCar.lapCount !== undefined) target.lapCount = savedCar.lapCount;
+            }
+          });
+        }
+
+        if (typeof renderCarRoster === 'function') renderCarRoster();
+        if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
+        if (typeof updateStatusUI === 'function') updateStatusUI();
+
+        showToast('前回の進行状況を自動復元しました');
+      } catch (e) {
+        console.warn('オートロード失敗:', e);
+      }
+    }
+
+    // 起動時に自動復元を実行し、その後は3秒ごとに自動保存＆画面離脱時にも保存
+    window.addEventListener('load', () => {
+      setTimeout(loadLabData, 100);
+      setInterval(saveLabData, 3000);
+    });
+    window.addEventListener('beforeunload', saveLabData);
+
+    // 右下に「保存データ初期化」ボタンを追加
+    (function addResetSaveButton() {
+      const btn = document.createElement('button');
+      btn.textContent = '保存データ初期化';
+      btn.className = 'fixed bottom-3 right-3 z-50 px-2.5 py-1 rounded bg-slate-800/90 hover:bg-rose-900/90 border border-slate-700 hover:border-rose-500 text-[11px] text-slate-400 hover:text-rose-200 transition shadow-lg';
+      btn.onclick = () => {
+        if (confirm('自動保存されたコース・AI学習データ・記録をすべて消去して初期状態に戻しますか？')) {
+          localStorage.removeItem(AUTOSAVE_KEY);
+          location.reload();
+        }
+      };
+      document.body.appendChild(btn);
+    })();
   </script>
 </body>
 </html>
