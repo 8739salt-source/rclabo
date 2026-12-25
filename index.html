@@ -2566,135 +2566,239 @@
       requestAnimationFrame(loop);
     });
         // =========================================================================
-    // 自動セーブ＆自動復元システム (localStorage) - 修正版
+    // 自動セーブ＆ストレージ保存・読込・初期化システム (localStorage + JSON)
     // =========================================================================
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
 
+    // 現在の全進行状況データをオブジェクトとしてまとめる
+    function createSavePayload() {
+      return {
+        version: 'v13',
+        savedAt: new Date().toISOString(),
+        trackWidth: state.trackWidth,
+        surfaceGrip: state.surfaceGrip,
+        carCount: state.carCount,
+        showSensors: state.showSensors,
+        showRacingLine: state.showRacingLine,
+        showGhost: state.showGhost,
+        waypoints: state.waypoints,
+        ai: state.ai,
+        carSpec: state.carSpec,
+        bestLapTime: state.bestLapTime,
+        bestGhostFrames: state.bestGhostFrames,
+        lastLapTime: state.lastLapTime,
+        carsLearning: (state.cars || []).map(c => ({
+          id: c.id,
+          learnProgress: c.learnProgress ?? 0,
+          learnedParams: c.learnedParams ?? null,
+          bestLap: c.bestLap ?? null,
+          lapCount: c.lapCount ?? 0,
+          sectorBest: c.sectorBest ?? null
+        }))
+      };
+    }
+
+    // データをアプリに復元・反映する共通処理
+    function applySaveData(data, silent = false) {
+      if (!data || typeof data !== 'object') return;
+
+      if (typeof data.trackWidth === 'number') state.trackWidth = data.trackWidth;
+      if (typeof data.surfaceGrip === 'number') state.surfaceGrip = data.surfaceGrip;
+      if (typeof data.carCount === 'number') state.carCount = data.carCount;
+      if (typeof data.showSensors === 'boolean') state.showSensors = data.showSensors;
+      if (typeof data.showRacingLine === 'boolean') state.showRacingLine = data.showRacingLine;
+      if (typeof data.showGhost === 'boolean') state.showGhost = data.showGhost;
+      if (data.ai) Object.assign(state.ai, data.ai);
+      if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
+
+      if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
+        state.waypoints = data.waypoints;
+        if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
+      }
+
+      if (data.bestLapTime !== undefined) state.bestLapTime = data.bestLapTime;
+      if (Array.isArray(data.bestGhostFrames)) state.bestGhostFrames = data.bestGhostFrames;
+      if (data.lastLapTime !== undefined) state.lastLapTime = data.lastLapTime;
+
+      const syncUI = (id, valId, rawVal, fmt) => {
+        const inp = document.getElementById(id);
+        const val = document.getElementById(valId);
+        if (inp) inp.value = rawVal;
+        if (val) val.textContent = fmt(rawVal);
+      };
+
+      syncUI('inp-track-width', 'val-track-width', state.trackWidth, v => `${v}px`);
+      syncUI('inp-surface-grip', 'val-surface-grip', state.surfaceGrip, v => Number(v).toFixed(2));
+      syncUI('inp-learn-rate', 'val-learn-rate', state.ai.learnRate, v => `${Number(v).toFixed(1)}x`);
+      syncUI('inp-opt-iters', 'val-opt-iters', state.ai.optIterations, v => `${Math.round(v)}回`);
+      syncUI('inp-racingline-agg', 'val-racingline-agg', Math.round(state.ai.racingLineAgg * 100), v => `${v}%`);
+      syncUI('inp-pid-p', 'val-pid-p', state.ai.kp, v => Number(v).toFixed(2));
+      syncUI('inp-pid-i', 'val-pid-i', state.ai.ki, v => Number(v).toFixed(3));
+      syncUI('inp-pid-d', 'val-pid-d', state.ai.kd, v => Number(v).toFixed(2));
+      syncUI('inp-ai-speed', 'val-ai-speed', Math.round(state.ai.targetSpeed * 100), v => `${v}%`);
+      syncUI('inp-ai-brake', 'val-ai-brake', state.ai.cornerBrake, v => Number(v).toFixed(2));
+      syncUI('inp-sensor-len', 'val-sensor-len', state.ai.sensorLen, v => `${v}px`);
+      syncUI('inp-sensor-fov', 'val-sensor-fov', state.ai.sensorFov, v => `${v}°`);
+      syncUI('inp-car-maxspeed', 'val-car-maxspeed', state.carSpec.maxSpeed, v => `${v}`);
+      syncUI('inp-car-accel', 'val-car-accel', state.carSpec.accel, v => `${v}`);
+      syncUI('inp-car-grip', 'val-car-grip', state.carSpec.grip, v => Number(v).toFixed(1));
+      syncUI('inp-car-brake', 'val-car-brake', state.carSpec.brake, v => `${v}`);
+
+      const chkGhost = document.getElementById('chk-ghost');
+      if (chkGhost) chkGhost.checked = state.showGhost;
+      if (el.valCarCount) el.valCarCount.textContent = state.carCount;
+
+      if (typeof resetCars === 'function') resetCars();
+      if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
+        data.carsLearning.forEach(savedCar => {
+          const target = state.cars.find(c => c.id === savedCar.id);
+          if (target) {
+            Object.assign(target, savedCar);
+          }
+        });
+      }
+
+      if (typeof renderCarRoster === 'function') renderCarRoster();
+      if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
+      if (typeof updateStatusUI === 'function') updateStatusUI();
+
+      if (!silent) showToast('進行状況を復元しました');
+    }
+
+    // ブラウザへの自動セーブ
     function saveLabData() {
       try {
-        const saveData = {
-          trackWidth: state.trackWidth,
-          surfaceGrip: state.surfaceGrip,
-          carCount: state.carCount,
-          showSensors: state.showSensors,
-          showRacingLine: state.showRacingLine,
-          showGhost: state.showGhost,
-          waypoints: state.waypoints,
-          ai: state.ai,
-          carSpec: state.carSpec,
-          bestLapTime: state.bestLapTime,
-          bestGhostFrames: state.bestGhostFrames,
-          lastLapTime: state.lastLapTime,
-          carsLearning: (state.cars || []).map(c => ({
-            id: c.id,
-            learnProgress: c.learnProgress ?? 0,
-            learnedParams: c.learnedParams ?? null,
-            bestLap: c.bestLap ?? null,
-            lapCount: c.lapCount ?? 0,
-            sectorBest: c.sectorBest ?? null
-          }))
-        };
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(saveData));
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createSavePayload()));
       } catch (e) {
         console.warn('オートセーブ失敗:', e);
       }
     }
 
+    // ブラウザからの自動ロード
     function loadLabData() {
       try {
         const raw = localStorage.getItem(AUTOSAVE_KEY);
         if (!raw) return;
-        const data = JSON.parse(raw);
-
-        if (typeof data.trackWidth === 'number') state.trackWidth = data.trackWidth;
-        if (typeof data.surfaceGrip === 'number') state.surfaceGrip = data.surfaceGrip;
-        if (typeof data.carCount === 'number') state.carCount = data.carCount;
-        if (typeof data.showSensors === 'boolean') state.showSensors = data.showSensors;
-        if (typeof data.showRacingLine === 'boolean') state.showRacingLine = data.showRacingLine;
-        if (typeof data.showGhost === 'boolean') state.showGhost = data.showGhost;
-        if (data.ai) Object.assign(state.ai, data.ai);
-        if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
-
-        if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
-          state.waypoints = data.waypoints;
-          if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
-        }
-
-        if (data.bestLapTime !== undefined) state.bestLapTime = data.bestLapTime;
-        if (Array.isArray(data.bestGhostFrames)) state.bestGhostFrames = data.bestGhostFrames;
-        if (data.lastLapTime !== undefined) state.lastLapTime = data.lastLapTime;
-
-        const syncUI = (id, valId, rawVal, fmt) => {
-          const inp = document.getElementById(id);
-          const val = document.getElementById(valId);
-          if (inp) inp.value = rawVal;
-          if (val) val.textContent = fmt(rawVal);
-        };
-
-        syncUI('inp-track-width', 'val-track-width', state.trackWidth, v => `${v}px`);
-        syncUI('inp-surface-grip', 'val-surface-grip', state.surfaceGrip, v => Number(v).toFixed(2));
-        syncUI('inp-learn-rate', 'val-learn-rate', state.ai.learnRate, v => `${Number(v).toFixed(1)}x`);
-        syncUI('inp-opt-iters', 'val-opt-iters', state.ai.optIterations, v => `${Math.round(v)}回`);
-        syncUI('inp-racingline-agg', 'val-racingline-agg', Math.round(state.ai.racingLineAgg * 100), v => `${v}%`);
-        syncUI('inp-pid-p', 'val-pid-p', state.ai.kp, v => Number(v).toFixed(2));
-        syncUI('inp-pid-i', 'val-pid-i', state.ai.ki, v => Number(v).toFixed(3));
-        syncUI('inp-pid-d', 'val-pid-d', state.ai.kd, v => Number(v).toFixed(2));
-        syncUI('inp-ai-speed', 'val-ai-speed', Math.round(state.ai.targetSpeed * 100), v => `${v}%`);
-        syncUI('inp-ai-brake', 'val-ai-brake', state.ai.cornerBrake, v => Number(v).toFixed(2));
-        syncUI('inp-sensor-len', 'val-sensor-len', state.ai.sensorLen, v => `${v}px`);
-        syncUI('inp-sensor-fov', 'val-sensor-fov', state.ai.sensorFov, v => `${v}°`);
-        syncUI('inp-car-maxspeed', 'val-car-maxspeed', state.carSpec.maxSpeed, v => `${v}`);
-        syncUI('inp-car-accel', 'val-car-accel', state.carSpec.accel, v => `${v}`);
-        syncUI('inp-car-grip', 'val-car-grip', state.carSpec.grip, v => Number(v).toFixed(1));
-        syncUI('inp-car-brake', 'val-car-brake', state.carSpec.brake, v => `${v}`);
-
-        const chkGhost = document.getElementById('chk-ghost');
-        if (chkGhost) chkGhost.checked = state.showGhost;
-        if (el.valCarCount) el.valCarCount.textContent = state.carCount;
-
-        if (typeof resetCars === 'function') resetCars();
-        if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
-          data.carsLearning.forEach(savedCar => {
-            const target = state.cars.find(c => c.id === savedCar.id);
-            if (target) {
-              Object.assign(target, savedCar);
-            }
-          });
-        }
-
-        if (typeof renderCarRoster === 'function') renderCarRoster();
-        if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
-        if (typeof updateStatusUI === 'function') updateStatusUI();
-
-        showToast('前回の進行状況を自動復元しました');
+        applySaveData(JSON.parse(raw), false);
       } catch (e) {
         console.warn('オートロード失敗:', e);
       }
     }
 
-    // 起動後少し待ってから復元（初期コース生成の後に上書きするため）
+    // スマホ・PCのストレージへJSONファイルとして保存
+    function exportDataToStorage() {
+      try {
+        const payload = createSavePayload();
+        const jsonStr = JSON.stringify(payload, null, 2);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+        const filename = `rc_lab_save_${timestamp}.json`;
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        saveLabData();
+        showToast(`ストレージに保存しました (${filename})`);
+      } catch (e) {
+        console.error('ファイル保存エラー:', e);
+        showToast('データの保存に失敗しました');
+      }
+    }
+
+    // スマホ・PCのストレージからJSONファイルを選択して読み込み
+    function importDataFromStorage(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          applySaveData(parsed, true);
+          saveLabData();
+          showToast('ストレージからデータを読み込みました');
+        } catch (err) {
+          console.error('ファイル読込エラー:', err);
+          alert('ファイルの読み込みに失敗しました。正しいセーブデータ(.json)を選択してください。');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // 起動後少し待ってから自動復元＆定期オートセーブ開始
     setTimeout(() => {
       loadLabData();
       setInterval(saveLabData, 2000);
     }, 300);
     window.addEventListener('beforeunload', saveLabData);
 
-    // トップヘッダーの「リセットボタン」の横に「データ初期化」ボタンを追加
-    (function addHeaderResetButton() {
-      const restartBtn = document.getElementById('btn-restart');
-      if (!restartBtn || !restartBtn.parentElement) return;
-      const btn = document.createElement('button');
-      btn.innerHTML = '<i class="fa-solid fa-trash-can"></i><span class="hidden sm:inline ml-1">データ初期化</span>';
-      btn.title = '自動保存された進行状況をすべて消去して初期化';
-      btn.className = 'px-2 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-800 border border-rose-800/70 text-rose-300 hover:text-white text-xs font-semibold transition flex items-center';
-      btn.onclick = () => {
+    // トップヘッダー中央付近（モード切替タブの隣）に「保存」「読込」「初期化」ボタンを配置
+    (function addCenterDataButtons() {
+      const modeDesignBtn = document.getElementById('btn-mode-design');
+      if (!modeDesignBtn || !modeDesignBtn.parentElement) return;
+
+      const modeTabGroup = modeDesignBtn.parentElement;
+      const header = modeTabGroup.parentElement;
+
+      // モード切替タブとデータ操作ボタングループを中央エリアにまとめる
+      const centerWrapper = document.createElement('div');
+      centerWrapper.className = 'flex items-center gap-1.5 sm:gap-2';
+      header.insertBefore(centerWrapper, modeTabGroup);
+      centerWrapper.appendChild(modeTabGroup);
+
+      // データ操作用ボタングループ（保存・読込・初期化）
+      const dataGroup = document.createElement('div');
+      dataGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
+
+      // 1. ストレージ保存ボタン
+      const btnSave = document.createElement('button');
+      btnSave.innerHTML = '<i class="fa-solid fa-download"></i><span class="hidden md:inline ml-1">保存</span>';
+      btnSave.title = 'スマホやPCのストレージにセーブデータを保存';
+      btnSave.className = 'px-2.5 py-1.5 rounded-md bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold transition flex items-center shadow';
+      btnSave.onclick = exportDataToStorage;
+
+      // 2. ストレージ読込ボタン（＋隠しfile input）
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = '.json,application/json';
+      fileInput.className = 'hidden';
+      fileInput.onchange = (e) => {
+        if (e.target.files && e.target.files[0]) {
+          importDataFromStorage(e.target.files[0]);
+          fileInput.value = '';
+        }
+      };
+
+      const btnLoad = document.createElement('button');
+      btnLoad.innerHTML = '<i class="fa-solid fa-folder-open"></i><span class="hidden md:inline ml-1">読込</span>';
+      btnLoad.title = 'スマホやPCのストレージからセーブデータを読み込み';
+      btnLoad.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center';
+      btnLoad.onclick = () => fileInput.click();
+
+      // 3. データ初期化ボタン
+      const btnReset = document.createElement('button');
+      btnReset.innerHTML = '<i class="fa-solid fa-trash-can"></i><span class="hidden md:inline ml-1">初期化</span>';
+      btnReset.title = '自動保存されたデータをすべて消去して初期状態に戻す';
+      btnReset.className = 'px-2.5 py-1.5 rounded-md bg-rose-950/90 hover:bg-rose-700 text-rose-300 hover:text-white text-xs font-semibold transition flex items-center';
+      btnReset.onclick = () => {
         if (confirm('自動保存されたコース・AI学習データ・記録をすべて消去して初期状態に戻しますか？')) {
           localStorage.removeItem(AUTOSAVE_KEY);
           location.reload();
         }
       };
-      restartBtn.parentElement.insertBefore(btn, restartBtn.nextSibling);
-    })();
+
+      dataGroup.appendChild(btnSave);
+      dataGroup.appendChild(btnLoad);
+      dataGroup.appendChild(btnReset);
+      dataGroup.appendChild(fileInput);
+
   </script>
 </body>
 </html>
