@@ -1,0 +1,2570 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RCサーキット＆AIラボ v13 - 精密減速＆ヘルプ付き学習型AI</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #090d16;
+      color: #e2e8f0;
+      overflow: hidden;
+    }
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1e293b;
+      height: 6px;
+      border-radius: 3px;
+      outline: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #06b6d4;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(6, 182, 212, 0.7);
+      transition: transform 0.1s;
+    }
+    input[type=range]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    .canvas-container {
+      position: relative;
+      background: radial-gradient(circle at center, #111827 0%, #070a12 100%);
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(51, 65, 85, 0.6);
+    }
+    .neon-cyan { text-shadow: 0 0 10px rgba(6, 182, 212, 0.6); }
+    .neon-emerald { text-shadow: 0 0 10px rgba(16, 185, 129, 0.6); }
+    /* 押している間表示する ? ヘルプボタン */
+    .help-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+      color: #67e8f9;
+      background: rgba(6, 182, 212, 0.16);
+      border: 1px solid rgba(6, 182, 212, 0.45);
+      cursor: pointer;
+      flex-shrink: 0;
+      touch-action: none;
+      transition: background 0.12s, transform 0.1s, box-shadow 0.12s;
+    }
+    .help-btn:hover {
+      background: rgba(6, 182, 212, 0.28);
+      color: #cffafe;
+    }
+    .help-btn:active,
+    .help-btn.is-active {
+      background: #06b6d4;
+      color: #020617;
+      transform: scale(1.08);
+      box-shadow: 0 0 10px rgba(6, 182, 212, 0.75);
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
+
+  <!-- トップヘッダー -->
+  <header class="h-14 shrink-0 bg-slate-900/95 border-b border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-cyan-500 to-sky-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+        <i class="fa-solid fa-gauge-high text-white text-sm"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white leading-none">
+            RCサーキット＆AIラボ
+          </h1>
+          <span class="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/40 text-[10px] font-mono-tech font-bold text-cyan-300 leading-none">v13</span>
+        </div>
+        <p class="text-[10px] text-cyan-400 font-mono-tech mt-0.5 hidden sm:block">PRECISION BRAKING (0.00–0.30) &amp; HOLD-TO-HELP TELEMETRY</p>
+      </div>
+    </div>
+
+    <!-- モード切替タブ -->
+    <div class="flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800">
+      <button id="btn-mode-design" class="px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 bg-cyan-600 text-white shadow">
+        <i class="fa-solid fa-pen-nib"></i>
+        <span>デザイン</span>
+      </button>
+      <button id="btn-mode-sim" class="px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white">
+        <i class="fa-solid fa-car-side"></i>
+        <span>走行シミュ</span>
+      </button>
+    </div>
+
+    <!-- シミュレーションコントロール -->
+    <div class="flex items-center gap-1.5">
+      <button id="btn-play-pause" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1" title="再生 / 一時停止">
+        <i class="fa-solid fa-play" id="icon-play-pause"></i>
+        <span class="hidden md:inline" id="text-play-pause">走行</span>
+      </button>
+      <button id="btn-speed" class="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-400 text-xs font-mono-tech font-bold transition" title="シミュレーション速度">
+        1x
+      </button>
+      <button id="btn-restart" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs transition" title="スタート位置へリセット">
+        <i class="fa-solid fa-rotate-left"></i>
+      </button>
+      <button id="btn-toggle-sidebar" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs lg:hidden" title="パネル切替">
+        <i class="fa-solid fa-sliders"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <div class="flex-1 flex overflow-hidden relative">
+
+    <!-- 左/中央：キャンバスエリア -->
+    <main class="flex-1 flex flex-col relative canvas-container">
+      <canvas id="simCanvas"></canvas>
+
+      <!-- 左上オーバーレイ：テレメトリ（走行モード時） -->
+      <div id="hud-telemetry-wrapper" class="hidden absolute top-3 left-3 flex flex-col items-start gap-1.5 z-10">
+        <button id="btn-toggle-telemetry" class="glass-panel hover:bg-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-cyan-400 border-cyan-500/40 shadow-lg flex items-center gap-1.5 transition">
+          <i id="icon-toggle-telemetry" class="fa-solid fa-eye-slash"></i>
+          <span id="text-toggle-telemetry">データを隠す</span>
+        </button>
+
+        <div id="hud-telemetry" class="glass-panel rounded-xl p-3 w-56 sm:w-64 pointer-events-none shadow-2xl transition-all duration-200">
+          <div class="flex items-center justify-between border-b border-slate-700/70 pb-1.5 mb-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">TELEMETRY (#1)</span>
+            <div class="flex items-center gap-1.5">
+              <span id="hud-lap-status" class="text-[9px] font-mono-tech font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">VALID</span>
+              <span id="hud-lap" class="text-xs font-mono-tech font-bold text-cyan-400">LAP 1</span>
+            </div>
+          </div>
+
+          <div class="space-y-1 text-xs font-mono-tech mb-2">
+            <div class="flex justify-between">
+              <span class="text-slate-400">現在</span>
+              <span id="hud-time-current" class="text-white font-bold">00:00.00</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-400">前回</span>
+              <span id="hud-time-last" class="text-slate-300">--:--.--</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-emerald-400">ベスト</span>
+              <span id="hud-time-best" class="text-emerald-400 font-bold neon-emerald">--:--.--</span>
+            </div>
+          </div>
+
+          <!-- 学習進捗バー -->
+          <div class="bg-slate-950/70 rounded-lg px-2.5 py-1.5 mb-2 border border-purple-500/30">
+            <div class="flex justify-between items-center text-[10px] font-mono-tech mb-1">
+              <span class="text-purple-300 font-semibold"><i class="fa-solid fa-brain mr-1"></i>コース学習度</span>
+              <span id="hud-learn-pct" class="text-purple-300 font-bold">0% (0周)</span>
+            </div>
+            <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div id="hud-bar-learn" class="h-full bg-gradient-to-r from-purple-500 via-cyan-400 to-emerald-400 transition-all duration-150" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div class="flex items-baseline justify-between bg-slate-950/70 rounded-lg px-2.5 py-1.5 mb-2 border border-slate-800">
+            <span class="text-[10px] text-slate-400">SPEED</span>
+            <div class="font-mono-tech">
+              <span id="hud-speed" class="text-xl font-bold text-white neon-cyan">0</span>
+              <span class="text-[10px] text-slate-400 ml-0.5">km/h</span>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 text-[10px] font-mono-tech">
+            <div>
+              <div class="flex justify-between text-slate-400 mb-0.5">
+                <span>THROTTLE</span><span id="hud-val-throttle">0%</span>
+              </div>
+              <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div id="hud-bar-throttle" class="h-full bg-emerald-400 transition-all duration-75" style="width:0%"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-400 mb-0.5">
+                <span>BRAKE</span><span id="hud-val-brake">0%</span>
+              </div>
+              <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div id="hud-bar-brake" class="h-full bg-rose-500 transition-all duration-75" style="width:0%"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-400 mb-0.5">
+                <span>STEERING</span><span id="hud-val-steer">0°</span>
+              </div>
+              <div class="h-1.5 bg-slate-800 rounded-full relative overflow-hidden">
+                <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-slate-500 z-10"></div>
+                <div id="hud-bar-steer" class="absolute top-0 bottom-0 bg-cyan-400 transition-all duration-75" style="left:50%; width:0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- レース状況ステータスバッジ -->
+          <div id="hud-status-badges" class="flex flex-wrap gap-1 mt-2">
+            <span id="badge-shortcut" class="hidden px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-500/60 text-[9px] font-bold text-amber-300">
+              <i class="fa-solid fa-ban mr-0.5"></i>SC検知
+            </span>
+            <span id="badge-offtrack" class="hidden px-1.5 py-0.5 rounded bg-rose-500/25 border border-rose-500/60 text-[9px] font-bold text-rose-300">
+              <i class="fa-solid fa-triangle-exclamation mr-0.5"></i>コース外減速
+            </span>
+            <span id="badge-learning" class="hidden px-1.5 py-0.5 rounded bg-purple-500/20 border border-purple-500/40 text-[9px] font-bold text-purple-300">
+              <i class="fa-solid fa-graduation-cap mr-0.5"></i>学習中
+            </span>
+            <span id="badge-battle" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[9px] font-bold text-amber-300">
+              <i class="fa-solid fa-arrows-left-right mr-0.5"></i>並走バトル
+            </span>
+            <span id="badge-slip" class="hidden px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-[9px] font-bold text-sky-300">
+              <i class="fa-solid fa-wind mr-0.5"></i>追走/スリップ
+            </span>
+            <span id="badge-clean" class="hidden px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-[9px] font-bold text-emerald-300">
+              <i class="fa-solid fa-check mr-0.5"></i>クリーンエア
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- デザインモード時のヒント -->
+      <div id="hud-design-hint" class="absolute top-3 left-3 right-3 sm:right-auto flex flex-wrap items-center gap-2 z-10">
+        <div class="glass-panel rounded-xl px-3 py-2 text-xs text-slate-200 shadow-lg flex items-center gap-2 pointer-events-none">
+          <i class="fa-solid fa-circle-info text-cyan-400"></i>
+          <span>
+            <strong>移動:</strong> ドラッグ / <strong>挿入:</strong> ラインクリック / <strong>追加:</strong> 空白 / <strong>削除:</strong> 右クリック
+          </span>
+        </div>
+      </div>
+
+      <!-- 理想ライン凡例（左下） -->
+      <div id="hud-line-legend" class="glass-panel rounded-lg px-2.5 py-1.5 absolute bottom-3 left-3 flex items-center gap-2.5 text-[10px] font-mono-tech text-slate-300 z-10 pointer-events-none">
+        <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-white/30 inline-block"></span>中央</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-1 rounded-full bg-emerald-400 inline-block"></span>全開</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-1 rounded-full bg-amber-400 inline-block"></span>旋回</span>
+        <span class="flex items-center gap-1"><span class="w-3 h-1 rounded-full bg-rose-500 inline-block"></span>減速</span>
+        <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-yellow-400 inline-block"></span>Apex</span>
+      </div>
+
+      <!-- トースト通知 -->
+      <div id="toast" class="hidden absolute bottom-12 left-1/2 -translate-x-1/2 glass-panel border-cyan-500/50 rounded-full px-4 py-1.5 text-xs font-semibold text-white shadow-xl z-30 transition-opacity">
+        メッセージ
+      </div>
+
+      <!-- キャンバス右下の表示切替 -->
+      <div class="absolute bottom-3 right-3 flex items-center gap-1.5 z-10">
+        <button id="btn-toggle-sensors" class="px-2.5 py-1.5 rounded-lg glass-panel text-[11px] font-semibold text-cyan-400 border-cyan-500/40 hover:bg-slate-800 transition flex items-center gap-1.5" title="距離センサー表示切替">
+          <i class="fa-solid fa-bullseye"></i>
+          <span>センサー</span>
+        </button>
+        <button id="btn-toggle-racingline" class="px-2.5 py-1.5 rounded-lg glass-panel text-[11px] font-semibold text-amber-300 border-amber-500/40 hover:bg-slate-800 transition flex items-center gap-1.5" title="理想ライン表示切替">
+          <i class="fa-solid fa-route"></i>
+          <span>理想ライン</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- 右側：操作＆チューニングサイドバー -->
+    <aside id="sidebar" class="w-72 sm:w-80 shrink-0 bg-slate-900 border-l border-slate-800 flex flex-col overflow-hidden z-20 absolute lg:static right-0 top-0 bottom-0 transition-transform duration-200 translate-x-0">
+
+      <!-- サイドバー内タブ -->
+      <div class="flex border-b border-slate-800 shrink-0 bg-slate-950/60">
+        <button data-tab="course" class="sidebar-tab flex-1 py-2.5 text-xs font-semibold border-b-2 border-cyan-500 text-cyan-400">
+          <i class="fa-solid fa-road mr-1"></i>コース
+        </button>
+        <button data-tab="ai" class="sidebar-tab flex-1 py-2.5 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200">
+          <i class="fa-solid fa-microchip mr-1"></i>AI制御
+        </button>
+        <button data-tab="car" class="sidebar-tab flex-1 py-2.5 text-xs font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200">
+          <i class="fa-solid fa-gears mr-1"></i>車両/台数
+        </button>
+      </div>
+
+      <!-- スクロール可能なコンテンツ -->
+      <div class="flex-1 overflow-y-auto p-3.5 space-y-4">
+
+        <!-- タブ1: コース設定 -->
+        <div id="tab-course" class="tab-content space-y-4">
+          <div>
+            <div class="flex items-center gap-1.5 mb-2">
+              <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400">プリセットコース</label>
+              <button type="button" class="help-btn" data-help-title="プリセットコース" data-help="あらかじめ用意されたレイアウト（オーバル、テクニカルS字、ヘアピン複合、8の字）を一発で読み込みます。現在のベストラップやゴーストはリセットされます。" aria-label="プリセットコースの説明">?</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button data-preset="oval" class="preset-btn px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-left transition">
+                <i class="fa-regular fa-circle text-cyan-400 mr-1.5"></i>オーバル
+              </button>
+              <button data-preset="scurve" class="preset-btn px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-left transition">
+                <i class="fa-solid fa-wave-square text-emerald-400 mr-1.5"></i>テクニカルS字
+              </button>
+              <button data-preset="hairpin" class="preset-btn px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-left transition">
+                <i class="fa-solid fa-turn-down text-amber-400 mr-1.5"></i>ヘアピン複合
+              </button>
+              <button data-preset="figure8" class="preset-btn px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-left transition">
+                <i class="fa-solid fa-infinity text-purple-400 mr-1.5"></i>8の字テクニカル
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-3 pt-2 border-t border-slate-800">
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  コース幅
+                  <button type="button" class="help-btn" data-help-title="コース幅" data-help="路面の横幅（px）を変更します。広くすると並走・追い越しや大外→インの理想ラインが取りやすくなり、狭くすると少しのはみ出しでもコース外減速になりやすくなります。" aria-label="コース幅の説明">?</button>
+                </span>
+                <span id="val-track-width" class="font-mono-tech text-cyan-400">96px</span>
+              </div>
+              <input id="inp-track-width" type="range" min="58" max="160" value="96" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  路面グリップ係数 (摩擦)
+                  <button type="button" class="help-btn" data-help-title="路面グリップ係数 (摩擦)" data-help="路面の滑りにくさです。上げるとハイグリップになりコーナーで横滑りしにくく、下げるとウェット／氷路面のようにドリフトや膨らみが発生しやすくなります。" aria-label="路面グリップ係数の説明">?</button>
+                </span>
+                <span id="val-surface-grip" class="font-mono-tech text-cyan-400">1.00</span>
+              </div>
+              <input id="inp-surface-grip" type="range" min="0.4" max="1.6" step="0.05" value="1.0" class="w-full" />
+              <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>ウェット/氷</span><span>ドライ標準</span><span>ハイグリップ</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800 space-y-2">
+            <div class="flex items-center gap-1.5">
+              <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400">コーナー編集</label>
+              <button type="button" class="help-btn" data-help-title="コーナー編集" data-help="ウェイポイント（コーナーの制御点）を追加・削除・元に戻す・全消去します。デザインモード中はキャンバス上でドラッグ移動やラインクリック挿入もできます。" aria-label="コーナー編集の説明">?</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button id="btn-add-corner" class="px-2.5 py-2 rounded-lg bg-cyan-900/60 hover:bg-cyan-800/70 border border-cyan-700/60 text-cyan-200 text-xs font-medium transition flex items-center justify-center gap-1">
+                <i class="fa-solid fa-plus"></i>コーナー追加
+              </button>
+              <button id="btn-remove-corner" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center justify-center gap-1">
+                <i class="fa-solid fa-minus"></i>最後を削除
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button id="btn-undo" class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium transition flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-rotate-left"></i>元に戻す
+              </button>
+              <button id="btn-clear-course" class="px-2.5 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800/60 text-rose-300 text-xs font-medium transition flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-trash-can"></i>リセット
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/60 rounded-lg p-2.5 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+            <p class="font-semibold text-cyan-300"><i class="fa-solid fa-circle-question mr-1"></i>v13 の進化点</p>
+            <p>・<strong>コーナー減速強度</strong>を <strong>0.00〜0.30（0.01刻み）</strong> で精密調整可能にしました。</p>
+            <p>・右パネルの各項目横に <strong>? マーク</strong> を追加。<strong>押している間だけ</strong>効果と変化の解説ポップオーバーが表示されます。</p>
+            <p>・v12までの<strong>コース外減速（壁なし）</strong>と<strong>8セクターSC検知（Invalid/NC）</strong>はすべて維持しています。</p>
+          </div>
+        </div>
+
+        <!-- タブ2: AI制御 -->
+        <div id="tab-ai" class="tab-content hidden space-y-3.5">
+          <!-- 周回ベースのコース学習AI -->
+          <div class="space-y-2.5 bg-purple-950/25 border border-purple-500/30 rounded-lg p-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
+                <i class="fa-solid fa-brain"></i>周回ベース学習AI
+              </h3>
+              <span id="val-avg-learn" class="text-[10px] font-mono-tech font-bold text-purple-300">平均 0%</span>
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-200">
+                  学習速度
+                  <button type="button" class="help-btn" data-help-title="学習速度" data-help="周回ごとに各区間の自信度（学習度%）が上がる速さです。高くすると素早く理想ラインと攻め方を習得し、低くすると少しずつ安定して学習します。" aria-label="学習速度の説明">?</button>
+                </span>
+                <span id="val-learn-rate" class="font-mono-tech text-purple-300 font-bold">1.0x</span>
+              </div>
+              <input id="inp-learn-rate" type="range" min="0.4" max="3.0" step="0.2" value="1.0" class="w-full" />
+              <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>0.4x じっくり</span><span>3.0x 高速学習</span>
+              </div>
+            </div>
+            <button id="btn-reset-learning" class="w-full py-1.5 rounded-lg bg-purple-900/50 hover:bg-purple-800/70 border border-purple-500/40 text-purple-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-rotate-left"></i>学習をリセット
+            </button>
+          </div>
+
+          <!-- フル幅グローバル最適レーシングライン制御 -->
+          <div class="space-y-2.5 bg-emerald-950/20 border border-emerald-500/30 rounded-lg p-2.5">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-route"></i>俯瞰最適ライン (String-Pulling)
+            </h3>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-200">
+                  最適化度（俯瞰スムージング）
+                  <button type="button" class="help-btn" data-help-title="最適化度（俯瞰スムージング）" data-help="理想ラインを滑らかにする計算回数です。回数を上げるほどコース幅全体を使ったより自然なアウト・イン・アウトの最小曲率ラインになります。" aria-label="最適化度の説明">?</button>
+                </span>
+                <span id="val-opt-iters" class="font-mono-tech text-emerald-300 font-bold">240回</span>
+              </div>
+              <input id="inp-opt-iters" type="range" min="20" max="320" step="10" value="240" class="w-full" />
+              <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>20回 軽め</span><span>320回 フル俯瞰</span>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-200">
+                  レーシングライン強度
+                  <button type="button" class="help-btn" data-help-title="レーシングライン強度" data-help="0%でコース中央を走り、100%に近づけるほど計算した理想ライン（大外〜イン〜立ち上がり）へ積極的に寄せて走ります。" aria-label="レーシングライン強度の説明">?</button>
+                </span>
+                <span id="val-racingline-agg" class="font-mono-tech text-amber-300 font-bold">100%</span>
+              </div>
+              <input id="inp-racingline-agg" type="range" min="0" max="100" step="5" value="100" class="w-full" />
+              <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>0% センターライン</span><span>100% フル幅最適</span>
+              </div>
+            </div>
+            <label class="flex items-center justify-between pt-1 cursor-pointer">
+              <span class="flex items-center gap-1.5 text-xs text-slate-200">
+                理想ラインを表示
+                <button type="button" class="help-btn" data-help-title="理想ラインを表示" data-help="計算された最適ラインを速度ヒートマップ（緑＝全開、黄＝旋回、赤＝減速）と黄色いApexマーカーでコース上に表示／非表示にします。" aria-label="理想ラインを表示の説明">?</button>
+              </span>
+              <input id="chk-show-racingline" type="checkbox" checked class="w-4 h-4 accent-emerald-400" />
+            </label>
+          </div>
+
+          <div class="space-y-2.5 pt-1 border-t border-slate-800">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-cyan-400">PID ステアリング制御</h3>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  Pゲイン (比例 / 反応鋭さ)
+                  <button type="button" class="help-btn" data-help-title="Pゲイン (比例)" data-help="目標ラインとのズレに対してどれだけ大きくハンドルを切るかを決めます。上げると反応が鋭くなり、上げすぎると左右にふらつきます。" aria-label="Pゲインの説明">?</button>
+                </span>
+                <span id="val-pid-p" class="font-mono-tech text-cyan-400">1.50</span>
+              </div>
+              <input id="inp-pid-p" type="range" min="0.2" max="3.5" step="0.05" value="1.50" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  Iゲイン (積分 / 補正蓄積)
+                  <button type="button" class="help-btn" data-help-title="Iゲイン (積分)" data-help="長いカーブで残るわずかなズレを時間とともに蓄積して補正します。上げすぎるとコーナー出口で膨らみやすくなるため小さめが基本です。" aria-label="Iゲインの説明">?</button>
+                </span>
+                <span id="val-pid-i" class="font-mono-tech text-cyan-400">0.02</span>
+              </div>
+              <input id="inp-pid-i" type="range" min="0" max="0.2" step="0.005" value="0.02" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  Dゲイン (微分 / ふらつき抑制)
+                  <button type="button" class="help-btn" data-help-title="Dゲイン (微分)" data-help="ズレの変化スピードを見てハンドルにブレーキをかける項目です。上げると蛇行やふらつきが収まりますが、高すぎると切り込みが鈍くなります。" aria-label="Dゲインの説明">?</button>
+                </span>
+                <span id="val-pid-d" class="font-mono-tech text-cyan-400">0.38</span>
+              </div>
+              <input id="inp-pid-d" type="range" min="0" max="1.5" step="0.02" value="0.38" class="w-full" />
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-2 border-t border-slate-800">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">速度・先読みブレーキング制御</h3>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  目標巡航速度
+                  <button type="button" class="help-btn" data-help-title="目標巡航速度" data-help="ストレートでの最高速度に対する割合です。100%に近づけると速くなりますが、コーナー進入でのブレーキングや操縦がシビアになります。" aria-label="目標巡航速度の説明">?</button>
+                </span>
+                <span id="val-ai-speed" class="font-mono-tech text-emerald-400">84%</span>
+              </div>
+              <input id="inp-ai-speed" type="range" min="30" max="100" step="1" value="84" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  コーナー減速強度
+                  <button type="button" class="help-btn" data-help-title="コーナー減速強度 (0.00〜0.30)" data-help="カーブ手前の曲率に応じてどれだけ減速するかを0.01刻みで微調整します。0.00でほぼ全開のまま突っ込み、0.30に近いほど大きく手前から減速して安定して曲がります。" aria-label="コーナー減速強度の説明">?</button>
+                </span>
+                <span id="val-ai-brake" class="font-mono-tech text-emerald-400">0.15</span>
+              </div>
+              <input id="inp-ai-brake" type="range" min="0" max="0.30" step="0.01" value="0.15" class="w-full" />
+              <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+                <span>0.00 全開攻め</span><span>0.15 標準</span><span>0.30 しっかり減速</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-2 border-t border-slate-800">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-amber-400">センサー設定</h3>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  検知距離 (レンジ)
+                  <button type="button" class="help-btn" data-help-title="検知距離 (レンジ)" data-help="AIが前方や左右のコース端をどれだけ遠くまで見るか（px）です。長くすると早めに減速・回避を始め、短くするとギリギリまで反応を遅らせます。" aria-label="検知距離の説明">?</button>
+                </span>
+                <span id="val-sensor-len" class="font-mono-tech text-amber-400">185px</span>
+              </div>
+              <input id="inp-sensor-len" type="range" min="80" max="300" step="5" value="185" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  視野角 (スプレッド)
+                  <button type="button" class="help-btn" data-help-title="視野角 (スプレッド)" data-help="7本の距離センサーの広がり角度です。広げると左右のコース端を早く捉えてはみ出しを防ぎ、狭めると前方集中になります。" aria-label="視野角の説明">?</button>
+                </span>
+                <span id="val-sensor-fov" class="font-mono-tech text-amber-400">68°</span>
+              </div>
+              <input id="inp-sensor-fov" type="range" min="35" max="100" step="1" value="68" class="w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- タブ3: 車両＆走行台数・ゴースト -->
+        <div id="tab-car" class="tab-content hidden space-y-3.5">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-[11px] font-bold uppercase tracking-wider text-purple-400 flex items-center gap-1.5">
+                走行台数 (1〜6台)
+                <button type="button" class="help-btn" data-help-title="走行台数 (1〜6台)" data-help="同時にコースを走るAI車両の数を選びます。各車は性格（標準・安定型・攻撃型・イン派・精密派・高速派）が異なり、2台以上で並走バトルやスリップストリームが発生します。" aria-label="走行台数の説明">?</button>
+              </h3>
+              <span id="val-car-count" class="text-xs font-mono-tech font-bold text-cyan-400">4台</span>
+            </div>
+            <div class="grid grid-cols-6 gap-1">
+              <button data-count="1" class="car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition">1</button>
+              <button data-count="2" class="car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition">2</button>
+              <button data-count="3" class="car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition">3</button>
+              <button data-count="4" class="car-count-btn py-1.5 rounded-lg bg-cyan-600 border border-cyan-400 text-white text-xs font-mono-tech font-bold transition">4</button>
+              <button data-count="5" class="car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition">5</button>
+              <button data-count="6" class="car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition">6</button>
+            </div>
+            <div id="car-roster" class="grid grid-cols-2 gap-1.5 pt-1 text-[10px] font-mono-tech"></div>
+          </div>
+
+          <div class="space-y-2.5 pt-3 border-t border-slate-800">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-cyan-400">車両物理パラメータ</h3>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  最高速度
+                  <button type="button" class="help-btn" data-help-title="最高速度" data-help="車両が到達できる理論上の最高スピードです。上げるとラップタイムが縮みますが、コーナーでコース外にはみ出しやすくなります。" aria-label="最高速度の説明">?</button>
+                </span>
+                <span id="val-car-maxspeed" class="font-mono-tech text-cyan-400">340</span>
+              </div>
+              <input id="inp-car-maxspeed" type="range" min="180" max="500" step="10" value="340" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  加速力
+                  <button type="button" class="help-btn" data-help-title="加速力" data-help="アクセルを踏んだときの立ち上がりパワーです。高くするとコーナー脱出が鋭くなり、テクニカルコースで有利になります。" aria-label="加速力の説明">?</button>
+                </span>
+                <span id="val-car-accel" class="font-mono-tech text-cyan-400">300</span>
+              </div>
+              <input id="inp-car-accel" type="range" min="120" max="550" step="10" value="300" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  タイヤグリップ (横滑り抑制)
+                  <button type="button" class="help-btn" data-help-title="タイヤグリップ" data-help="横方向の速度をどれだけ素早く吸収して踏ん張るかの数値です。上げるとレールのように曲がり、下げるとスライド量が増えます。" aria-label="タイヤグリップの説明">?</button>
+                </span>
+                <span id="val-car-grip" class="font-mono-tech text-cyan-400">7.2</span>
+              </div>
+              <input id="inp-car-grip" type="range" min="2.0" max="12.0" step="0.2" value="7.2" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between items-center text-xs mb-1">
+                <span class="flex items-center gap-1.5 text-slate-300">
+                  ブレーキ力
+                  <button type="button" class="help-btn" data-help-title="ブレーキ力" data-help="減速時に働く制動パワーです。高くするとコーナーギリギリまで突っ込んで短時間で減速できるようになります。" aria-label="ブレーキ力の説明">?</button>
+                </span>
+                <span id="val-car-brake" class="font-mono-tech text-cyan-400">440</span>
+              </div>
+              <input id="inp-car-brake" type="range" min="150" max="700" step="10" value="440" class="w-full" />
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-3 border-t border-slate-800">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-purple-400">ゴースト比較</h3>
+            <label class="flex items-center justify-between p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 cursor-pointer hover:border-slate-700">
+              <div class="flex items-center gap-2">
+                <i class="fa-solid fa-ghost text-cyan-400"></i>
+                <div>
+                  <div class="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                    ゴーストカー表示
+                    <button type="button" class="help-btn" data-help-title="ゴーストカー表示" data-help="#1の有効なベストラップ（SCなし）の走行軌跡を半透明の紫色の車両で同時再生します。セッティング変更の速さを比較できます。" aria-label="ゴーストカー表示の説明">?</button>
+                  </div>
+                  <div class="text-[10px] text-slate-500">ベストラップの走行軌跡を再生</div>
+                </div>
+              </div>
+              <input id="chk-ghost" type="checkbox" checked class="w-4 h-4 accent-cyan-500" />
+            </label>
+
+            <button id="btn-clear-ghost" class="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-300 transition">
+              ゴースト＆ベストラップを消去
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- サイドバー下部ステータス -->
+      <div class="px-3.5 py-2 bg-slate-950 border-t border-slate-800 flex items-center justify-between text-[10px] font-mono-tech text-slate-400 shrink-0">
+        <span id="status-mode">MODE: DESIGN</span>
+        <span id="status-cars">CARS: 4</span>
+        <span id="status-points">PTS: 0</span>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 押している間だけ表示する高コントラスト ヘルプツールチップ -->
+  <div id="help-tooltip" class="hidden fixed z-50 max-w-[260px] glass-panel bg-slate-950/95 border border-cyan-400/70 rounded-xl px-3 py-2 shadow-2xl shadow-cyan-500/20 pointer-events-none">
+    <div id="help-tooltip-title" class="text-[11px] font-bold text-cyan-300 mb-0.5 flex items-center gap-1.5">
+      <i class="fa-solid fa-circle-question"></i>
+      <span></span>
+    </div>
+    <p id="help-tooltip-body" class="text-[11px] leading-relaxed text-slate-100"></p>
+  </div>
+
+  <script>
+    // =========================================================================
+    // RCサーキット＆AIラボ v13 - メインスクリプト
+    // v13 UPGRADES (built directly on v12):
+    // 1. "コーナー減速強度" (cornerBrake) slider range set to 0.00 - 0.30 in
+    //    0.01 steps (default 0.15), formatted to 2 decimal places, and wired
+    //    with tuned sensitivity so each 0.01 step visibly affects braking.
+    // 2. Interactive "?" help buttons next to every setting item across all
+    //    sidebar tabs. Hold-to-view tooltip/popover stays within viewport.
+    // 3. Keeps all v12 features: 8-sector anti-shortcut tracking, Invalid/NC,
+    //    pure off-track slowdown (no solid walls), lap-based online learning AI,
+    //    String-Pulling racing line, 1-6 cars, ghost lap comparison.
+    // =========================================================================
+
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const CAR_SCALE = 2 / 3;
+    const CAR_COLLISION_RADIUS = 8.5;
+    const SECTOR_COUNT = 8;
+
+    const CAR_PRESETS = [
+      { id: 1, name: 'MAIN',   label: '#1 標準',   color: '#06b6d4', isMain: true,  aiOffset: { kp: 0.00, kd: 0.00, speed:  0.00, lineBias: 0.00 } },
+      { id: 2, name: 'SAFE',   label: '#2 安定型', color: '#10b981', isMain: false, aiOffset: { kp: -0.15, kd: 0.12, speed: -0.06, lineBias: -0.10 } },
+      { id: 3, name: 'AGGR',   label: '#3 攻撃型', color: '#f59e0b', isMain: false, aiOffset: { kp: 0.22, kd: -0.04, speed:  0.07, lineBias: 0.05 } },
+      { id: 4, name: 'APEX',   label: '#4 イン派', color: '#f43f5e', isMain: false, aiOffset: { kp: 0.14, kd:  0.06, speed:  0.04, lineBias: 0.08 } },
+      { id: 5, name: 'SMOOTH', label: '#5 精密派', color: '#a855f7', isMain: false, aiOffset: { kp: -0.05, kd: 0.18, speed:  0.02, lineBias: -0.05 } },
+      { id: 6, name: 'TURBO',  label: '#6 高速派', color: '#eab308', isMain: false, aiOffset: { kp: 0.10, kd:  0.02, speed:  0.10, lineBias: 0.00 } }
+    ];
+
+    const state = {
+      mode: 'design',
+      isRunning: false,
+      simSpeed: 1,
+      showSensors: true,
+      showRacingLine: true,
+      showTelemetry: true,
+      carCount: 4,
+      showGhost: true,
+      trackWidth: 96,
+      surfaceGrip: 1.0,
+      waypoints: [],
+      history: [],
+      trackSamples: [],
+      apexIndices: [],
+      trackLength: 0,
+      maxRaceCurv: 0.01,
+      ai: {
+        kp: 1.50,
+        ki: 0.02,
+        kd: 0.38,
+        targetSpeed: 0.84,
+        cornerBrake: 0.15,
+        sensorLen: 185,
+        sensorFov: 68,
+        racingLineAgg: 1.00,
+        optIterations: 240,
+        learnRate: 1.0
+      },
+      carSpec: {
+        maxSpeed: 340,
+        accel: 300,
+        grip: 7.2,
+        brake: 440
+      },
+      dragIndex: -1,
+      hoverIndex: -1,
+      hoverSegment: null,
+      bestLapTime: null,
+      bestGhostFrames: [],
+      lastLapTime: null,
+      cars: [],
+      particles: []
+    };
+
+    const el = {
+      btnModeDesign: document.getElementById('btn-mode-design'),
+      btnModeSim: document.getElementById('btn-mode-sim'),
+      btnPlayPause: document.getElementById('btn-play-pause'),
+      iconPlayPause: document.getElementById('icon-play-pause'),
+      textPlayPause: document.getElementById('text-play-pause'),
+      btnSpeed: document.getElementById('btn-speed'),
+      btnRestart: document.getElementById('btn-restart'),
+      btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
+      sidebar: document.getElementById('sidebar'),
+      hudTelemetryWrapper: document.getElementById('hud-telemetry-wrapper'),
+      hudTelemetry: document.getElementById('hud-telemetry'),
+      btnToggleTelemetry: document.getElementById('btn-toggle-telemetry'),
+      iconToggleTelemetry: document.getElementById('icon-toggle-telemetry'),
+      textToggleTelemetry: document.getElementById('text-toggle-telemetry'),
+      hudDesignHint: document.getElementById('hud-design-hint'),
+      hudLapStatus: document.getElementById('hud-lap-status'),
+      hudLap: document.getElementById('hud-lap'),
+      hudTimeCurrent: document.getElementById('hud-time-current'),
+      hudTimeLast: document.getElementById('hud-time-last'),
+      hudTimeBest: document.getElementById('hud-time-best'),
+      hudLearnPct: document.getElementById('hud-learn-pct'),
+      hudBarLearn: document.getElementById('hud-bar-learn'),
+      hudSpeed: document.getElementById('hud-speed'),
+      hudBarThrottle: document.getElementById('hud-bar-throttle'),
+      hudValThrottle: document.getElementById('hud-val-throttle'),
+      hudBarBrake: document.getElementById('hud-bar-brake'),
+      hudValBrake: document.getElementById('hud-val-brake'),
+      hudBarSteer: document.getElementById('hud-bar-steer'),
+      hudValSteer: document.getElementById('hud-val-steer'),
+      badgeShortcut: document.getElementById('badge-shortcut'),
+      badgeOfftrack: document.getElementById('badge-offtrack'),
+      badgeLearning: document.getElementById('badge-learning'),
+      badgeBattle: document.getElementById('badge-battle'),
+      badgeSlip: document.getElementById('badge-slip'),
+      badgeClean: document.getElementById('badge-clean'),
+      valAvgLearn: document.getElementById('val-avg-learn'),
+      btnToggleSensors: document.getElementById('btn-toggle-sensors'),
+      btnToggleRacingLine: document.getElementById('btn-toggle-racingline'),
+      chkShowRacingLine: document.getElementById('chk-show-racingline'),
+      statusMode: document.getElementById('status-mode'),
+      statusCars: document.getElementById('status-cars'),
+      statusPoints: document.getElementById('status-points'),
+      valCarCount: document.getElementById('val-car-count'),
+      carRoster: document.getElementById('car-roster'),
+      toast: document.getElementById('toast'),
+      helpTooltip: document.getElementById('help-tooltip'),
+      helpTooltipTitle: document.getElementById('help-tooltip-title').querySelector('span'),
+      helpTooltipBody: document.getElementById('help-tooltip-body')
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      el.toast.textContent = msg;
+      el.toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        el.toast.classList.add('hidden');
+      }, 2400);
+    }
+
+    // =========================================================================
+    // 押している間だけ表示する「?」ヘルプツールチップ
+    // =========================================================================
+    let activeHelpBtn = null;
+
+    function showHelpTooltip(btn) {
+      const title = btn.dataset.helpTitle || 'ヘルプ';
+      const body = btn.dataset.help || '';
+      if (!body) return;
+
+      if (activeHelpBtn && activeHelpBtn !== btn) {
+        activeHelpBtn.classList.remove('is-active');
+      }
+      activeHelpBtn = btn;
+      btn.classList.add('is-active');
+
+      el.helpTooltipTitle.textContent = title;
+      el.helpTooltipBody.textContent = body;
+      el.helpTooltip.classList.remove('hidden');
+
+      // 画面外にはみ出さないよう位置を調整
+      const rect = btn.getBoundingClientRect();
+      const ttRect = el.helpTooltip.getBoundingClientRect();
+      const pad = 10;
+
+      let left = rect.left - ttRect.width - 8;
+      if (left < pad) {
+        left = Math.min(window.innerWidth - ttRect.width - pad, rect.right + 8);
+      }
+      if (left < pad) {
+        left = Math.max(pad, window.innerWidth - ttRect.width - pad);
+      }
+
+      let top = rect.top + rect.height / 2 - ttRect.height / 2;
+      top = Math.max(pad, Math.min(window.innerHeight - ttRect.height - pad, top));
+
+      el.helpTooltip.style.left = `${left}px`;
+      el.helpTooltip.style.top = `${top}px`;
+    }
+
+    function hideHelpTooltip() {
+      if (activeHelpBtn) {
+        activeHelpBtn.classList.remove('is-active');
+        activeHelpBtn = null;
+      }
+      el.helpTooltip.classList.add('hidden');
+    }
+
+    function bindHelpButtons() {
+      document.querySelectorAll('.help-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        const onStart = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          showHelpTooltip(btn);
+        };
+        const onEnd = (e) => {
+          e.stopPropagation();
+          hideHelpTooltip();
+        };
+        btn.addEventListener('pointerdown', onStart);
+        btn.addEventListener('pointerup', onEnd);
+        btn.addEventListener('pointerleave', onEnd);
+        btn.addEventListener('pointercancel', onEnd);
+        btn.addEventListener('touchstart', onStart, { passive: false });
+        btn.addEventListener('touchend', onEnd);
+        btn.addEventListener('touchcancel', onEnd);
+        btn.addEventListener('mousedown', onStart);
+        btn.addEventListener('mouseup', onEnd);
+        btn.addEventListener('blur', hideHelpTooltip);
+        btn.addEventListener('keydown', (e) => {
+          if (e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            showHelpTooltip(btn);
+          }
+        });
+        btn.addEventListener('keyup', (e) => {
+          if (e.key === ' ' || e.key === 'Enter') {
+            hideHelpTooltip();
+          }
+        });
+      });
+
+      window.addEventListener('pointerup', hideHelpTooltip);
+      window.addEventListener('touchend', hideHelpTooltip);
+    }
+
+    let canvasW = 800;
+    let canvasH = 600;
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvasW = rect.width;
+      canvasH = rect.height;
+      canvas.width = canvasW * dpr;
+      canvas.height = canvasH * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (state.waypoints.length === 0) {
+        loadPreset('scurve');
+      } else {
+        rebuildTrackSamples();
+      }
+    }
+    window.addEventListener('resize', resizeCanvas);
+
+    // =========================================================================
+    // プリセットコース
+    // =========================================================================
+    function saveHistory() {
+      state.history.push(state.waypoints.map(p => ({ x: p.x, y: p.y })));
+      if (state.history.length > 25) state.history.shift();
+    }
+
+    function loadPreset(name) {
+      saveHistory();
+      const cx = canvasW / 2;
+      const cy = canvasH / 2;
+      const rx = Math.min(canvasW * 0.36, 360);
+      const ry = Math.min(canvasH * 0.35, 230);
+
+      let norm = [];
+      if (name === 'oval') {
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          norm.push({ x: Math.cos(a), y: Math.sin(a) * 0.85 });
+        }
+      } else if (name === 'scurve') {
+        norm = [
+          { x: -0.8, y: 0.65 },
+          { x: -0.2, y: 0.72 },
+          { x: 0.55, y: 0.7 },
+          { x: 0.9, y: 0.2 },
+          { x: 0.65, y: -0.55 },
+          { x: 0.1, y: -0.3 },
+          { x: -0.3, y: -0.8 },
+          { x: -0.85, y: -0.55 },
+          { x: -0.95, y: 0.05 }
+        ];
+      } else if (name === 'hairpin') {
+        norm = [
+          { x: -0.85, y: 0.7 },
+          { x: 0.25, y: 0.75 },
+          { x: 0.92, y: 0.5 },
+          { x: 0.5, y: 0.05 },
+          { x: 0.9, y: -0.45 },
+          { x: 0.35, y: -0.82 },
+          { x: -0.1, y: -0.25 },
+          { x: -0.55, y: -0.8 },
+          { x: -0.92, y: -0.2 },
+          { x: -0.65, y: 0.25 }
+        ];
+      } else if (name === 'figure8') {
+        norm = [
+          { x: -0.85, y: -0.5 },
+          { x: -0.35, y: -0.78 },
+          { x: 0.0, y: -0.1 },
+          { x: 0.45, y: 0.75 },
+          { x: 0.9, y: 0.45 },
+          { x: 0.85, y: -0.45 },
+          { x: 0.35, y: -0.78 },
+          { x: -0.05, y: 0.05 },
+          { x: -0.45, y: 0.75 },
+          { x: -0.9, y: 0.45 }
+        ];
+      }
+
+      state.waypoints = norm.map(p => ({
+        x: cx + p.x * rx,
+        y: cy + p.y * ry
+      }));
+
+      state.bestLapTime = null;
+      state.bestGhostFrames = [];
+      state.lastLapTime = null;
+      rebuildTrackSamples();
+      resetCars(true);
+      updateStatusUI();
+    }
+
+    function getT(t, p0, p1, alpha = 0.5) {
+      const d = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      return Math.pow(Math.max(d, 0.001), alpha) + t;
+    }
+
+    function centripetalCatmullRom(p0, p1, p2, p3, u) {
+      const t0 = 0;
+      const t1 = getT(t0, p0, p1, 0.5);
+      const t2 = getT(t1, p1, p2, 0.5);
+      const t3 = getT(t2, p2, p3, 0.5);
+      const t = t1 + (t2 - t1) * u;
+
+      const lerpPt = (a, b, ta, tb, time) => {
+        const denom = Math.max(tb - ta, 0.0001);
+        const w1 = (tb - time) / denom;
+        const w2 = (time - ta) / denom;
+        return { x: a.x * w1 + b.x * w2, y: a.y * w1 + b.y * w2 };
+      };
+
+      const A1 = lerpPt(p0, p1, t0, t1, t);
+      const A2 = lerpPt(p1, p2, t1, t2, t);
+      const A3 = lerpPt(p2, p3, t2, t3, t);
+      const B1 = lerpPt(A1, A2, t0, t2, t);
+      const B2 = lerpPt(A2, A3, t1, t3, t);
+      return lerpPt(B1, B2, t1, t2, t);
+    }
+
+    function rebuildTrackSamples() {
+      const pts = state.waypoints;
+      const rawSamples = [];
+      if (pts.length < 3) {
+        state.trackSamples = [];
+        state.apexIndices = [];
+        state.trackLength = 0;
+        return;
+      }
+
+      const stepsPerSeg = 36;
+      for (let i = 0; i < pts.length; i++) {
+        const p0 = pts[(i - 1 + pts.length) % pts.length];
+        const p1 = pts[i];
+        const p2 = pts[(i + 1) % pts.length];
+        const p3 = pts[(i + 2) % pts.length];
+        for (let s = 0; s < stepsPerSeg; s++) {
+          const u = s / stepsPerSeg;
+          const pt = centripetalCatmullRom(p0, p1, p2, p3, u);
+          pt.segIndex = i;
+          rawSamples.push(pt);
+        }
+      }
+
+      const samples = rawSamples.map((p, i) => {
+        const prev = rawSamples[(i - 1 + rawSamples.length) % rawSamples.length];
+        const next = rawSamples[(i + 1) % rawSamples.length];
+        return {
+          x: prev.x * 0.2 + p.x * 0.6 + next.x * 0.2,
+          y: prev.y * 0.2 + p.y * 0.6 + next.y * 0.2,
+          segIndex: p.segIndex
+        };
+      });
+
+      let totalDist = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const curr = samples[i];
+        const next = samples[(i + 1) % samples.length];
+        const dx = next.x - curr.x;
+        const dy = next.y - curr.y;
+        const segLen = Math.hypot(dx, dy) || 1;
+        curr.tx = dx / segLen;
+        curr.ty = dy / segLen;
+        curr.nx = -curr.ty;
+        curr.ny = curr.tx;
+        curr.dist = totalDist;
+        curr.sector = Math.min(SECTOR_COUNT - 1, Math.floor((i / samples.length) * SECTOR_COUNT));
+        totalDist += segLen;
+      }
+
+      state.trackSamples = samples;
+      state.trackLength = totalDist;
+      computeRacingLine();
+      state.cars.forEach(car => car.syncLearningArrayLength());
+    }
+
+    // =========================================================================
+    // フル幅 String-Pulling / Global Minimum-Curvature Elastic Band 最適化
+    // =========================================================================
+    function computeRacingLine() {
+      const s = state.trackSamples;
+      const n = s.length;
+      if (n < 12) {
+        state.apexIndices = [];
+        return;
+      }
+
+      const maxOffset = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+
+      const curvSpan = 6;
+      const baseCurv = new Float64Array(n);
+      let maxBaseCurv = 0.0001;
+      for (let i = 0; i < n; i++) {
+        const pPrev = s[(i - curvSpan + n) % n];
+        const pCurr = s[i];
+        const pNext = s[(i + curvSpan) % n];
+        const v1x = pCurr.x - pPrev.x, v1y = pCurr.y - pPrev.y;
+        const v2x = pNext.x - pCurr.x, v2y = pNext.y - pCurr.y;
+        const cross = v1x * v2y - v1y * v2x;
+        const l1 = Math.hypot(v1x, v1y) || 1;
+        const l2 = Math.hypot(v2x, v2y) || 1;
+        const k = cross / (l1 * l2 * ((l1 + l2) * 0.5));
+        baseCurv[i] = k;
+        if (Math.abs(k) > maxBaseCurv) maxBaseCurv = Math.abs(k);
+      }
+
+      const alpha = new Float64Array(n);
+      const qx = new Float64Array(n);
+      const qy = new Float64Array(n);
+      const outLook = 14;
+      for (let i = 0; i < n; i++) {
+        const kHere = baseCurv[i] / maxBaseCurv;
+        const kAhead = baseCurv[(i + outLook) % n] / maxBaseCurv;
+        const kBehind = baseCurv[(i - outLook + n) % n] / maxBaseCurv;
+        const bias = kHere * 1.4 - (kAhead + kBehind) * 0.55;
+        let initOff = Math.max(-1, Math.min(1, bias * 1.8)) * maxOffset;
+        alpha[i] = initOff;
+        qx[i] = s[i].x + s[i].nx * initOff;
+        qy[i] = s[i].y + s[i].ny * initOff;
+      }
+
+      const iterations = Math.max(20, Math.min(320, state.ai.optIterations));
+      const omega = 1.28;
+
+      for (let it = 0; it < iterations; it++) {
+        for (let i = 0; i < n; i++) {
+          const iM1 = (i - 1 + n) % n, iP1 = (i + 1) % n;
+          const iM3 = (i - 3 + n) % n, iP3 = (i + 3) % n;
+          const iM5 = (i - 5 + n) % n, iP5 = (i + 5) % n;
+
+          const chordX = (qx[iM1] + qx[iP1]) * 0.28 +
+                         (qx[iM3] + qx[iP3]) * 0.14 +
+                         (qx[iM5] + qx[iP5]) * 0.08;
+          const chordY = (qy[iM1] + qy[iP1]) * 0.28 +
+                         (qy[iM3] + qy[iP3]) * 0.14 +
+                         (qy[iM5] + qy[iP5]) * 0.08;
+
+          const dx = chordX - qx[i];
+          const dy = chordY - qy[i];
+
+          const proj = dx * s[i].nx + dy * s[i].ny;
+          let nextAlpha = alpha[i] + proj * 0.55 * omega;
+
+          if (nextAlpha > maxOffset) nextAlpha = maxOffset;
+          else if (nextAlpha < -maxOffset) nextAlpha = -maxOffset;
+
+          alpha[i] = nextAlpha;
+          qx[i] = s[i].x + s[i].nx * nextAlpha;
+          qy[i] = s[i].y + s[i].ny * nextAlpha;
+        }
+      }
+
+      for (let pass = 0; pass < 4; pass++) {
+        const nextA = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          let a = alpha[(i - 2 + n) % n] * 0.10 +
+                  alpha[(i - 1 + n) % n] * 0.22 +
+                  alpha[i] * 0.36 +
+                  alpha[(i + 1) % n] * 0.22 +
+                  alpha[(i + 2) % n] * 0.10;
+          if (a > maxOffset) a = maxOffset;
+          else if (a < -maxOffset) a = -maxOffset;
+          nextA[i] = a;
+        }
+        for (let i = 0; i < n; i++) {
+          alpha[i] = nextA[i];
+          qx[i] = s[i].x + s[i].nx * alpha[i];
+          qy[i] = s[i].y + s[i].ny * alpha[i];
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        s[i].raceOffset = alpha[i];
+        s[i].rx = qx[i];
+        s[i].ry = qy[i];
+      }
+
+      const span = 5;
+      let maxCurv = 0.0001;
+      for (let i = 0; i < n; i++) {
+        const pPrev = s[(i - span + n) % n];
+        const pCurr = s[i];
+        const pNext = s[(i + span) % n];
+        const v1x = pCurr.rx - pPrev.rx, v1y = pCurr.ry - pPrev.ry;
+        const v2x = pNext.rx - pCurr.rx, v2y = pNext.ry - pCurr.ry;
+        const cross = v1x * v2y - v1y * v2x;
+        const l1 = Math.hypot(v1x, v1y) || 1;
+        const l2 = Math.hypot(v2x, v2y) || 1;
+        const k = cross / (l1 * l2 * ((l1 + l2) * 0.5));
+        s[i].curvature = k;
+        s[i].absCurv = Math.abs(k);
+        if (s[i].absCurv > maxCurv) maxCurv = s[i].absCurv;
+      }
+      state.maxRaceCurv = maxCurv;
+
+      const apexes = [];
+      const minGap = 22;
+      const apexThreshold = maxCurv * 0.42;
+      for (let i = 0; i < n; i++) {
+        const c = s[i].absCurv;
+        if (c < apexThreshold) continue;
+        const prev = s[(i - 1 + n) % n].absCurv;
+        const next = s[(i + 1) % n].absCurv;
+        if (c >= prev && c >= next) {
+          if (apexes.length === 0 || (i - apexes[apexes.length - 1] > minGap && (n - i + apexes[0]) > minGap)) {
+            apexes.push(i);
+          } else if (apexes.length > 0 && c > s[apexes[apexes.length - 1]].absCurv) {
+            apexes[apexes.length - 1] = i;
+          }
+        }
+      }
+      state.apexIndices = apexes;
+    }
+
+    function getNearestTrackInfo(x, y) {
+      const samples = state.trackSamples;
+      if (samples.length === 0) return { dist: Infinity, index: 0, sample: null, signedLat: 0 };
+      let bestDistSq = Infinity;
+      let bestIdx = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const dx = x - samples[i].x;
+        const dy = y - samples[i].y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = i;
+        }
+      }
+      const s = samples[bestIdx];
+      const signedLat = (x - s.x) * s.nx + (y - s.y) * s.ny;
+      return {
+        dist: Math.sqrt(bestDistSq),
+        index: bestIdx,
+        sample: s,
+        signedLat
+      };
+    }
+
+    function isOnTrack(x, y, margin = 0) {
+      const info = getNearestTrackInfo(x, y);
+      return info.dist <= (state.trackWidth / 2 + margin);
+    }
+
+    function getLocalTrackInfo(x, y, centerIdx, backWindow = 18, fwdWindow = 32) {
+      const samples = state.trackSamples;
+      const n = samples.length;
+      if (n === 0) return getNearestTrackInfo(x, y);
+
+      let bestDistSq = Infinity;
+      let bestIdx = centerIdx;
+      for (let offset = -backWindow; offset <= fwdWindow; offset++) {
+        const idx = (centerIdx + offset + n) % n;
+        const dx = x - samples[idx].x;
+        const dy = y - samples[idx].y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestIdx = idx;
+        }
+      }
+
+      const globalInfo = getNearestTrackInfo(x, y);
+      if (bestDistSq > (state.trackWidth * 1.45) ** 2 && globalInfo.dist < Math.sqrt(bestDistSq) * 0.65) {
+        return globalInfo;
+      }
+
+      const s = samples[bestIdx];
+      const signedLat = (x - s.x) * s.nx + (y - s.y) * s.ny;
+      return {
+        dist: Math.sqrt(bestDistSq),
+        index: bestIdx,
+        sample: s,
+        signedLat
+      };
+    }
+
+    // =========================================================================
+    // 車両クラス：周回学習AI・並走バトル・コース外減速・SC検知 (v13)
+    // =========================================================================
+    class RCCar {
+      constructor(preset, gridIndex) {
+        this.id = preset.id;
+        this.name = preset.name;
+        this.label = preset.label;
+        this.color = preset.color;
+        this.isMain = preset.isMain;
+        this.aiOffset = preset.aiOffset;
+        this.gridIndex = gridIndex;
+        this.learnedLaps = 0;
+        this.segConfidence = new Float32Array(0);
+        this.learningProgress = 0;
+        this.reset(true);
+      }
+
+      syncLearningArrayLength() {
+        const n = state.trackSamples.length;
+        if (this.segConfidence.length !== n) {
+          this.segConfidence = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            this.segConfidence[i] = 0.08 + (this.isMain ? 0.02 : 0.0);
+          }
+          this.recalcLearningProgress();
+        }
+      }
+
+      resetLearning() {
+        this.learnedLaps = 0;
+        const n = state.trackSamples.length;
+        this.segConfidence = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          this.segConfidence[i] = 0.08;
+        }
+        this.learningProgress = 8;
+      }
+
+      recalcLearningProgress() {
+        const n = this.segConfidence.length;
+        if (n === 0) {
+          this.learningProgress = 0;
+          return;
+        }
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += this.segConfidence[i];
+        this.learningProgress = Math.round((sum / n) * 100);
+      }
+
+      resetSectorTracking(startSector = 0) {
+        this.visitedSectors = new Array(SECTOR_COUNT).fill(false);
+        this.visitedSectors[startSector] = true;
+        this.expectedNextSector = (startSector + 1) % SECTOR_COUNT;
+        this.sectorOrderCount = 1;
+        this.lapInvalid = false;
+      }
+
+      reset(clearLearning = false) {
+        const samples = state.trackSamples;
+        let startIdx = 0;
+        if (samples.length > 0) {
+          const row = Math.floor(this.gridIndex / 2);
+          const col = this.gridIndex % 2;
+          const backSteps = row * 5;
+          startIdx = (samples.length - backSteps) % samples.length;
+          const s0 = samples[startIdx];
+          const lat = (col === 0 ? -13 : 13);
+          this.x = s0.x + s0.nx * lat;
+          this.y = s0.y + s0.ny * lat;
+          this.angle = Math.atan2(s0.ty, s0.tx);
+        } else {
+          this.x = canvasW / 2;
+          this.y = canvasH / 2;
+          this.angle = 0;
+        }
+        this.vx = 0;
+        this.vy = 0;
+        this.speed = 0;
+        this.steer = 0;
+        this.throttle = 0;
+        this.brake = 0;
+        this.pidIntegral = 0;
+        this.pidPrevError = 0;
+        this.battleOffset = 0;
+        this.targetBattleOffset = 0;
+        this.isSideBySide = false;
+        this.isOvertaking = false;
+        this.slipstreamActive = false;
+        this.isCleanAir = true;
+        this.isOffTrack = false;
+        this.offTrackDepth = 0;
+        this.shortcutAlertTimer = 0;
+        this.sensors = [];
+        this.lap = 1;
+        this.lapTime = 0;
+        this.passedHalf = false;
+        this.prevIdx = startIdx;
+        this.resetSectorTracking(samples.length > 0 ? samples[startIdx].sector : 0);
+        this.currentGhostFrames = [];
+        this.ghostTimer = 0;
+        this.trail = [];
+        if (clearLearning) {
+          this.resetLearning();
+        } else {
+          this.syncLearningArrayLength();
+        }
+      }
+
+      triggerShortcutInvalid(reasonMsg = '') {
+        if (!this.lapInvalid) {
+          this.lapInvalid = true;
+          this.shortcutAlertTimer = 1.6;
+          if (this.isMain && reasonMsg) {
+            showToast(reasonMsg);
+          }
+        } else {
+          this.shortcutAlertTimer = Math.max(this.shortcutAlertTimer, 0.9);
+        }
+      }
+
+      update(dt, allCars) {
+        const samples = state.trackSamples;
+        const n = samples.length;
+        if (n < 12) return;
+        this.syncLearningArrayLength();
+
+        if (this.shortcutAlertTimer > 0) {
+          this.shortcutAlertTimer = Math.max(0, this.shortcutAlertTimer - dt);
+        }
+
+        // 1. 7本レイキャスト距離センサー
+        const sLen = state.ai.sensorLen;
+        const fovRad = (state.ai.sensorFov * Math.PI) / 180;
+        const angles = [-fovRad, -fovRad * 0.55, -fovRad * 0.22, 0, fovRad * 0.22, fovRad * 0.55, fovRad];
+        this.sensors = angles.map(offset => {
+          const rayAngle = this.angle + offset;
+          const dist = this.castRay(rayAngle, sLen);
+          return { angle: rayAngle, offset, dist, norm: dist / sLen };
+        });
+
+        const forwardX = Math.cos(this.angle);
+        const forwardY = Math.sin(this.angle);
+        const rightX = -forwardY;
+        const rightY = forwardX;
+
+        const trackInfo = getLocalTrackInfo(this.x, this.y, this.prevIdx, 20, 34);
+        const maxSafeLat = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+
+        // 2. コース外判定（壁なし・純粋な減速のみ）
+        const edgeThreshold = Math.max(10, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 0.25);
+        const offDist = Math.max(0, Math.abs(trackInfo.signedLat) - edgeThreshold);
+        const isOffTrack = offDist > 0;
+        this.isOffTrack = isOffTrack;
+        this.offTrackDepth = Math.min(1, offDist / 32);
+
+        if (!isOffTrack) {
+          const inc = 0.26 * state.ai.learnRate * dt;
+          for (let k = -2; k <= 2; k++) {
+            const idx = (trackInfo.index + k + n) % n;
+            const weight = k === 0 ? 1.0 : (Math.abs(k) === 1 ? 0.65 : 0.35);
+            this.segConfidence[idx] = Math.min(1.0, this.segConfidence[idx] + inc * weight);
+          }
+          if (Math.random() < 0.08) this.recalcLearningProgress();
+        } else {
+          const soften = 0.16 * state.ai.learnRate * (0.5 + this.offTrackDepth * 0.7) * dt;
+          for (let k = -2; k <= 2; k++) {
+            const idx = (trackInfo.index + k + n) % n;
+            this.segConfidence[idx] = Math.max(0.08, this.segConfidence[idx] - soften);
+          }
+          if (Math.random() < 0.12) this.recalcLearningProgress();
+        }
+
+        // 3. 局所前方ウィンドウ内の曲率
+        let upcomingCurvSum = 0;
+        for (let k = 4; k <= 20; k += 2) {
+          upcomingCurvSum += samples[(trackInfo.index + k) % n].curvature;
+        }
+        const outsideSign = upcomingCurvSum >= 0 ? -1 : 1;
+
+        // 4. 他車検知・並走バトル
+        let speedCapFactor = 1.0;
+        let sideBySideNow = false;
+        let overtakingNow = false;
+        let slipstream = false;
+        let desiredBattleOffset = 0;
+        let nearbyCarsCount = 0;
+
+        let leftBlocked = false;
+        let rightBlocked = false;
+        let carDirectlyAhead = null;
+        let carAlongside = null;
+        let minAheadDist = Infinity;
+
+        for (const other of allCars) {
+          if (other === this) continue;
+          const dx = other.x - this.x;
+          const dy = other.y - this.y;
+          const relFwd = dx * forwardX + dy * forwardY;
+          const relLat = dx * rightX + dy * rightY;
+          const absDist = Math.hypot(dx, dy);
+
+          if (absDist < 95) nearbyCarsCount++;
+
+          if (relFwd > -22 && relFwd < 28 && Math.abs(relLat) < 34) {
+            if (relLat < 0) leftBlocked = true;
+            else rightBlocked = true;
+            carAlongside = { other, relFwd, relLat };
+          }
+
+          if (relFwd > 6 && relFwd < 92) {
+            if (relFwd > 20 && Math.abs(relLat) < 14 && this.speed > 95) {
+              slipstream = true;
+            }
+            if (Math.abs(relLat) < 20 && relFwd < minAheadDist) {
+              minAheadDist = relFwd;
+              carDirectlyAhead = { other, relFwd, relLat };
+            }
+          }
+        }
+
+        this.isCleanAir = (nearbyCarsCount === 0);
+
+        if (carAlongside) {
+          sideBySideNow = true;
+          const otherInfo = getLocalTrackInfo(carAlongside.other.x, carAlongside.other.y, otherIdxSafe(carAlongside.other, trackInfo.index), 18, 28);
+          const safeGap = CAR_COLLISION_RADIUS * 2.75;
+          if (carAlongside.relLat > 0) {
+            desiredBattleOffset = Math.max(-maxSafeLat, otherInfo.signedLat - safeGap);
+          } else {
+            desiredBattleOffset = Math.min(maxSafeLat, otherInfo.signedLat + safeGap);
+          }
+        } else if (carDirectlyAhead) {
+          const { other, relFwd } = carDirectlyAhead;
+          const otherInfo = getLocalTrackInfo(other.x, other.y, otherIdxSafe(other, trackInfo.index), 18, 28);
+          const laneGap = CAR_COLLISION_RADIUS * 2.9;
+
+          const outsideTargetLat = outsideSign * Math.min(maxSafeLat, Math.abs(otherInfo.signedLat) + laneGap);
+          const outsideIsOpen = Math.abs(outsideTargetLat - otherInfo.signedLat) >= CAR_COLLISION_RADIUS * 2.15
+                                && (outsideSign < 0 ? !leftBlocked : !rightBlocked);
+
+          if (outsideIsOpen) {
+            overtakingNow = true;
+            sideBySideNow = relFwd < 42;
+            desiredBattleOffset = outsideSign * Math.min(maxSafeLat, maxSafeLat * 0.82);
+            if (relFwd < 28 && other.speed < this.speed * 0.96) {
+              speedCapFactor = 0.98;
+            }
+          } else {
+            const altSign = -outsideSign;
+            const altOpen = (altSign < 0 ? !leftBlocked : !rightBlocked);
+            if (altOpen && Math.abs(otherInfo.signedLat - altSign * maxSafeLat) >= CAR_COLLISION_RADIUS * 2.15) {
+              overtakingNow = true;
+              desiredBattleOffset = altSign * Math.min(maxSafeLat, maxSafeLat * 0.78);
+            } else if (relFwd < 36) {
+              speedCapFactor = Math.max(0.38, (relFwd - 14) / 28);
+            }
+          }
+        }
+
+        this.isSideBySide = sideBySideNow;
+        this.isOvertaking = overtakingNow;
+        this.slipstreamActive = slipstream;
+
+        // 5. ルックアヘッドターゲット（局所前方ウィンドウにクランプ）
+        const lookAheadSteps = Math.max(5, Math.min(14, Math.round(6 + this.speed * 0.02)));
+        const targetIdx = (trackInfo.index + lookAheadSteps) % n;
+        const targetSample = samples[targetIdx];
+        const segConf = this.segConfidence[targetIdx];
+
+        const agg = Math.max(0, Math.min(1, state.ai.racingLineAgg + (this.aiOffset.lineBias || 0) * 0.25));
+        const learnedIdealOffset = targetSample.raceOffset * agg * segConf;
+
+        if (sideBySideNow || overtakingNow) {
+          this.targetBattleOffset = desiredBattleOffset;
+          this.battleOffset += (this.targetBattleOffset - this.battleOffset) * Math.min(1, dt * 4.8);
+        } else {
+          this.targetBattleOffset = 0;
+          this.battleOffset += (0 - this.battleOffset) * Math.min(1, dt * 3.8);
+        }
+
+        const finalOffset = (sideBySideNow || overtakingNow)
+          ? Math.max(-maxSafeLat, Math.min(maxSafeLat, this.battleOffset))
+          : Math.max(-maxSafeLat, Math.min(maxSafeLat, learnedIdealOffset + this.battleOffset));
+
+        const targetX = targetSample.x + targetSample.nx * finalOffset;
+        const targetY = targetSample.y + targetSample.ny * finalOffset;
+
+        const desiredAngle = Math.atan2(targetY - this.y, targetX - this.x);
+        let angleErr = desiredAngle - this.angle;
+        while (angleErr > Math.PI) angleErr -= Math.PI * 2;
+        while (angleErr < -Math.PI) angleErr += Math.PI * 2;
+
+        const leftAvg = (this.sensors[0].norm * 0.6 + this.sensors[1].norm * 1.0 + this.sensors[2].norm * 0.8) / 2.4;
+        const rightAvg = (this.sensors[6].norm * 0.6 + this.sensors[5].norm * 1.0 + this.sensors[4].norm * 0.8) / 2.4;
+        const wallError = (rightAvg - leftAvg);
+        const wallSafetyWeight = (Math.min(leftAvg, rightAvg) < 0.20) ? 0.65 : 0.05;
+
+        const error = angleErr * 1.0 + wallError * wallSafetyWeight;
+
+        this.pidIntegral = Math.max(-1.2, Math.min(1.2, this.pidIntegral + error * dt));
+        const derivative = (error - this.pidPrevError) / Math.max(dt, 0.001);
+        this.pidPrevError = error;
+
+        const kp = state.ai.kp + (this.aiOffset.kp || 0);
+        const ki = state.ai.ki;
+        const kd = state.ai.kd + (this.aiOffset.kd || 0);
+
+        let steerCmd = kp * error + ki * this.pidIntegral + kd * derivative;
+        steerCmd = Math.max(-1, Math.min(1, steerCmd));
+        this.steer = steerCmd;
+
+        // 6. v13: 精密な先読み曲率ブレーキング (cornerBrake: 0.00〜0.30, 0.01刻み)
+        let maxUpcomingCurv = 0;
+        const brakeLookSteps = Math.max(10, Math.min(28, Math.round(9 + this.speed * 0.055)));
+        for (let k = 2; k <= brakeLookSteps; k += 2) {
+          const c = samples[(trackInfo.index + k) % n].absCurv;
+          if (c > maxUpcomingCurv) maxUpcomingCurv = c;
+        }
+
+        const learnSpeedMult = 0.78 + 0.22 * segConf;
+        const targetRatio = Math.min(1.08, Math.max(0.25, state.ai.targetSpeed + (this.aiOffset.speed || 0)));
+        const boostFactor = (slipstream ? 1.06 : 1.0) * (overtakingNow ? 1.03 : 1.0);
+        const offTrackSpeedCap = isOffTrack ? (0.48 - 0.12 * this.offTrackDepth) : 1.0;
+        const maxAllowedSpeed = state.carSpec.maxSpeed * targetRatio * learnSpeedMult * speedCapFactor * boostFactor * offTrackSpeedCap;
+
+        // 0.00〜0.30 の各0.01ステップが明確に減速量へ反映されるようスケーリング
+        const brakeCoeff = state.ai.cornerBrake * 115;
+        const curvPenalty = Math.min(0.76, maxUpcomingCurv * brakeCoeff * (1.18 - 0.18 * segConf));
+        const frontDist = this.sensors[3].norm;
+        const obstaclePenalty = frontDist < 0.48 ? (0.48 - frontDist) * (state.ai.cornerBrake * 4.2) : 0;
+        const desiredSpeed = Math.max(maxAllowedSpeed * 0.28, maxAllowedSpeed * (1 - Math.min(0.82, curvPenalty + obstaclePenalty)));
+
+        if (this.speed < desiredSpeed) {
+          this.throttle = Math.min(1, (desiredSpeed - this.speed) / 75 + 0.34);
+          this.brake = 0;
+        } else {
+          this.throttle = 0;
+          this.brake = Math.min(1, (this.speed - desiredSpeed) / (isOffTrack ? 48 : 85));
+        }
+
+        // 7. 2D車両物理シミュレーション（壁なし・コース外は滑らかな転がり抵抗減速）
+        let forwardVel = this.vx * forwardX + this.vy * forwardY;
+        let lateralVel = this.vx * rightX + this.vy * rightY;
+
+        const gripFactor = state.surfaceGrip * (isOffTrack ? (0.58 - 0.12 * this.offTrackDepth) : 1.0);
+
+        if (this.throttle > 0) {
+          const surfaceAccelMult = isOffTrack ? 0.65 : 1.0;
+          forwardVel += state.carSpec.accel * this.throttle * boostFactor * surfaceAccelMult * dt;
+        }
+        if (this.brake > 0) {
+          forwardVel -= state.carSpec.brake * this.brake * dt;
+        }
+
+        const drag = isOffTrack ? (3.8 + 2.8 * this.offTrackDepth) : 0.52;
+        forwardVel *= Math.max(0, 1 - drag * dt);
+        const speedCeiling = isOffTrack
+          ? state.carSpec.maxSpeed * (0.48 - 0.12 * this.offTrackDepth)
+          : state.carSpec.maxSpeed * 1.12;
+        forwardVel = Math.max(-40, Math.min(speedCeiling, forwardVel));
+
+        const turnRate = isOffTrack ? 3.5 : 4.0;
+        const speedFactor = Math.min(1, Math.abs(forwardVel) / 60);
+        this.angle += this.steer * turnRate * speedFactor * dt * (forwardVel >= 0 ? 1 : -1);
+
+        const lateralGrip = state.carSpec.grip * gripFactor;
+        lateralVel *= Math.max(0, 1 - lateralGrip * dt);
+
+        const nForwardX = Math.cos(this.angle);
+        const nForwardY = Math.sin(this.angle);
+        const nRightX = -nForwardY;
+        const nRightY = nForwardX;
+
+        this.vx = nForwardX * forwardVel + nRightX * lateralVel;
+        this.vy = nForwardY * forwardVel + nRightY * lateralVel;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.speed = Math.hypot(this.vx, this.vy);
+
+        if (isOffTrack && this.speed > 16 && Math.random() < 0.72) {
+          state.particles.push({
+            x: this.x - nForwardX * 8 + (Math.random() - 0.5) * 7,
+            y: this.y - nForwardY * 8 + (Math.random() - 0.5) * 7,
+            vx: (Math.random() - 0.5) * 26 - nForwardX * 12,
+            vy: (Math.random() - 0.5) * 26 - nForwardY * 12,
+            life: 0.45,
+            maxLife: 0.45,
+            size: 2.0 + Math.random() * 2.8,
+            color: Math.random() < 0.5 ? 'rgba(217, 119, 6, 0.42)' : 'rgba(180, 160, 130, 0.38)'
+          });
+        } else if (Math.abs(lateralVel) > 45 && !isOffTrack && Math.random() < 0.55) {
+          state.particles.push({
+            x: this.x - nForwardX * 7,
+            y: this.y - nForwardY * 7,
+            vx: (Math.random() - 0.5) * 16,
+            vy: (Math.random() - 0.5) * 16,
+            life: 0.4,
+            maxLife: 0.4,
+            size: 2 + Math.random() * 2.5,
+            color: 'rgba(203, 213, 225, 0.35)'
+          });
+        }
+
+        this.trail.push({ x: this.x, y: this.y });
+        if (this.trail.length > 52) this.trail.shift();
+
+        // 8. 8セクター順行トラッキング＆ショートカット検知
+        const postInfo = getNearestTrackInfo(this.x, this.y);
+        const curIdx = postInfo.index;
+        const curSector = postInfo.sample ? postInfo.sample.sector : 0;
+
+        const forwardDelta = (curIdx - this.prevIdx + n) % n;
+        const maxReasonableJump = Math.max(24, Math.floor(n * 0.22));
+        if (forwardDelta > maxReasonableJump && forwardDelta < n * 0.85) {
+          this.triggerShortcutInvalid(`#${this.id} ショートカット検知 (NC)`);
+        }
+
+        const prevSector = samples[this.prevIdx] ? samples[this.prevIdx].sector : 0;
+        if (curSector !== prevSector) {
+          const sectorStep = (curSector - prevSector + SECTOR_COUNT) % SECTOR_COUNT;
+          if (sectorStep > 1 && sectorStep < SECTOR_COUNT - 1) {
+            this.triggerShortcutInvalid(`#${this.id} セクター飛び越し (NC)`);
+          }
+          if (!this.visitedSectors[curSector]) {
+            this.visitedSectors[curSector] = true;
+            this.sectorOrderCount++;
+          }
+          if (curSector === this.expectedNextSector) {
+            this.expectedNextSector = (this.expectedNextSector + 1) % SECTOR_COUNT;
+          } else if (curSector !== 0) {
+            this.triggerShortcutInvalid(`#${this.id} セクター順不正 (NC)`);
+          }
+        }
+
+        // 9. ラップ完了検出
+        if (curIdx > n * 0.4 && curIdx < n * 0.65) {
+          this.passedHalf = true;
+        }
+        if (this.passedHalf && this.prevIdx > n * 0.8 && curIdx < n * 0.15) {
+          const visitedAll = this.visitedSectors.every(Boolean);
+          const isValidLap = !this.lapInvalid && visitedAll;
+
+          if (!visitedAll) {
+            this.lapInvalid = true;
+          }
+
+          if (isValidLap) {
+            this.learnedLaps++;
+            for (let i = 0; i < n; i++) {
+              this.segConfidence[i] = Math.min(1.0, this.segConfidence[i] + 0.12 * state.ai.learnRate);
+            }
+            this.recalcLearningProgress();
+
+            if (this.isMain) {
+              const finishedTime = this.lapTime;
+              state.lastLapTime = finishedTime;
+              if (state.bestLapTime === null || finishedTime < state.bestLapTime) {
+                state.bestLapTime = finishedTime;
+                state.bestGhostFrames = [...this.currentGhostFrames];
+                showToast(`ベストラップ更新！ ${formatTime(finishedTime)} (学習度 ${this.learningProgress}%)`);
+              }
+            }
+          } else if (this.isMain) {
+            showToast(`LAP ${this.lap} はショートカットのため Invalid / NC`);
+          }
+
+          this.lapTime = 0;
+          this.currentGhostFrames = [];
+          this.lap++;
+          this.passedHalf = false;
+          this.resetSectorTracking(curSector);
+        }
+        this.prevIdx = curIdx;
+
+        if (this.isMain) {
+          this.lapTime += dt;
+          this.ghostTimer += dt;
+          if (this.ghostTimer >= 0.05) {
+            this.ghostTimer = 0;
+            this.currentGhostFrames.push({ x: this.x, y: this.y, angle: this.angle, t: this.lapTime });
+          }
+        }
+      }
+
+      castRay(angle, maxLen) {
+        const step = 5;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        for (let d = 8; d <= maxLen; d += step) {
+          const rx = this.x + cos * d;
+          const ry = this.y + sin * d;
+          if (!isOnTrack(rx, ry, 2)) {
+            return d;
+          }
+        }
+        return maxLen;
+      }
+
+      draw(ctx) {
+        if (this.trail.length > 2) {
+          ctx.beginPath();
+          ctx.moveTo(this.trail[0].x, this.trail[0].y);
+          for (let i = 1; i < this.trail.length; i++) {
+            ctx.lineTo(this.trail[i].x, this.trail[i].y);
+          }
+          ctx.strokeStyle = this.lapInvalid ? 'rgba(245, 158, 11, 0.25)' : (this.isMain ? 'rgba(6, 182, 212, 0.28)' : 'rgba(148, 163, 184, 0.16)');
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        if (state.showSensors && this.isMain && this.sensors.length > 0) {
+          this.sensors.forEach(s => {
+            const ex = this.x + Math.cos(s.angle) * s.dist;
+            const ey = this.y + Math.sin(s.angle) * s.dist;
+            const danger = s.norm < 0.35;
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y);
+            ctx.lineTo(ex, ey);
+            ctx.strokeStyle = danger ? 'rgba(244, 63, 94, 0.7)' : 'rgba(34, 211, 238, 0.34)';
+            ctx.lineWidth = danger ? 1.5 : 1.0;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(ex, ey, danger ? 3 : 2, 0, Math.PI * 2);
+            ctx.fillStyle = danger ? '#f43f5e' : '#22d3ee';
+            ctx.fill();
+          });
+        }
+
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.angle);
+        ctx.scale(CAR_SCALE, CAR_SCALE);
+
+        if (this.shortcutAlertTimer > 0) {
+          const pulse = 0.45 + 0.45 * Math.abs(Math.sin(performance.now() * 0.016));
+          ctx.strokeStyle = `rgba(245, 158, 11, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.roundRect(-18, -13, 36, 26, 7);
+          ctx.stroke();
+        } else if (this.isSideBySide || this.isOvertaking || this.slipstreamActive) {
+          ctx.strokeStyle = this.isSideBySide ? 'rgba(245, 158, 11, 0.85)' : 'rgba(56, 189, 248, 0.55)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.roundRect(-16, -11, 32, 22, 6);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.roundRect(-14, -8, 28, 18, 5);
+        ctx.fill();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(5, -10, 7, 3.5);
+        ctx.fillRect(5, 6.5, 7, 3.5);
+        ctx.fillRect(-12, -10, 7, 3.5);
+        ctx.fillRect(-12, 6.5, 7, 3.5);
+
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+        ctx.roundRect(-14, -8, 28, 16, 4);
+        ctx.fill();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.roundRect(-4, -5.5, 11, 11, 2.5);
+        ctx.fill();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(-14.5, -7.5, 3, 15);
+
+        if (this.brake > 0.2) {
+          ctx.fillStyle = '#f43f5e';
+          ctx.fillRect(-14.5, -6, 2, 3);
+          ctx.fillRect(-14.5, 3, 2, 3);
+        }
+
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(12, -6, 2.5, 3);
+        ctx.fillRect(12, 3, 2.5, 3);
+
+        ctx.restore();
+
+        ctx.fillStyle = this.lapInvalid ? '#fbbf24' : '#f8fafc';
+        ctx.font = 'bold 8px JetBrains Mono';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`#${this.id} ${this.learningProgress}%${this.lapInvalid ? ' NC' : ''}`, this.x, this.y - 12);
+
+        if (this.shortcutAlertTimer > 0) {
+          ctx.fillStyle = '#fef08a';
+          ctx.font = 'bold 8px JetBrains Mono';
+          ctx.fillText('SC!', this.x, this.y - 22);
+        }
+        ctx.textAlign = 'start';
+        ctx.textBaseline = 'alphabetic';
+      }
+    }
+
+    function otherIdxSafe(other, fallbackIdx) {
+      return typeof other.prevIdx === 'number' ? other.prevIdx : fallbackIdx;
+    }
+
+    function resolveCarSeparations() {
+      const minDist = CAR_COLLISION_RADIUS * 2.05;
+      const cars = state.cars;
+      for (let i = 0; i < cars.length; i++) {
+        for (let j = i + 1; j < cars.length; j++) {
+          const a = cars[i];
+          const b = cars[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.001 && dist < minDist) {
+            const overlap = (minDist - dist) * 0.5;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            a.x -= nx * overlap;
+            a.y -= ny * overlap;
+            b.x += nx * overlap;
+            b.y += ny * overlap;
+            const push = 16;
+            a.vx -= nx * push * 0.1;
+            a.vy -= ny * push * 0.1;
+            b.vx += nx * push * 0.1;
+            b.vy += ny * push * 0.1;
+          }
+        }
+      }
+    }
+
+    function resetCars(clearLearning = false) {
+      state.particles = [];
+      if (clearLearning || state.cars.length !== state.carCount) {
+        state.cars = [];
+        for (let i = 0; i < state.carCount; i++) {
+          state.cars.push(new RCCar(CAR_PRESETS[i], i));
+        }
+      } else {
+        state.cars.forEach(car => car.reset(false));
+      }
+      renderCarRoster();
+      updateStatusUI();
+    }
+
+    function renderCarRoster() {
+      el.carRoster.innerHTML = '';
+      for (let i = 0; i < state.cars.length; i++) {
+        const c = state.cars[i];
+        const div = document.createElement('div');
+        div.className = 'flex items-center justify-between gap-1 px-2 py-1 rounded bg-slate-950/70 border border-slate-800 text-slate-300';
+        div.innerHTML = `
+          <span class="flex items-center gap-1.5 truncate">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${c.color}"></span>
+            <span class="truncate">${c.label}</span>
+          </span>
+          <span class="text-purple-300 font-bold shrink-0" id="roster-learn-${c.id}">${c.learningProgress}%</span>
+        `;
+        el.carRoster.appendChild(div);
+      }
+    }
+
+    function getSpeedColor(normCurv) {
+      if (normCurv < 0.25) return '#10b981';
+      if (normCurv < 0.45) return '#06b6d4';
+      if (normCurv < 0.70) return '#f59e0b';
+      return '#f43f5e';
+    }
+
+    // =========================================================================
+    // 描画処理
+    // =========================================================================
+    function drawGrid() {
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+      ctx.lineWidth = 1;
+      const step = 40;
+      ctx.beginPath();
+      for (let x = 0; x < canvasW; x += step) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvasH);
+      }
+      for (let y = 0; y < canvasH; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvasW, y);
+      }
+      ctx.stroke();
+    }
+
+    function drawTrack() {
+      const s = state.trackSamples;
+      if (s.length < 3) return;
+
+      const buildPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(s[0].x, s[0].y);
+        for (let i = 1; i < s.length; i++) {
+          ctx.lineTo(s[i].x, s[i].y);
+        }
+        ctx.closePath();
+      };
+
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.miterLimit = 2;
+
+      buildPath();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = state.trackWidth + 24;
+      ctx.stroke();
+
+      buildPath();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = state.trackWidth + 12;
+      ctx.stroke();
+
+      buildPath();
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = state.trackWidth + 12;
+      ctx.setLineDash([18, 18]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      buildPath();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = state.trackWidth;
+      ctx.stroke();
+
+      buildPath();
+      ctx.strokeStyle = '#263348';
+      ctx.lineWidth = state.trackWidth - 8;
+      ctx.stroke();
+
+      buildPath();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([7, 9]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (state.showRacingLine && s[0].rx !== undefined) {
+        const agg = state.ai.racingLineAgg;
+        const maxC = Math.max(0.0001, state.maxRaceCurv);
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 3.2;
+
+        for (let i = 0; i < s.length; i++) {
+          const p1 = s[i];
+          const p2 = s[(i + 1) % s.length];
+          const x1 = p1.x + p1.nx * (p1.raceOffset * agg);
+          const y1 = p1.y + p1.ny * (p1.raceOffset * agg);
+          const x2 = p2.x + p2.nx * (p2.raceOffset * agg);
+          const y2 = p2.y + p2.ny * (p2.raceOffset * agg);
+          const normC = Math.min(1, p1.absCurv / maxC);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = getSpeedColor(normC);
+          ctx.stroke();
+        }
+
+        state.apexIndices.forEach(idx => {
+          const p = s[idx];
+          const ax = p.x + p.nx * (p.raceOffset * agg);
+          const ay = p.y + p.ny * (p.raceOffset * agg);
+          ctx.beginPath();
+          ctx.arc(ax, ay, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#facc15';
+          ctx.fill();
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = '#0f172a';
+          ctx.stroke();
+        });
+      }
+
+      const p0 = s[0];
+      ctx.save();
+      ctx.translate(p0.x, p0.y);
+      ctx.rotate(Math.atan2(p0.ny, p0.nx));
+      const halfW = state.trackWidth / 2;
+      const sq = 8;
+      const rows = 2;
+      const cols = Math.floor(state.trackWidth / sq);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
+          ctx.fillRect(-halfW + c * sq, -sq + r * sq, sq, sq);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawWaypoints() {
+      if (state.mode !== 'design') return;
+
+      if (state.hoverSegment && state.hoverIndex === -1 && state.dragIndex === -1) {
+        ctx.beginPath();
+        ctx.arc(state.hoverSegment.x, state.hoverSegment.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.35)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#22d3ee';
+        ctx.setLineDash([3, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      state.waypoints.forEach((p, idx) => {
+        const isHover = idx === state.hoverIndex || idx === state.dragIndex;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isHover ? 9 : 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = idx === 0 ? '#10b981' : (isHover ? '#22d3ee' : '#06b6d4');
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 10px JetBrains Mono';
+        ctx.fillText(idx === 0 ? 'S/G' : String(idx), p.x + 10, p.y - 8);
+      });
+    }
+
+    function drawGhost(mainCar) {
+      if (!state.showGhost || state.bestGhostFrames.length === 0 || !mainCar) return;
+      const frames = state.bestGhostFrames;
+      const t = mainCar.lapTime;
+      let frame = frames[frames.length - 1];
+      for (let i = 0; i < frames.length; i++) {
+        if (frames[i].t >= t) {
+          frame = frames[i];
+          break;
+        }
+      }
+      if (!frame) return;
+
+      ctx.save();
+      ctx.translate(frame.x, frame.y);
+      ctx.rotate(frame.angle);
+      ctx.scale(CAR_SCALE, CAR_SCALE);
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = '#a855f7';
+      ctx.beginPath();
+      ctx.roundRect(-14, -8, 28, 16, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#e9d5ff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawParticles(dt) {
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        ctx.globalAlpha = p.life / p.maxLife;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function formatTime(sec) {
+      if (sec === null || isNaN(sec)) return '--:--.--';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      const ms = Math.floor((sec % 1) * 100);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(2, '0')}`;
+    }
+
+    function updateTelemetryHUD(car) {
+      if (!car) return;
+      el.hudLap.textContent = `LAP ${car.lap}`;
+      if (car.lapInvalid) {
+        el.hudLapStatus.textContent = 'NC';
+        el.hudLapStatus.className = 'text-[9px] font-mono-tech font-bold px-1.5 py-0.5 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50';
+      } else {
+        el.hudLapStatus.textContent = 'VALID';
+        el.hudLapStatus.className = 'text-[9px] font-mono-tech font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+      }
+
+      el.hudTimeCurrent.textContent = formatTime(car.lapTime);
+      el.hudTimeLast.textContent = formatTime(state.lastLapTime);
+      el.hudTimeBest.textContent = formatTime(state.bestLapTime);
+
+      el.hudLearnPct.textContent = `${car.learningProgress}% (${car.learnedLaps}周)`;
+      el.hudBarLearn.style.width = `${car.learningProgress}%`;
+
+      let sum = 0;
+      for (const c of state.cars) {
+        sum += c.learningProgress;
+        const rEl = document.getElementById(`roster-learn-${c.id}`);
+        if (rEl) rEl.textContent = `${c.learningProgress}%`;
+      }
+      const avg = state.cars.length > 0 ? Math.round(sum / state.cars.length) : 0;
+      el.valAvgLearn.textContent = `平均 ${avg}%`;
+
+      const kmh = Math.round(car.speed * 0.36);
+      el.hudSpeed.textContent = kmh;
+
+      const thr = Math.round(car.throttle * 100);
+      el.hudValThrottle.textContent = `${thr}%`;
+      el.hudBarThrottle.style.width = `${thr}%`;
+
+      const brk = Math.round(car.brake * 100);
+      el.hudValBrake.textContent = `${brk}%`;
+      el.hudBarBrake.style.width = `${brk}%`;
+
+      const steerDeg = Math.round(car.steer * 35);
+      el.hudValSteer.textContent = `${steerDeg}°`;
+      const steerPct = Math.abs(car.steer) * 50;
+      el.hudBarSteer.style.left = car.steer >= 0 ? '50%' : `${50 - steerPct}%`;
+      el.hudBarSteer.style.width = `${steerPct}%`;
+
+      el.badgeShortcut.classList.toggle('hidden', !(car.lapInvalid || car.shortcutAlertTimer > 0));
+      el.badgeOfftrack.classList.toggle('hidden', !car.isOffTrack);
+      el.badgeLearning.classList.toggle('hidden', car.learningProgress >= 95);
+      el.badgeBattle.classList.toggle('hidden', !car.isSideBySide);
+      el.badgeSlip.classList.toggle('hidden', !car.slipstreamActive);
+      el.badgeClean.classList.toggle('hidden', !car.isCleanAir);
+    }
+
+    // =========================================================================
+    // メインループ
+    // =========================================================================
+    let lastTime = performance.now();
+    function loop(now) {
+      const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      if (state.mode === 'sim' && state.isRunning) {
+        const subSteps = state.simSpeed;
+        for (let s = 0; s < subSteps; s++) {
+          state.cars.forEach(car => car.update(rawDt, state.cars));
+          resolveCarSeparations();
+        }
+      }
+
+      ctx.clearRect(0, 0, canvasW, canvasH);
+      drawGrid();
+      drawTrack();
+      drawParticles(state.isRunning ? rawDt : 0);
+
+      if (state.mode === 'sim') {
+        const mainCar = state.cars.find(c => c.isMain);
+        drawGhost(mainCar);
+        state.cars.forEach(car => car.draw(ctx));
+        updateTelemetryHUD(mainCar);
+      } else {
+        drawWaypoints();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    // =========================================================================
+    // ポインター操作（デザインモード）
+    // =========================================================================
+    function getCanvasPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function findWaypointAt(x, y) {
+      for (let i = 0; i < state.waypoints.length; i++) {
+        if (Math.hypot(state.waypoints[i].x - x, state.waypoints[i].y - y) < 16) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    function findTrackInsertPoint(x, y) {
+      if (state.trackSamples.length < 3) return null;
+      const info = getNearestTrackInfo(x, y);
+      if (info.dist <= state.trackWidth * 0.65 && info.sample) {
+        return { segIndex: info.sample.segIndex, x: info.sample.x, y: info.sample.y };
+      }
+      return null;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (state.mode !== 'design') return;
+      if (e.button === 2) return;
+      const pos = getCanvasPos(e);
+      const idx = findWaypointAt(pos.x, pos.y);
+      if (idx !== -1) {
+        saveHistory();
+        state.dragIndex = idx;
+      } else {
+        const insertPt = findTrackInsertPoint(pos.x, pos.y);
+        saveHistory();
+        if (insertPt) {
+          const insertIdx = insertPt.segIndex + 1;
+          state.waypoints.splice(insertIdx, 0, { x: pos.x, y: pos.y });
+          state.dragIndex = insertIdx;
+          showToast(`コーナー #${insertIdx} を挿入しました`);
+        } else {
+          state.waypoints.push({ x: pos.x, y: pos.y });
+        }
+        rebuildTrackSamples();
+        updateStatusUI();
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (state.mode !== 'design') return;
+      const pos = getCanvasPos(e);
+      if (state.dragIndex !== -1) {
+        state.waypoints[state.dragIndex].x = Math.max(20, Math.min(canvasW - 20, pos.x));
+        state.waypoints[state.dragIndex].y = Math.max(20, Math.min(canvasH - 20, pos.y));
+        rebuildTrackSamples();
+        state.hoverSegment = null;
+      } else {
+        state.hoverIndex = findWaypointAt(pos.x, pos.y);
+        state.hoverSegment = state.hoverIndex === -1 ? findTrackInsertPoint(pos.x, pos.y) : null;
+        canvas.style.cursor = state.hoverIndex !== -1 ? 'grab' : (state.hoverSegment ? 'copy' : 'crosshair');
+      }
+    });
+
+    window.addEventListener('pointerup', () => { state.dragIndex = -1; });
+
+    canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      if (state.mode !== 'design') return;
+      const pos = getCanvasPos(e);
+      const idx = findWaypointAt(pos.x, pos.y);
+      if (idx !== -1 && state.waypoints.length > 3) {
+        saveHistory();
+        state.waypoints.splice(idx, 1);
+        rebuildTrackSamples();
+        updateStatusUI();
+        showToast('ウェイポイントを削除しました');
+      }
+    });
+
+    // =========================================================================
+    // UIイベントバインディング
+    // =========================================================================
+    function setMode(mode) {
+      state.mode = mode;
+      if (mode === 'design') {
+        state.isRunning = false;
+        el.btnModeDesign.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 bg-cyan-600 text-white shadow';
+        el.btnModeSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white';
+        el.hudTelemetryWrapper.classList.add('hidden');
+        el.hudDesignHint.classList.remove('hidden');
+        el.statusMode.textContent = 'MODE: DESIGN';
+        updatePlayButton();
+      } else {
+        if (state.waypoints.length < 3) {
+          showToast('コースを3点以上配置してください');
+          return;
+        }
+        rebuildTrackSamples();
+        resetCars(false);
+        state.isRunning = true;
+        el.btnModeSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 bg-emerald-600 text-white shadow';
+        el.btnModeDesign.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white';
+        el.hudTelemetryWrapper.classList.remove('hidden');
+        el.hudDesignHint.classList.add('hidden');
+        el.statusMode.textContent = 'MODE: SIMULATION';
+        canvas.style.cursor = 'default';
+        updatePlayButton();
+      }
+    }
+
+    function updatePlayButton() {
+      if (state.isRunning) {
+        el.iconPlayPause.className = 'fa-solid fa-pause';
+        el.textPlayPause.textContent = '停止';
+        el.btnPlayPause.classList.replace('bg-emerald-600', 'bg-amber-600');
+        el.btnPlayPause.classList.replace('hover:bg-emerald-500', 'hover:bg-amber-500');
+      } else {
+        el.iconPlayPause.className = 'fa-solid fa-play';
+        el.textPlayPause.textContent = '走行';
+        el.btnPlayPause.classList.replace('bg-amber-600', 'bg-emerald-600');
+        el.btnPlayPause.classList.replace('hover:bg-amber-500', 'hover:bg-emerald-500');
+      }
+    }
+
+    function updateStatusUI() {
+      el.statusPoints.textContent = `PTS: ${state.waypoints.length}`;
+      el.statusCars.textContent = `CARS: ${state.carCount}`;
+    }
+
+    function syncRacingLineToggleUI() {
+      el.chkShowRacingLine.checked = state.showRacingLine;
+      el.btnToggleRacingLine.classList.toggle('text-amber-300', state.showRacingLine);
+      el.btnToggleRacingLine.classList.toggle('border-amber-500/40', state.showRacingLine);
+      el.btnToggleRacingLine.classList.toggle('text-slate-400', !state.showRacingLine);
+    }
+
+    el.btnModeDesign.addEventListener('click', () => setMode('design'));
+    el.btnModeSim.addEventListener('click', () => setMode('sim'));
+
+    el.btnToggleTelemetry.addEventListener('click', () => {
+      state.showTelemetry = !state.showTelemetry;
+      if (state.showTelemetry) {
+        el.hudTelemetry.classList.remove('hidden');
+        el.iconToggleTelemetry.className = 'fa-solid fa-eye-slash';
+        el.textToggleTelemetry.textContent = 'データを隠す';
+      } else {
+        el.hudTelemetry.classList.add('hidden');
+        el.iconToggleTelemetry.className = 'fa-solid fa-eye';
+        el.textToggleTelemetry.textContent = 'データを表示';
+      }
+    });
+
+    el.btnPlayPause.addEventListener('click', () => {
+      if (state.mode === 'design') setMode('sim');
+      else {
+        state.isRunning = !state.isRunning;
+        updatePlayButton();
+      }
+    });
+
+    el.btnSpeed.addEventListener('click', () => {
+      state.simSpeed = state.simSpeed === 1 ? 2 : (state.simSpeed === 2 ? 3 : 1);
+      el.btnSpeed.textContent = `${state.simSpeed}x`;
+    });
+
+    el.btnRestart.addEventListener('click', () => {
+      resetCars(false);
+      showToast('スタート位置にリセットしました（学習データは維持）');
+    });
+
+    document.getElementById('btn-reset-learning').addEventListener('click', () => {
+      state.cars.forEach(car => car.resetLearning());
+      el.valAvgLearn.textContent = '平均 8%';
+      renderCarRoster();
+      showToast('全車両の学習データをリセットしました');
+    });
+
+    el.btnToggleSidebar.addEventListener('click', () => {
+      el.sidebar.classList.toggle('translate-x-full');
+    });
+
+    el.btnToggleSensors.addEventListener('click', () => {
+      state.showSensors = !state.showSensors;
+      el.btnToggleSensors.classList.toggle('text-cyan-400', state.showSensors);
+      el.btnToggleSensors.classList.toggle('text-slate-400', !state.showSensors);
+    });
+
+    el.btnToggleRacingLine.addEventListener('click', () => {
+      state.showRacingLine = !state.showRacingLine;
+      syncRacingLineToggleUI();
+    });
+
+    el.chkShowRacingLine.addEventListener('change', (e) => {
+      state.showRacingLine = e.target.checked;
+      syncRacingLineToggleUI();
+    });
+
+    document.querySelectorAll('.sidebar-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        hideHelpTooltip();
+        document.querySelectorAll('.sidebar-tab').forEach(b => {
+          b.classList.remove('border-cyan-500', 'text-cyan-400');
+          b.classList.add('border-transparent', 'text-slate-400');
+        });
+        btn.classList.add('border-cyan-500', 'text-cyan-400');
+        btn.classList.remove('border-transparent', 'text-slate-400');
+        const target = btn.dataset.tab;
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+        document.getElementById(`tab-${target}`).classList.remove('hidden');
+      });
+    });
+
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        loadPreset(btn.dataset.preset);
+        showToast(`プリセット「${btn.textContent.trim()}」を読み込みました`);
+      });
+    });
+
+    document.querySelectorAll('.car-count-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const count = parseInt(btn.dataset.count, 10);
+        state.carCount = count;
+        el.valCarCount.textContent = `${count}台`;
+        document.querySelectorAll('.car-count-btn').forEach(b => {
+          const active = parseInt(b.dataset.count, 10) === count;
+          b.className = active
+            ? 'car-count-btn py-1.5 rounded-lg bg-cyan-600 border border-cyan-400 text-white text-xs font-mono-tech font-bold transition'
+            : 'car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition';
+        });
+        resetCars(true);
+        showToast(`走行台数を ${count}台 に設定しました`);
+      });
+    });
+
+    document.getElementById('btn-add-corner').addEventListener('click', () => {
+      const pts = state.waypoints;
+      if (pts.length < 3) {
+        saveHistory();
+        pts.push({ x: canvasW / 2 + (Math.random() - 0.5) * 120, y: canvasH / 2 + (Math.random() - 0.5) * 120 });
+        rebuildTrackSamples();
+        updateStatusUI();
+        return;
+      }
+      let maxDist = -1;
+      let bestIdx = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        if (d > maxDist) { maxDist = d; bestIdx = i; }
+      }
+      saveHistory();
+      const a = pts[bestIdx];
+      const b = pts[(bestIdx + 1) % pts.length];
+      pts.splice(bestIdx + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      rebuildTrackSamples();
+      updateStatusUI();
+      showToast(`コーナーを追加しました (全${pts.length}点)`);
+    });
+
+    document.getElementById('btn-remove-corner').addEventListener('click', () => {
+      if (state.waypoints.length <= 3) {
+        showToast('これ以上は削除できません（最低3点必要）');
+        return;
+      }
+      saveHistory();
+      state.waypoints.pop();
+      rebuildTrackSamples();
+      updateStatusUI();
+      showToast(`最後のコーナーを削除しました (全${state.waypoints.length}点)`);
+    });
+
+    document.getElementById('btn-undo').addEventListener('click', () => {
+      if (state.history.length > 0) {
+        state.waypoints = state.history.pop();
+        rebuildTrackSamples();
+        updateStatusUI();
+      }
+    });
+
+    document.getElementById('btn-clear-course').addEventListener('click', () => {
+      saveHistory();
+      state.waypoints = [];
+      state.trackSamples = [];
+      state.apexIndices = [];
+      state.bestLapTime = null;
+      state.bestGhostFrames = [];
+      updateStatusUI();
+      showToast('コースをクリアしました');
+    });
+
+    function bindSlider(id, valId, fmt, onChange) {
+      const inp = document.getElementById(id);
+      const val = document.getElementById(valId);
+      inp.addEventListener('input', () => {
+        const v = parseFloat(inp.value);
+        val.textContent = fmt(v);
+        onChange(v);
+      });
+    }
+
+    bindSlider('inp-track-width', 'val-track-width', v => `${v}px`, v => {
+      state.trackWidth = v;
+      computeRacingLine();
+    });
+    bindSlider('inp-surface-grip', 'val-surface-grip', v => v.toFixed(2), v => { state.surfaceGrip = v; });
+    bindSlider('inp-learn-rate', 'val-learn-rate', v => `${v.toFixed(1)}x`, v => { state.ai.learnRate = v; });
+    bindSlider('inp-opt-iters', 'val-opt-iters', v => `${Math.round(v)}回`, v => {
+      state.ai.optIterations = Math.round(v);
+      computeRacingLine();
+    });
+    bindSlider('inp-racingline-agg', 'val-racingline-agg', v => `${v}%`, v => { state.ai.racingLineAgg = v / 100; });
+    bindSlider('inp-pid-p', 'val-pid-p', v => v.toFixed(2), v => { state.ai.kp = v; });
+    bindSlider('inp-pid-i', 'val-pid-i', v => v.toFixed(3), v => { state.ai.ki = v; });
+    bindSlider('inp-pid-d', 'val-pid-d', v => v.toFixed(2), v => { state.ai.kd = v; });
+    bindSlider('inp-ai-speed', 'val-ai-speed', v => `${v}%`, v => { state.ai.targetSpeed = v / 100; });
+    bindSlider('inp-ai-brake', 'val-ai-brake', v => v.toFixed(2), v => { state.ai.cornerBrake = v; });
+    bindSlider('inp-sensor-len', 'val-sensor-len', v => `${v}px`, v => { state.ai.sensorLen = v; });
+    bindSlider('inp-sensor-fov', 'val-sensor-fov', v => `${v}°`, v => { state.ai.sensorFov = v; });
+    bindSlider('inp-car-maxspeed', 'val-car-maxspeed', v => `${v}`, v => { state.carSpec.maxSpeed = v; });
+    bindSlider('inp-car-accel', 'val-car-accel', v => `${v}`, v => { state.carSpec.accel = v; });
+    bindSlider('inp-car-grip', 'val-car-grip', v => v.toFixed(1), v => { state.carSpec.grip = v; });
+    bindSlider('inp-car-brake', 'val-car-brake', v => `${v}`, v => { state.carSpec.brake = v; });
+
+    document.getElementById('chk-ghost').addEventListener('change', (e) => {
+      state.showGhost = e.target.checked;
+    });
+
+    document.getElementById('btn-clear-ghost').addEventListener('click', () => {
+      state.bestLapTime = null;
+      state.bestGhostFrames = [];
+      state.lastLapTime = null;
+      showToast('ゴーストとベストラップを消去しました');
+    });
+
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      renderCarRoster();
+      syncRacingLineToggleUI();
+      bindHelpButtons();
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>
