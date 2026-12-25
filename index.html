@@ -2565,8 +2565,8 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
-    // =========================================================================
-    // 自動セーブ＆自動復元システム (localStorage)
+        // =========================================================================
+    // 自動セーブ＆自動復元システム (localStorage) - 修正版
     // =========================================================================
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
 
@@ -2585,18 +2585,18 @@
           bestLapTime: state.bestLapTime,
           bestGhostFrames: state.bestGhostFrames,
           lastLapTime: state.lastLapTime,
-          // 各車両の学習進捗とAIパラメータを保存
           carsLearning: (state.cars || []).map(c => ({
             id: c.id,
             learnProgress: c.learnProgress ?? 0,
             learnedParams: c.learnedParams ?? null,
             bestLap: c.bestLap ?? null,
-            lapCount: c.lapCount ?? 0
+            lapCount: c.lapCount ?? 0,
+            sectorBest: c.sectorBest ?? null
           }))
         };
         localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(saveData));
       } catch (e) {
-        console.warn('オートセーブ失敗（容量超過など）:', e);
+        console.warn('オートセーブ失敗:', e);
       }
     }
 
@@ -2606,7 +2606,6 @@
         if (!raw) return;
         const data = JSON.parse(raw);
 
-        // 各種数値・設定の復元
         if (typeof data.trackWidth === 'number') state.trackWidth = data.trackWidth;
         if (typeof data.surfaceGrip === 'number') state.surfaceGrip = data.surfaceGrip;
         if (typeof data.carCount === 'number') state.carCount = data.carCount;
@@ -2616,18 +2615,15 @@
         if (data.ai) Object.assign(state.ai, data.ai);
         if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
 
-        // コースの復元と再構築
         if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
           state.waypoints = data.waypoints;
           if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
         }
 
-        // ベストラップ・ゴーストの復元
         if (data.bestLapTime !== undefined) state.bestLapTime = data.bestLapTime;
         if (Array.isArray(data.bestGhostFrames)) state.bestGhostFrames = data.bestGhostFrames;
         if (data.lastLapTime !== undefined) state.lastLapTime = data.lastLapTime;
 
-        // UIスライダーと表示値の同期
         const syncUI = (id, valId, rawVal, fmt) => {
           const inp = document.getElementById(id);
           const val = document.getElementById(valId);
@@ -2656,16 +2652,12 @@
         if (chkGhost) chkGhost.checked = state.showGhost;
         if (el.valCarCount) el.valCarCount.textContent = state.carCount;
 
-        // 車両の生成と学習データの復元
         if (typeof resetCars === 'function') resetCars();
         if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
           data.carsLearning.forEach(savedCar => {
             const target = state.cars.find(c => c.id === savedCar.id);
             if (target) {
-              if (savedCar.learnProgress !== undefined) target.learnProgress = savedCar.learnProgress;
-              if (savedCar.learnedParams) target.learnedParams = savedCar.learnedParams;
-              if (savedCar.bestLap !== undefined) target.bestLap = savedCar.bestLap;
-              if (savedCar.lapCount !== undefined) target.lapCount = savedCar.lapCount;
+              Object.assign(target, savedCar);
             }
           });
         }
@@ -2680,25 +2672,28 @@
       }
     }
 
-    // 起動時に自動復元を実行し、その後は3秒ごとに自動保存＆画面離脱時にも保存
-    window.addEventListener('load', () => {
-      setTimeout(loadLabData, 100);
-      setInterval(saveLabData, 3000);
-    });
+    // 起動後少し待ってから復元（初期コース生成の後に上書きするため）
+    setTimeout(() => {
+      loadLabData();
+      setInterval(saveLabData, 2000);
+    }, 300);
     window.addEventListener('beforeunload', saveLabData);
 
-    // 右下に「保存データ初期化」ボタンを追加
-    (function addResetSaveButton() {
+    // トップヘッダーの「リセットボタン」の横に「データ初期化」ボタンを追加
+    (function addHeaderResetButton() {
+      const restartBtn = document.getElementById('btn-restart');
+      if (!restartBtn || !restartBtn.parentElement) return;
       const btn = document.createElement('button');
-      btn.textContent = '保存データ初期化';
-      btn.className = 'fixed bottom-3 right-3 z-50 px-2.5 py-1 rounded bg-slate-800/90 hover:bg-rose-900/90 border border-slate-700 hover:border-rose-500 text-[11px] text-slate-400 hover:text-rose-200 transition shadow-lg';
+      btn.innerHTML = '<i class="fa-solid fa-trash-can"></i><span class="hidden sm:inline ml-1">データ初期化</span>';
+      btn.title = '自動保存された進行状況をすべて消去して初期化';
+      btn.className = 'px-2 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-800 border border-rose-800/70 text-rose-300 hover:text-white text-xs font-semibold transition flex items-center';
       btn.onclick = () => {
         if (confirm('自動保存されたコース・AI学習データ・記録をすべて消去して初期状態に戻しますか？')) {
           localStorage.removeItem(AUTOSAVE_KEY);
           location.reload();
         }
       };
-      document.body.appendChild(btn);
+      restartBtn.parentElement.insertBefore(btn, restartBtn.nextSibling);
     })();
   </script>
 </body>
