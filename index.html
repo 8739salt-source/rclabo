@@ -2668,7 +2668,7 @@
       }
       recalcRacingLineCurvature();
     }
-    // === パート2：白いポイント操作＆描画 ===
+        // === パート2A：座標計算＆クリック追加 ===
     const _origComputeRacingLine = computeRacingLine;
     computeRacingLine = function(forceAuto = false) {
       if (forceAuto) state.customLinePins = new Array();
@@ -2680,10 +2680,18 @@
       }
     };
 
+    function getPointerCanvasXY(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top
+      };
+    }
+
     function findCustomPinAt(x, y) {
       const s = state.trackSamples;
       if (!s || s.length < 12 || !Array.isArray(state.customLinePins)) return -1;
-      let best = -1, dist = 18;
+      let best = -1, dist = 20;
       for (let p = 0; p < state.customLinePins.length; p++) {
         const pin = state.customLinePins.at(p);
         const idx = Math.max(0, Math.min(s.length - 1, Math.round(pin.sampleIdx)));
@@ -2714,7 +2722,7 @@
 
     canvas.addEventListener('pointerdown', e => {
       if (state.mode !== 'design' || !state.editRacingLineMode || e.button === 2) return;
-      const pos = getCanvasPos(e);
+      const pos = getPointerCanvasXY(e);
       e.stopImmediatePropagation();
 
       const existingPin = findCustomPinAt(pos.x, pos.y);
@@ -2738,7 +2746,7 @@
 
       if (state.trackSamples.length < 12) return;
       const info = getNearestSampleAndOffset(pos.x, pos.y);
-      if (info.distFromCenter <= state.trackWidth * 1.2) {
+      if (info.distFromCenter <= state.trackWidth * 1.5) {
         state.customLinePins.push({ sampleIdx: info.sampleIdx, offset: info.offset });
         activePinIndex = state.customLinePins.length - 1;
         applyCustomPinsToTrack();
@@ -2748,10 +2756,10 @@
         showToast('コース内の好きな場所をクリックして白いポイントを追加してください');
       }
     }, true);
-
+    // === パート2B：ドラッグ・削除＆確実描画 ===
     canvas.addEventListener('pointermove', e => {
       if (state.mode !== 'design' || !state.editRacingLineMode) return;
-      const pos = getCanvasPos(e);
+      const pos = getPointerCanvasXY(e);
       e.stopImmediatePropagation();
       if (activePinIndex !== -1 && state.customLinePins.at(activePinIndex)) {
         const info = getNearestSampleAndOffset(pos.x, pos.y);
@@ -2774,7 +2782,7 @@
       if (state.mode !== 'design' || !state.editRacingLineMode) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const pos = getCanvasPos(e);
+      const pos = getPointerCanvasXY(e);
       const pinIdx = findCustomPinAt(pos.x, pos.y);
       if (pinIdx !== -1) {
         state.customLinePins.splice(pinIdx, 1);
@@ -2786,38 +2794,47 @@
       }
     }, true);
 
-    (function() {
-      const _raf = window.requestAnimationFrame;
-      function drawWhitePins() {
+    // メインの描画関数(draw)の完了直後に必ず白いポイントを上から重ねて描画する
+    (function hookMainDrawForPins() {
+      const renderPins = () => {
         const s = state.trackSamples;
-        if (s && s.length >= 12 && Array.isArray(state.customLinePins) && state.customLinePins.length > 0 && state.showRacingLine) {
-          ctx.save();
-          for (let p = 0; p < state.customLinePins.length; p++) {
-            const pin = state.customLinePins.at(p);
-            const idx = Math.max(0, Math.min(s.length - 1, Math.round(pin.sampleIdx)));
-            const pt = s.at(idx);
-            const isEdit = (state.mode === 'design' && state.editRacingLineMode);
-            const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
+        if (!s || s.length < 12 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) return;
+        if (!state.showRacingLine) return;
+        ctx.save();
+        for (let p = 0; p < state.customLinePins.length; p++) {
+          const pin = state.customLinePins.at(p);
+          const idx = Math.max(0, Math.min(s.length - 1, Math.round(pin.sampleIdx)));
+          const pt = s.at(idx);
+          const isEdit = (state.mode === 'design' && state.editRacingLineMode);
+          const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
 
-            ctx.beginPath();
-            ctx.arc(pt.rx, pt.ry, isHov ? 11 : (isEdit ? 8.5 : 5), 0, Math.PI * 2);
-            ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.35)' : 'rgba(255, 255, 255, 0.25)';
-            ctx.fill();
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, isHov ? 12 : (isEdit ? 9 : 5.5), 0, Math.PI * 2);
+          ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.35)' : 'rgba(255, 255, 255, 0.3)';
+          ctx.fill();
 
-            ctx.beginPath();
-            ctx.arc(pt.rx, pt.ry, isHov ? 7 : (isEdit ? 5.5 : 3.5), 0, Math.PI * 2);
-            ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
-            ctx.fill();
-            ctx.lineWidth = isEdit ? 2 : 1.5;
-            ctx.strokeStyle = '#0f172a';
-            ctx.stroke();
-          }
-          ctx.restore();
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, isHov ? 7.5 : (isEdit ? 6 : 4), 0, Math.PI * 2);
+          ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#0f172a';
+          ctx.stroke();
         }
-        _raf(drawWhitePins);
+        ctx.restore();
+      };
+
+      if (typeof draw === 'function') {
+        const _origDraw = draw;
+        draw = function() {
+          _origDraw.apply(this, arguments);
+          renderPins();
+        };
+      } else {
+        setInterval(renderPins, 16);
       }
-      _raf(drawWhitePins);
     })();
+
     // === パート3：自動セーブ＆ストレージ保存・読込 ===
     function getActiveWaypoints() {
       return savedWaypointsBackup ? savedWaypointsBackup : state.waypoints;
