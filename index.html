@@ -3005,6 +3005,79 @@
       dGrp.appendChild(bSave); dGrp.appendChild(bLoad); dGrp.appendChild(bRst); dGrp.appendChild(fInp);
       wrap.appendChild(dGrp);
     })();
+    // === パート5：可動域フル開放＆自動計算の干渉ゼロ化（上書き） ===
+    applyCustomPinsToTrack = function() {
+      const s = state.trackSamples, n = s.length;
+      if (n < 12) return;
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - 1);
+
+      for (let i = 0; i < n; i++) {
+        const pt = s.at(i);
+        if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = pt.raceOffset;
+        pt.raceOffset = pt.baseAutoOffset;
+      }
+
+      if (!Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
+        for (let i = 0; i < n; i++) {
+          const pt = s.at(i);
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        }
+        recalcRacingLineCurvature();
+        return;
+      }
+
+      const rad = Math.max(16, Math.round(n * 0.065));
+      const sigma2 = 2 * (rad * 0.45) ** 2;
+
+      for (let i = 0; i < n; i++) {
+        const pt = s.at(i);
+        let maxWeight = 0, weightedTargetSum = 0, weightSum = 0;
+
+        for (let p = 0; p < state.customLinePins.length; p++) {
+          const pin = state.customLinePins.at(p);
+          const pinIdx = Math.max(0, Math.min(n - 1, Math.round(pin.sampleIdx)));
+          let dist = Math.abs(i - pinIdx);
+          if (dist > n / 2) dist = n - dist;
+
+          if (dist <= rad * 1.6) {
+            const w = Math.exp(-(dist * dist) / sigma2);
+            if (w > maxWeight) maxWeight = w;
+            weightedTargetSum += pin.offset * w;
+            weightSum += w;
+          }
+        }
+
+        if (weightSum > 0) {
+          const targetOffset = weightedTargetSum / weightSum;
+          const blend = Math.min(1, maxWeight);
+          const finalOff = pt.baseAutoOffset * (1 - blend) + targetOffset * blend;
+          pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, finalOff));
+        }
+
+        pt.rx = pt.x + pt.nx * pt.raceOffset;
+        pt.ry = pt.y + pt.ny * pt.raceOffset;
+      }
+      recalcRacingLineCurvature();
+    };
+
+    getNearestSampleAndOffset = function(x, y) {
+      const s = state.trackSamples, n = s.length;
+      let bestIdx = 0, bestDistSq = Infinity;
+      for (let i = 0; i < n; i++) {
+        const pt = s.at(i);
+        const dSq = (x - pt.x) ** 2 + (y - pt.y) ** 2;
+        if (dSq < bestDistSq) { bestDistSq = dSq; bestIdx = i; }
+      }
+      const center = s.at(bestIdx);
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - 1);
+      const rawOff = (x - center.x) * center.nx + (y - center.y) * center.ny;
+      return {
+        sampleIdx: bestIdx,
+        offset: Math.max(-maxOff, Math.min(maxOff, rawOff)),
+        distFromCenter: Math.sqrt(bestDistSq)
+      };
+    };
 
      </script>
   </script>
