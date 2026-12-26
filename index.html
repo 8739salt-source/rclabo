@@ -3448,19 +3448,20 @@
       doubleRangeMax('inp-car-brake');
       doubleRangeMax('inp-ai-brake');
     })();
-        // === パート12（統合版）：超軽量・ふくらみ防止学習 ＆ 学習％リアルタイム変動 ===
+         // === パート12（完全NaN防止・安全版）：ふくらみ防止学習 ＆ 学習％リアルタイム変動 ===
     (function initSafeLineLearning() {
-      const TICK_MS = 80; // 負荷を極限まで下げるため80ms間隔の単一ループに統一
+      const TICK_MS = 80;
       let lastFrameTime = performance.now();
+
+      // 数値がNaNや無限大になっていたら安全な初期値へ戻すガード関数
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
       function ensureMemory(car, n) {
         if (!car.traceSpeedTrim || car.traceSpeedTrim.length !== n) {
           car.traceSpeedTrim = new Float32Array(n);
           car.traceSteerTrim = new Float32Array(n);
         }
-        if (typeof car.customLearnPct !== 'number') {
-          car.customLearnPct = 20.0; // 初期学習度 20%
-        }
+        car.customLearnPct = safeNum(car.customLearnPct, 20.0);
       }
 
       setInterval(() => {
@@ -3472,36 +3473,50 @@
         const samples = state.trackSamples;
         if (!samples || Math.sign(samples.length - 12) === -1) return;
         const n = samples.length;
-        const lr = Math.max(0.2, Math.min(3.0, state.ai.learnRate || 1.0));
-        const agg = Math.max(0, Math.min(1, state.ai.racingLineAgg));
+        const lr = Math.max(0.2, Math.min(3.0, safeNum(state.ai.learnRate, 1.0)));
+        const agg = Math.max(0, Math.min(1, safeNum(state.ai.racingLineAgg, 1.0)));
+        const maxSpecSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const brakeSpec = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
 
         let totalPct = 0;
         let count = 0;
 
         for (let cIdx = 0; cIdx < state.cars.length; cIdx++) {
           const car = state.cars.at(cIdx);
+          if (!car) continue;
           ensureMemory(car, n);
 
-          const info = getNearestTrackInfo(car.x, car.y);
-          const idx = info.index;
-          const pt = samples.at(idx);
+          // 車の座標・速度が万が一NaNになっていたらスキップして保護
+          if (!Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) {
+            continue;
+          }
 
-          // 1. 学習済みの進入減速とステア補正を適用（ふくらみ防止）
-          const trim = car.traceSpeedTrim[idx];
-          const steerCorr = car.traceSteerTrim[idx];
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index) || !Number.isFinite(info.signedLat)) continue;
+
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const pt = samples.at(idx);
+          if (!pt || !Number.isFinite(pt.raceOffset)) continue;
+
+          // 1. 学習済みの進入減速とステア補正を安全に適用
+          const trim = safeNum(car.traceSpeedTrim[idx], 0);
+          const steerCorr = safeNum(car.traceSteerTrim[idx], 0);
+
           if (Math.sign(trim - 0.005) === 1) {
-            const targetMax = state.carSpec.maxSpeed * Math.max(0.45, 1.0 - trim);
+            const targetMax = maxSpecSpd * Math.max(0.45, 1.0 - trim);
             if (Math.sign(car.speed - targetMax) === 1) {
-              const brake = (state.carSpec.brake || 440) * Math.min(1.0, trim * 2.0);
-              car.speed = Math.max(targetMax, car.speed - brake * dt);
+              const brake = brakeSpec * Math.min(1.0, trim * 2.0);
+              const nextSpd = Math.max(targetMax, car.speed - brake * dt);
+              if (Number.isFinite(nextSpd)) car.speed = nextSpd;
             }
           }
-          if (Math.sign(Math.abs(steerCorr) - 0.002) === 1) {
+          if (Math.sign(Math.abs(steerCorr) - 0.002) === 1 && Number.isFinite(car.angle)) {
             car.angle += steerCorr * dt * 2.0;
           }
 
           // 2. 低速時やバトル中は学習％の減点・学習をスキップ
-          const battleOff = Math.abs(car.battleOffset || 0);
+          const battleOff = Math.abs(safeNum(car.battleOffset, 0));
           if (Math.sign(40 - car.speed) === 1 || Math.sign(battleOff - 5) === 1) {
             totalPct += car.customLearnPct;
             count += 1;
@@ -3512,27 +3527,27 @@
           const desiredLat = pt.raceOffset * agg;
           const signedErr = info.signedLat - desiredLat;
           const absErr = Math.abs(signedErr);
-          const okRadius = Math.max(7, state.trackWidth * 0.12);
-          const maxErrRadius = Math.max(22, state.trackWidth * 0.55);
+          const okRadius = Math.max(7, trkWidth * 0.12);
+          const maxErrRadius = Math.max(22, trkWidth * 0.55);
+          const denom = Math.max(1, maxErrRadius - okRadius);
 
           if (Math.sign(okRadius - absErr) !== -1) {
-            // ライン上を綺麗にトレース中：100%に向かって上昇
             const acc = 1.0 - (absErr / okRadius);
-            car.customLearnPct = Math.min(100, car.customLearnPct + (0.18 + 0.35 * acc) * lr);
+            car.customLearnPct = Math.min(100, safeNum(car.customLearnPct, 20) + (0.18 + 0.35 * acc) * lr);
             if (Math.sign(trim) === 1) {
               car.traceSpeedTrim[idx] = Math.max(0, trim - 0.0008 * lr);
             }
           } else {
-            // ラインから外れた（ふくらんだ）：外れた度合いに応じてマイナス減点
-            const missRatio = Math.min(2.5, (absErr - okRadius) / (maxErrRadius - okRadius));
-            car.customLearnPct = Math.max(0, car.customLearnPct - (0.45 + 1.25 * missRatio) * lr);
+            const missRatio = Math.min(2.5, (absErr - okRadius) / denom);
+            car.customLearnPct = Math.max(0, safeNum(car.customLearnPct, 20) - (0.45 + 1.25 * missRatio) * lr);
 
-            // 手前区間に減速とイン側へのステア補正を記憶させる（軽量ループ）
             const steerSign = -Math.sign(signedErr);
             for (let k = 5; Math.sign(20 - k) === 1; k++) {
               const backIdx = (idx - k + n) % n;
-              car.traceSpeedTrim[backIdx] = Math.min(0.45, car.traceSpeedTrim[backIdx] + 0.003 * missRatio * lr);
-              car.traceSteerTrim[backIdx] = Math.max(-0.25, Math.min(0.25, car.traceSteerTrim[backIdx] + steerSign * 0.0018 * missRatio * lr));
+              const nextTrim = Math.min(0.45, safeNum(car.traceSpeedTrim[backIdx], 0) + 0.003 * missRatio * lr);
+              const nextSteer = Math.max(-0.25, Math.min(0.25, safeNum(car.traceSteerTrim[backIdx], 0) + steerSign * 0.0018 * missRatio * lr));
+              car.traceSpeedTrim[backIdx] = nextTrim;
+              car.traceSteerTrim[backIdx] = nextSteer;
             }
           }
 
@@ -3541,19 +3556,18 @@
           count += 1;
         }
 
-        // 画面の学習％表示を更新
+        // 画面の学習％表示を安全な整数で更新
         const mainCar = state.cars.at(0);
-        if (mainCar) {
+        if (mainCar && Number.isFinite(mainCar.customLearnPct)) {
           const pctInt = Math.round(mainCar.customLearnPct);
           if (el.hudLearnPct) el.hudLearnPct.textContent = `${pctInt}%`;
           if (el.hudBarLearn) el.hudBarLearn.style.width = `${pctInt}%`;
         }
-        if (el.valAvgLearn && count !== 0) {
+        if (el.valAvgLearn && count !== 0 && Number.isFinite(totalPct)) {
           el.valAvgLearn.textContent = `${Math.round(totalPct / count)}%`;
         }
       }, TICK_MS);
 
-      // コース変更時に学習データをリセット
       const _origRebuild = rebuildTrackSamples;
       rebuildTrackSamples = function() {
         _origRebuild.apply(this, arguments);
@@ -3567,6 +3581,7 @@
         }
       };
     })();
+
 
      </script>
   </script>
