@@ -3078,6 +3078,111 @@
         distFromCenter: Math.sqrt(bestDistSq)
       };
     };
+    // === パート6：各白いポイントを100%固定通過点にする補間（上書き） ===
+    applyCustomPinsToTrack = function() {
+      const s = state.trackSamples, n = s.length;
+      if (n < 12) return;
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - 1);
+
+      for (let i = 0; i < n; i++) {
+        const pt = s.at(i);
+        if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = pt.raceOffset;
+        pt.raceOffset = pt.baseAutoOffset;
+      }
+
+      if (!Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
+        for (let i = 0; i < n; i++) {
+          const pt = s.at(i);
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        }
+        recalcRacingLineCurvature();
+        return;
+      }
+
+      // ピンをコース進行順（sampleIdx順）に並べ替える
+      const sortedPins = state.customLinePins
+        .map(p => ({
+          idx: ((Math.round(p.sampleIdx) % n) + n) % n,
+          offset: Math.max(-maxOff, Math.min(maxOff, p.offset))
+        }))
+        .sort((a, b) => a.idx - b.idx);
+
+      // 同じサンプル位置に重複がある場合は後のものを優先
+      const pins = new Array();
+      for (let i = 0; i < sortedPins.length; i++) {
+        const cur = sortedPins.at(i);
+        if (pins.length > 0 && pins.at(-1).idx === cur.idx) {
+          pins.splice(pins.length - 1, 1, cur);
+        } else {
+          pins.push(cur);
+        }
+      }
+
+      // 1つのピンの最大影響範囲（隣に別のピンがあればそちらが優先される）
+      const maxInfluence = Math.max(18, Math.round(n * 0.08));
+
+      // ピンが1つだけの場合
+      if (pins.length === 1) {
+        const p0 = pins.at(0);
+        for (let i = 0; i < n; i++) {
+          const pt = s.at(i);
+          let dist = Math.abs(i - p0.idx);
+          if (dist > n / 2) dist = n - dist;
+          if (dist <= maxInfluence) {
+            const t = dist / maxInfluence;
+            const blend = 0.5 * (1 + Math.cos(Math.PI * t)); // 中心=1.0, 端=0.0の滑らかなベル型
+            const off = pt.baseAutoOffset * (1 - blend) + p0.offset * blend;
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          }
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        }
+        recalcRacingLineCurvature();
+        return;
+      }
+
+      // ピンが2つ以上ある場合：隣り合うピン同士の区間ごとに独立して滑らかにつなぐ
+      const m = pins.length;
+      for (let k = 0; k < m; k++) {
+        const pA = pins.at(k);
+        const pB = pins.at((k + 1) % m);
+        const span = (pB.idx - pA.idx + n) % n;
+
+        for (let step = 0; step <= span; step++) {
+          const idx = (pA.idx + step) % n;
+          const pt = s.at(idx);
+
+          if (span <= maxInfluence * 2) {
+            // ピン同士が近い区間：pA(100%) から pB(100%) へコサイン補間で直結（他のピンに一切影響されない）
+            const t = span === 0 ? 0 : (step / span);
+            const ease = 0.5 * (1 - Math.cos(Math.PI * t));
+            const off = pA.offset * (1 - ease) + pB.offset * ease;
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          } else {
+            // ピン同士が離れている区間：それぞれの周辺maxInfluenceだけ滑らかに自動ラインへ戻す
+            let off = pt.baseAutoOffset;
+            if (step <= maxInfluence) {
+              const t = step / maxInfluence;
+              const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+              off = pt.baseAutoOffset * (1 - blend) + pA.offset * blend;
+            } else if (span - step <= maxInfluence) {
+              const t = (span - step) / maxInfluence;
+              const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+              off = pt.baseAutoOffset * (1 - blend) + pB.offset * blend;
+            }
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          }
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        const pt = s.at(i);
+        pt.rx = pt.x + pt.nx * pt.raceOffset;
+        pt.ry = pt.y + pt.ny * pt.raceOffset;
+      }
+      recalcRacingLineCurvature();
+    };
 
      </script>
   </script>
