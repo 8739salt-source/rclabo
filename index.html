@@ -3829,6 +3829,98 @@
         }
       }, 65);
     })();
+    // === パート15：「ライン逸脱率」をコース画面の左上に常時表示 ===
+    (function showDeviationHudOverlay() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // キャンバスコンテナ（コース画面）の左上に独立した見やすいHUDカードを配置
+      const container = canvas ? canvas.parentElement : document.body;
+      if (!container) return;
+
+      const badge = document.createElement('div');
+      badge.className = 'absolute top-3 left-3 z-30 glass-panel px-3 py-1.5 rounded-lg flex items-center gap-3 text-xs shadow-lg pointer-events-none';
+      badge.innerHTML = '<div class="flex items-center gap-1.5"><span class="text-slate-400 font-semibold">ライン逸脱率:</span><span id="custom-dev-cur" class="font-mono-tech font-bold text-emerald-400">0.0%</span></div><div class="w-px h-3.5 bg-slate-700"></div><div class="flex items-center gap-1.5"><span class="text-slate-400">前周:</span><span id="custom-dev-last" class="font-mono-tech font-semibold text-slate-300">--.-%</span></div>';
+      container.appendChild(badge);
+
+      const elCur = document.getElementById('custom-dev-cur');
+      const elLast = document.getElementById('custom-dev-last');
+
+      let lapTicks = 0;
+      let missTicks = 0;
+      let passedHalf = false;
+
+      if (el.btnRestart) {
+        el.btnRestart.addEventListener('click', () => {
+          lapTicks = 0;
+          missTicks = 0;
+          passedHalf = false;
+          if (elCur) elCur.textContent = '0.0%';
+          if (elLast) elLast.textContent = '--.-%';
+        });
+      }
+
+      setInterval(() => {
+        // 走行シミュ中のみ表示
+        badge.style.display = (state.mode === 'sim') ? 'flex' : 'none';
+        if (!state.isRunning || state.mode !== 'sim') return;
+
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const mainCar = state.cars && state.cars.at(0);
+        if (!mainCar || !Number.isFinite(mainCar.x) || !Number.isFinite(mainCar.y)) return;
+
+        const n = samples.length;
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const agg = Math.max(0, Math.min(1, safeNum(state.ai.racingLineAgg, 1.0)));
+
+        const info = getNearestTrackInfo(mainCar.x, mainCar.y);
+        if (!info || !Number.isFinite(info.index) || !Number.isFinite(info.signedLat)) return;
+
+        const idx = ((Math.round(info.index) % n) + n) % n;
+        const pt = samples.at(idx);
+        if (!pt || !Number.isFinite(pt.raceOffset)) return;
+
+        // 1周完了の判定
+        const prog = idx / n;
+        if (Math.sign(prog - 0.45) === 1 && Math.sign(0.65 - prog) === 1) {
+          passedHalf = true;
+        }
+        if (passedHalf && Math.sign(0.10 - prog) === 1 && Math.sign(lapTicks - 15) === 1) {
+          const finalPct = (missTicks / lapTicks) * 100;
+          if (elLast) {
+            elLast.textContent = `${finalPct.toFixed(1)}%`;
+            elLast.className = Math.sign(5 - finalPct) !== -1
+              ? 'font-mono-tech font-bold text-emerald-400'
+              : (Math.sign(20 - finalPct) !== -1 ? 'font-mono-tech font-semibold text-amber-300' : 'font-mono-tech font-semibold text-rose-400');
+          }
+          lapTicks = 0;
+          missTicks = 0;
+          passedHalf = false;
+        }
+
+        // 走行中の逸脱カウント
+        const battleOff = Math.abs(safeNum(mainCar.battleOffset, 0));
+        if (Math.sign(mainCar.speed - 30) === 1 && Math.sign(5 - battleOff) === 1) {
+          const desiredLat = pt.raceOffset * agg;
+          const absErr = Math.abs(info.signedLat - desiredLat);
+          const okRadius = Math.max(5.5, trkWidth * 0.085);
+          const isOff = Math.sign(info.dist - trkWidth * 0.5) === 1;
+
+          lapTicks += 1;
+          if (Math.sign(absErr - okRadius) === 1 || isOff) {
+            missTicks += 1;
+          }
+
+          const curPct = (missTicks / lapTicks) * 100;
+          if (elCur) {
+            elCur.textContent = `${curPct.toFixed(1)}%`;
+            elCur.className = Math.sign(5 - curPct) !== -1
+              ? 'font-mono-tech font-bold text-emerald-400'
+              : (Math.sign(20 - curPct) !== -1 ? 'font-mono-tech font-bold text-amber-300' : 'font-mono-tech font-bold text-rose-400');
+          }
+        }
+      }, 65);
+    })();
 
      </script>
   </script>
