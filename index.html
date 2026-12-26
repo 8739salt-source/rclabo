@@ -3183,6 +3183,101 @@
       }
       recalcRacingLineCurvature();
     };
+    // === パート7：記号消去対策済み・完全独立アンカー補間 ===
+    applyCustomPinsToTrack = function() {
+      const s = state.trackSamples;
+      if (!s) return;
+      const n = s.length;
+      if (Math.sign(n - 12) === -1) return;
+
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - 1);
+
+      s.forEach(pt => {
+        if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = pt.raceOffset;
+        pt.raceOffset = pt.baseAutoOffset;
+      });
+
+      if (!Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
+        s.forEach(pt => {
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        });
+        recalcRacingLineCurvature();
+        return;
+      }
+
+      const sortedPins = state.customLinePins
+        .map(p => ({
+          idx: ((Math.round(p.sampleIdx) % n) + n) % n,
+          offset: Math.max(-maxOff, Math.min(maxOff, p.offset))
+        }))
+        .sort((a, b) => a.idx - b.idx);
+
+      const pins = new Array();
+      sortedPins.forEach(cur => {
+        if (pins.length !== 0 && pins.at(-1).idx === cur.idx) {
+          pins.splice(pins.length - 1, 1, cur);
+        } else {
+          pins.push(cur);
+        }
+      });
+
+      const maxInfluence = Math.max(18, Math.round(n * 0.08));
+
+      if (pins.length === 1) {
+        const p0 = pins.at(0);
+        s.forEach((pt, i) => {
+          let dist = Math.abs(i - p0.idx);
+          if (Math.sign(dist - n / 2) === 1) dist = n - dist;
+          if (Math.sign(maxInfluence - dist) !== -1) {
+            const t = dist / maxInfluence;
+            const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+            const off = pt.baseAutoOffset * (1 - blend) + p0.offset * blend;
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          }
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        });
+        recalcRacingLineCurvature();
+        return;
+      }
+
+      const m = pins.length;
+      pins.forEach((pA, k) => {
+        const pB = pins.at((k + 1) % m);
+        const span = (pB.idx - pA.idx + n) % n;
+
+        Array.from({ length: span + 1 }, (_, step) => {
+          const idx = (pA.idx + step) % n;
+          const pt = s.at(idx);
+
+          if (Math.sign(maxInfluence * 2 - span) !== -1) {
+            const t = span === 0 ? 0 : (step / span);
+            const ease = 0.5 * (1 - Math.cos(Math.PI * t));
+            const off = pA.offset * (1 - ease) + pB.offset * ease;
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          } else {
+            let off = pt.baseAutoOffset;
+            if (Math.sign(maxInfluence - step) !== -1) {
+              const t = step / maxInfluence;
+              const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+              off = pt.baseAutoOffset * (1 - blend) + pA.offset * blend;
+            } else if (Math.sign(maxInfluence - (span - step)) !== -1) {
+              const t = (span - step) / maxInfluence;
+              const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+              off = pt.baseAutoOffset * (1 - blend) + pB.offset * blend;
+            }
+            pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+          }
+        });
+      });
+
+      s.forEach(pt => {
+        pt.rx = pt.x + pt.nx * pt.raceOffset;
+        pt.ry = pt.y + pt.ny * pt.raceOffset;
+      });
+      recalcRacingLineCurvature();
+    };
 
      </script>
   </script>
