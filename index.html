@@ -2566,14 +2566,185 @@
       requestAnimationFrame(loop);
     });
         // =========================================================================
-    // 自動セーブ＆ストレージ保存・読込・初期化システム (localStorage + JSON)
+    // 最適ライン直接ドラッグ編集 ＆ 自動セーブ・ストレージ保存システム
     // =========================================================================
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
 
-    // 現在の全進行状況データをオブジェクトとしてまとめる
+    state.editRacingLineMode = false;
+    state.customRaceOffsets = null;
+    let lineDragIndex = -1;
+    let lineHoverIndex = -1;
+    const LINE_HANDLE_STEP = 14;
+
+    function recalcRacingLineCurvature() {
+      const s = state.trackSamples;
+      const n = s.length;
+      if (n < 12) {
+        state.apexIndices = [];
+        return;
+      }
+      const span = 5;
+      let maxCurv = 0.0001;
+      for (let i = 0; i < n; i++) {
+        const pPrev = s[(i - span + n) % n];
+        const pCurr = s[i];
+        const pNext = s[(i + span) % n];
+        const v1x = pCurr.rx - pPrev.rx, v1y = pCurr.ry - pPrev.ry;
+        const v2x = pNext.rx - pCurr.rx, v2y = pNext.ry - pCurr.ry;
+        const cross = v1x * v2y - v1y * v2x;
+        const l1 = Math.hypot(v1x, v1y) || 1;
+        const l2 = Math.hypot(v2x, v2y) || 1;
+        const k = cross / (l1 * l2 * ((l1 + l2) * 0.5));
+        s[i].curvature = k;
+        s[i].absCurv = Math.abs(k);
+        if (s[i].absCurv > maxCurv) maxCurv = s[i].absCurv;
+      }
+      state.maxRaceCurv = maxCurv;
+
+      const apexes = [];
+      const minGap = 22;
+      const apexThreshold = maxCurv * 0.42;
+      for (let i = 0; i < n; i++) {
+        const c = s[i].absCurv;
+        if (c < apexThreshold) continue;
+        const prev = s[(i - 1 + n) % n].absCurv;
+        const next = s[(i + 1) % n].absCurv;
+        if (c >= prev && c >= next) {
+          if (apexes.length === 0 || (i - apexes[apexes.length - 1] > minGap && (n - i + apexes[0]) > minGap)) {
+            apexes.push(i);
+          } else if (apexes.length > 0 && c > s[apexes[apexes.length - 1]].absCurv) {
+            apexes[apexes.length - 1] = i;
+          }
+        }
+      }
+      state.apexIndices = apexes;
+    }
+
+    const _origComputeRacingLine = computeRacingLine;
+    computeRacingLine = function(forceAuto = false) {
+      if (forceAuto) {
+        state.customRaceOffsets = null;
+      }
+      _origComputeRacingLine();
+
+      const s = state.trackSamples;
+      const n = s.length;
+      if (!forceAuto && state.customRaceOffsets && state.customRaceOffsets.length === n) {
+        const maxOffset = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+        for (let i = 0; i < n; i++) {
+          const off = Math.max(-maxOffset, Math.min(maxOffset, state.customRaceOffsets[i]));
+          s[i].raceOffset = off;
+          s[i].rx = s[i].x + s[i].nx * off;
+          s[i].ry = s[i].y + s[i].ny * off;
+        }
+        recalcRacingLineCurvature();
+      }
+    };
+
+    function findRacingLineHandleAt(x, y) {
+      const s = state.trackSamples;
+      if (!s || s.length < 12) return -1;
+      let bestIdx = -1;
+      let bestDist = 16;
+      for (let i = 0; i < s.length; i += LINE_HANDLE_STEP) {
+        const d = Math.hypot(x - s[i].rx, y - s[i].ry);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    }
+
+    function deformRacingLineAt(centerIdx, targetPos) {
+      const s = state.trackSamples;
+      const n = s.length;
+      if (n < 12) return;
+
+      const maxOffset = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+      const centerSample = s[centerIdx];
+      let desiredOffset = (targetPos.x - centerSample.x) * centerSample.nx + (targetPos.y - centerSample.y) * centerSample.ny;
+      desiredOffset = Math.max(-maxOffset, Math.min(maxOffset, desiredOffset));
+
+      const delta = desiredOffset - centerSample.raceOffset;
+      const influenceRadius = Math.max(18, Math.round(n * 0.08));
+
+      for (let d = -influenceRadius; d <= influenceRadius; d++) {
+        const idx = (centerIdx + d + n) % n;
+        const weight = Math.exp(-(d * d) / (2 * (influenceRadius * 0.42) ** 2));
+        let newOff = s[idx].raceOffset + delta * weight;
+        newOff = Math.max(-maxOffset, Math.min(maxOffset, newOff));
+        s[idx].raceOffset = newOff;
+        s[idx].rx = s[idx].x + s[idx].nx * newOff;
+        s[idx].ry = s[idx].y + s[idx].ny * newOff;
+      }
+
+      state.customRaceOffsets = s.map(pt => pt.raceOffset);
+      recalcRacingLineCurvature();
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (state.mode !== 'design' || !state.editRacingLineMode) return;
+      if (e.button === 2) return;
+      const pos = getCanvasPos(e);
+      const hIdx = findRacingLineHandleAt(pos.x, pos.y);
+      if (hIdx !== -1) {
+        lineDragIndex = hIdx;
+        e.stopImmediatePropagation();
+      } else {
+        e.stopImmediatePropagation();
+        showToast('緑の最適ライン上の白い丸をつまんでドラッグしてください');
+      }
+    }, true);
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (state.mode !== 'design' || !state.editRacingLineMode) return;
+      const pos = getCanvasPos(e);
+      if (lineDragIndex !== -1) {
+        deformRacingLineAt(lineDragIndex, pos);
+        canvas.style.cursor = 'grabbing';
+        e.stopImmediatePropagation();
+      } else {
+        lineHoverIndex = findRacingLineHandleAt(pos.x, pos.y);
+        canvas.style.cursor = lineHoverIndex !== -1 ? 'grab' : 'default';
+        e.stopImmediatePropagation();
+      }
+    }, true);
+
+    window.addEventListener('pointerup', () => {
+      if (lineDragIndex !== -1) {
+        lineDragIndex = -1;
+        saveLabData();
+      }
+    });
+
+    (function hookDrawLoopForLineHandles() {
+      const _origRAF = window.requestAnimationFrame;
+      function drawLineHandlesOverlay() {
+        if (state.mode === 'design' && state.editRacingLineMode && state.showRacingLine && state.trackSamples.length >= 12) {
+          const s = state.trackSamples;
+          ctx.save();
+          for (let i = 0; i < s.length; i += LINE_HANDLE_STEP) {
+            const pt = s[i];
+            const isHovered = (i === lineHoverIndex || i === lineDragIndex);
+            ctx.beginPath();
+            ctx.arc(pt.rx, pt.ry, isHovered ? 7.5 : 5, 0, Math.PI * 2);
+            ctx.fillStyle = isHovered ? '#38bdf8' : '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#0f172a';
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        _origRAF(drawLineHandlesOverlay);
+      }
+      _origRAF(drawLineHandlesOverlay);
+    })();
+
     function createSavePayload() {
       return {
-        version: 'v13',
+        version: 'v13-line-edit',
         savedAt: new Date().toISOString(),
         trackWidth: state.trackWidth,
         surfaceGrip: state.surfaceGrip,
@@ -2582,6 +2753,7 @@
         showRacingLine: state.showRacingLine,
         showGhost: state.showGhost,
         waypoints: state.waypoints,
+        customRaceOffsets: state.customRaceOffsets,
         ai: state.ai,
         carSpec: state.carSpec,
         bestLapTime: state.bestLapTime,
@@ -2598,7 +2770,6 @@
       };
     }
 
-    // データをアプリに復元・反映する共通処理
     function applySaveData(data, silent = false) {
       if (!data || typeof data !== 'object') return;
 
@@ -2610,6 +2781,12 @@
       if (typeof data.showGhost === 'boolean') state.showGhost = data.showGhost;
       if (data.ai) Object.assign(state.ai, data.ai);
       if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
+
+      if (Array.isArray(data.customRaceOffsets)) {
+        state.customRaceOffsets = data.customRaceOffsets;
+      } else {
+        state.customRaceOffsets = null;
+      }
 
       if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
         state.waypoints = data.waypoints;
@@ -2637,170 +2814,7 @@
       syncUI('inp-pid-d', 'val-pid-d', state.ai.kd, v => Number(v).toFixed(2));
       syncUI('inp-ai-speed', 'val-ai-speed', Math.round(state.ai.targetSpeed * 100), v => `${v}%`);
       syncUI('inp-ai-brake', 'val-ai-brake', state.ai.cornerBrake, v => Number(v).toFixed(2));
-      syncUI('inp-sensor-len', 'val-sensor-len', state.ai.sensorLen, v => `${v}px`);
-      syncUI('inp-sensor-fov', 'val-sensor-fov', state.ai.sensorFov, v => `${v}°`);
-      syncUI('inp-car-maxspeed', 'val-car-maxspeed', state.carSpec.maxSpeed, v => `${v}`);
-      syncUI('inp-car-accel', 'val-car-accel', state.carSpec.accel, v => `${v}`);
-      syncUI('inp-car-grip', 'val-car-grip', state.carSpec.grip, v => Number(v).toFixed(1));
-      syncUI('inp-car-brake', 'val-car-brake', state.carSpec.brake, v => `${v}`);
 
-      const chkGhost = document.getElementById('chk-ghost');
-      if (chkGhost) chkGhost.checked = state.showGhost;
-      if (el.valCarCount) el.valCarCount.textContent = state.carCount;
-
-      if (typeof resetCars === 'function') resetCars();
-      if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
-        data.carsLearning.forEach(savedCar => {
-          const target = state.cars.find(c => c.id === savedCar.id);
-          if (target) {
-            Object.assign(target, savedCar);
-          }
-        });
-      }
-
-      if (typeof renderCarRoster === 'function') renderCarRoster();
-      if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
-      if (typeof updateStatusUI === 'function') updateStatusUI();
-
-      if (!silent) showToast('進行状況を復元しました');
-    }
-
-    // ブラウザへの自動セーブ
-    function saveLabData() {
-      try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createSavePayload()));
-      } catch (e) {
-        console.warn('オートセーブ失敗:', e);
-      }
-    }
-
-    // ブラウザからの自動ロード
-    function loadLabData() {
-      try {
-        const raw = localStorage.getItem(AUTOSAVE_KEY);
-        if (!raw) return;
-        applySaveData(JSON.parse(raw), false);
-      } catch (e) {
-        console.warn('オートロード失敗:', e);
-      }
-    }
-
-    // スマホ・PCのストレージへJSONファイルとして保存
-    function exportDataToStorage() {
-      try {
-        const payload = createSavePayload();
-        const jsonStr = JSON.stringify(payload, null, 2);
-        const blob = new Blob([jsonStr], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-
-        const now = new Date();
-        const pad = n => String(n).padStart(2, '0');
-        const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
-        const filename = `rc_lab_save_${timestamp}.json`;
-
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
-        saveLabData();
-        showToast(`ストレージに保存しました (${filename})`);
-      } catch (e) {
-        console.error('ファイル保存エラー:', e);
-        showToast('データの保存に失敗しました');
-      }
-    }
-
-    // スマホ・PCのストレージからJSONファイルを選択して読み込み
-    function importDataFromStorage(file) {
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const parsed = JSON.parse(e.target.result);
-          applySaveData(parsed, true);
-          saveLabData();
-          showToast('ストレージからデータを読み込みました');
-        } catch (err) {
-          console.error('ファイル読込エラー:', err);
-          alert('ファイルの読み込みに失敗しました。正しいセーブデータ(.json)を選択してください。');
-        }
-      };
-      reader.readAsText(file);
-    }
-
-    // 起動後少し待ってから自動復元＆定期オートセーブ開始
-    setTimeout(() => {
-      loadLabData();
-      setInterval(saveLabData, 2000);
-    }, 300);
-    window.addEventListener('beforeunload', saveLabData);
-
-    // トップヘッダー中央付近（モード切替タブの隣）に「保存」「読込」「初期化」ボタンを配置
-    (function addCenterDataButtons() {
-      const modeDesignBtn = document.getElementById('btn-mode-design');
-      if (!modeDesignBtn || !modeDesignBtn.parentElement) return;
-
-      const modeTabGroup = modeDesignBtn.parentElement;
-      const header = modeTabGroup.parentElement;
-
-      // モード切替タブとデータ操作ボタングループを中央エリアにまとめる
-      const centerWrapper = document.createElement('div');
-      centerWrapper.className = 'flex items-center gap-1.5 sm:gap-2';
-      header.insertBefore(centerWrapper, modeTabGroup);
-      centerWrapper.appendChild(modeTabGroup);
-
-      // データ操作用ボタングループ（保存・読込・初期化）
-      const dataGroup = document.createElement('div');
-      dataGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
-
-      // 1. ストレージ保存ボタン
-      const btnSave = document.createElement('button');
-      btnSave.innerHTML = '<i class="fa-solid fa-download"></i><span class="hidden md:inline ml-1">保存</span>';
-      btnSave.title = 'スマホやPCのストレージにセーブデータを保存';
-      btnSave.className = 'px-2.5 py-1.5 rounded-md bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold transition flex items-center shadow';
-      btnSave.onclick = exportDataToStorage;
-
-      // 2. ストレージ読込ボタン（＋隠しfile input）
-      const fileInput = document.createElement('input');
-      fileInput.type = 'file';
-      fileInput.accept = '.json,application/json';
-      fileInput.className = 'hidden';
-      fileInput.onchange = (e) => {
-        if (e.target.files && e.target.files[0]) {
-          importDataFromStorage(e.target.files[0]);
-          fileInput.value = '';
-        }
-      };
-
-      const btnLoad = document.createElement('button');
-      btnLoad.innerHTML = '<i class="fa-solid fa-folder-open"></i><span class="hidden md:inline ml-1">読込</span>';
-      btnLoad.title = 'スマホやPCのストレージからセーブデータを読み込み';
-      btnLoad.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center';
-      btnLoad.onclick = () => fileInput.click();
-
-      // 3. データ初期化ボタン
-      const btnReset = document.createElement('button');
-      btnReset.innerHTML = '<i class="fa-solid fa-trash-can"></i><span class="hidden md:inline ml-1">初期化</span>';
-      btnReset.title = '自動保存されたデータをすべて消去して初期状態に戻す';
-      btnReset.className = 'px-2.5 py-1.5 rounded-md bg-rose-950/90 hover:bg-rose-700 text-rose-300 hover:text-white text-xs font-semibold transition flex items-center';
-      btnReset.onclick = () => {
-        if (confirm('自動保存されたコース・AI学習データ・記録をすべて消去して初期状態に戻しますか？')) {
-          localStorage.removeItem(AUTOSAVE_KEY);
-          location.reload();
-        }
-      };
-
-      dataGroup.appendChild(btnSave);
-      dataGroup.appendChild(btnLoad);
-      dataGroup.appendChild(btnReset);
-      dataGroup.appendChild(fileInput);
-
-      centerWrapper.appendChild(dataGroup);
-    })();
   </script>
 
   </script>
