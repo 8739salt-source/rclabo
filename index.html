@@ -3581,6 +3581,132 @@
         }
       };
     })();
+    // === パート13：学習％の完全表示同期 ＆ 強力なふくらみ修正学習 ===
+    (function enhanceLineLearningAndHudSync() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 1. 元の描画ループが「学習％」を100%で上書きするのを防ぎ、常に実際のトレース学習％を表示する
+      const _origRestore = ctx.restore.bind(ctx);
+      let isSyncingHud = false;
+      ctx.restore = function() {
+        _origRestore();
+        if (isSyncingHud || state.mode !== 'sim') return;
+        isSyncingHud = true;
+        try {
+          const mainCar = state.cars && state.cars.at(0);
+          if (mainCar && Number.isFinite(mainCar.customLearnPct)) {
+            const pct = Math.max(0, Math.min(100, Math.round(mainCar.customLearnPct)));
+            if (el.hudLearnPct && el.hudLearnPct.textContent !== `${pct}%`) {
+              el.hudLearnPct.textContent = `${pct}%`;
+            }
+            if (el.hudBarLearn) {
+              el.hudBarLearn.style.width = `${pct}%`;
+              // 学習％に応じてバーの色も変化（低いと赤/黄、高いとエメラルド）
+              if (Math.sign(50 - pct) === 1) {
+                el.hudBarLearn.style.backgroundColor = '#f43f5e';
+              } else if (Math.sign(85 - pct) === 1) {
+                el.hudBarLearn.style.backgroundColor = '#f59e0b';
+              } else {
+                el.hudBarLearn.style.backgroundColor = '#10b981';
+              }
+            }
+          }
+          if (el.valAvgLearn && Array.isArray(state.cars) && state.cars.length !== 0) {
+            let sum = 0;
+            state.cars.forEach(c => { sum += safeNum(c.customLearnPct, 20); });
+            const avg = Math.round(sum / state.cars.length);
+            if (el.valAvgLearn.textContent !== `${avg}%`) {
+              el.valAvgLearn.textContent = `${avg}%`;
+            }
+          }
+        } catch (e) {}
+        isSyncingHud = false;
+      };
+
+      // 2. ラインから外れたときの「マイナス減点」と「次周の修正（減速＋イン側ステア）」を強力化
+      let lastTick = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        const dt = Math.min(0.1, Math.max(0.01, (now - lastTick) / 1000));
+        lastTick = now;
+
+        if (!state.isRunning || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const n = samples.length;
+        const lr = Math.max(0.2, Math.min(3.0, safeNum(state.ai.learnRate, 1.0)));
+        const agg = Math.max(0, Math.min(1, safeNum(state.ai.racingLineAgg, 1.0)));
+        const maxSpecSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const brakeSpec = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+          if (!car.traceSpeedTrim || car.traceSpeedTrim.length !== n) {
+            car.traceSpeedTrim = new Float32Array(n);
+            car.traceSteerTrim = new Float32Array(n);
+          }
+          car.customLearnPct = safeNum(car.customLearnPct, 25.0);
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index) || !Number.isFinite(info.signedLat)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const pt = samples.at(idx);
+          if (!pt || !Number.isFinite(pt.raceOffset)) return;
+
+          // バトル中（追い越し）以外で厳密にトレース判定
+          const battleOff = Math.abs(safeNum(car.battleOffset, 0));
+          if (Math.sign(battleOff - 5) === 1 || Math.sign(30 - car.speed) === 1) return;
+
+          const desiredLat = pt.raceOffset * agg;
+          const signedErr = info.signedLat - desiredLat; // +なら右ズレ、-なら左ズレ
+          const absErr = Math.abs(signedErr);
+
+          // 合格判定をシビア化（コース幅の7%または4.5px以上ズレたら「外れた」と判定してマイナス）
+          const strictOkRadius = Math.max(4.5, trkWidth * 0.07);
+          const isOffTrack = Math.sign(info.dist - trkWidth * 0.5) === 1;
+
+          if (Math.sign(strictOkRadius - absErr) !== -1 && !isOffTrack) {
+            // ライン上を正確にトレース中：100%に向かって上昇
+            const bonus = (0.35 + 0.45 * (1.0 - absErr / strictOkRadius)) * lr;
+            car.customLearnPct = Math.min(100, car.customLearnPct + bonus);
+          } else {
+            // ラインを外した・コースアウトした：ズレ度合いに応じて大きくマイナス減点
+            const missSeverity = isOffTrack ? 2.8 : Math.min(2.5, (absErr - strictOkRadius) / Math.max(6, trkWidth * 0.25));
+            const penalty = (1.2 + 2.4 * missSeverity) * lr;
+            car.customLearnPct = Math.max(0, car.customLearnPct - penalty);
+
+            // 手前の進入区間（8〜28サンプル手前）に「強力な減速」と「ライン側へのステア補正」を記憶させる
+            const steerDir = -Math.sign(signedErr);
+            for (let k = 8; Math.sign(28 - k) === 1; k++) {
+              const backIdx = (idx - k + n) % n;
+              const weight = Math.exp(-((k - 15) ** 2) / 50);
+              // 最大65%減速まで許容して、どんなに急なコーナーでも確実に曲がり切れる速度まで落とす
+              const curTrim = safeNum(car.traceSpeedTrim[backIdx], 0);
+              car.traceSpeedTrim[backIdx] = Math.min(0.65, curTrim + 0.012 * missSeverity * lr * weight);
+
+              // 理想ライン側へ頭を向けるステア補正を強化
+              const curSteer = safeNum(car.traceSteerTrim[backIdx], 0);
+              const nextSteer = Math.max(-0.45, Math.min(0.45, curSteer + steerDir * 0.008 * missSeverity * lr * weight));
+              car.traceSteerTrim[backIdx] = nextSteer;
+            }
+          }
+
+          // 学習済みの減速・ステア補正を即座に強く効かせる
+          const activeTrim = safeNum(car.traceSpeedTrim[idx], 0);
+          const activeSteer = safeNum(car.traceSteerTrim[idx], 0);
+          if (Math.sign(activeTrim - 0.01) === 1) {
+            const capSpd = maxSpecSpd * Math.max(0.35, 1.0 - activeTrim);
+            if (Math.sign(car.speed - capSpd) === 1) {
+              car.speed = Math.max(capSpd, car.speed - brakeSpec * 1.4 * dt);
+            }
+          }
+          if (Math.sign(Math.abs(activeSteer) - 0.005) === 1 && Number.isFinite(car.angle)) {
+            car.angle += activeSteer * dt * 3.5;
+          }
+        });
+      }, 65);
+    })();
 
 
      </script>
