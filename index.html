@@ -3708,6 +3708,127 @@
       }, 65);
     })();
 
+    // === パート14：周回中の「理想ライン逸脱率（％）」リアルタイム計測＆HUD表示 ===
+    (function initLapLineDeviationTracker() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 1. テレメトリHUD内に「ライン逸脱率（現在 / 前周）」の表示ボックスを追加
+      const hudParent = el.hudLearnPct ? el.hudLearnPct.closest('.glass-panel') || el.hudLearnPct.parentElement.parentElement : document.getElementById('hud-telemetry');
+      let valDevCurrent = null;
+      let valDevLast = null;
+
+      if (hudParent) {
+        const devBox = document.createElement('div');
+        devBox.className = 'mt-2 pt-2 border-t border-slate-700/70 flex items-center justify-between text-xs';
+
+        const leftCol = document.createElement('div');
+        leftCol.className = 'flex items-center gap-1.5';
+        const lbl1 = document.createElement('span');
+        lbl1.className = 'text-slate-400';
+        lbl1.textContent = 'ライン逸脱率:';
+        valDevCurrent = document.createElement('span');
+        valDevCurrent.className = 'font-mono-tech font-bold text-emerald-400';
+        valDevCurrent.textContent = '0.0%';
+        leftCol.appendChild(lbl1);
+        leftCol.appendChild(valDevCurrent);
+
+        const rightCol = document.createElement('div');
+        rightCol.className = 'flex items-center gap-1.5';
+        const lbl2 = document.createElement('span');
+        lbl2.className = 'text-slate-400';
+        lbl2.textContent = '前周:';
+        valDevLast = document.createElement('span');
+        valDevLast.className = 'font-mono-tech font-semibold text-slate-300';
+        valDevLast.textContent = '--.-%';
+        rightCol.appendChild(lbl2);
+        rightCol.appendChild(valDevLast);
+
+        devBox.appendChild(leftCol);
+        devBox.appendChild(rightCol);
+        hudParent.appendChild(devBox);
+      }
+
+      // 2. 周回ごとのサンプル総数と逸脱サンプル数を計測
+      let lapTotalTicks = 0;
+      let lapMissTicks = 0;
+      let lastSector = -1;
+      let passedHalfway = false;
+      let lastCompletedLapDev = null;
+
+      function resetLapDevCounter() {
+        lapTotalTicks = 0;
+        lapMissTicks = 0;
+        passedHalfway = false;
+      }
+
+      // リスタートボタンが押されたらカウンターもリセット
+      if (el.btnRestart) {
+        el.btnRestart.addEventListener('click', () => {
+          resetLapDevCounter();
+          lastSector = -1;
+          lastCompletedLapDev = null;
+          if (valDevCurrent) valDevCurrent.textContent = '0.0%';
+          if (valDevLast) valDevLast.textContent = '--.-%';
+        });
+      }
+
+      setInterval(() => {
+        if (!state.isRunning || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const mainCar = state.cars && state.cars.at(0);
+        if (!mainCar || !Number.isFinite(mainCar.x) || !Number.isFinite(mainCar.y)) return;
+
+        const n = samples.length;
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const agg = Math.max(0, Math.min(1, safeNum(state.ai.racingLineAgg, 1.0)));
+
+        const info = getNearestTrackInfo(mainCar.x, mainCar.y);
+        if (!info || !Number.isFinite(info.index) || !Number.isFinite(info.signedLat)) return;
+
+        const idx = ((Math.round(info.index) % n) + n) % n;
+        const pt = samples.at(idx);
+        if (!pt || !Number.isFinite(pt.raceOffset)) return;
+
+        // コースの半分を通過したか判定し、スタートライン（idxが小さい領域）に戻ったら1周完了とみなす
+        const progressRatio = idx / n;
+        if (Math.sign(progressRatio - 0.45) === 1 && Math.sign(0.65 - progressRatio) === 1) {
+          passedHalfway = true;
+        }
+        if (passedHalfway && Math.sign(0.10 - progressRatio) === 1 && Math.sign(lapTotalTicks - 15) === 1) {
+          lastCompletedLapDev = (lapMissTicks / lapTotalTicks) * 100;
+          if (valDevLast) {
+            valDevLast.textContent = `${lastCompletedLapDev.toFixed(1)}%`;
+            valDevLast.className = Math.sign(5 - lastCompletedLapDev) !== -1
+              ? 'font-mono-tech font-bold text-emerald-400'
+              : (Math.sign(20 - lastCompletedLapDev) !== -1 ? 'font-mono-tech font-semibold text-amber-300' : 'font-mono-tech font-semibold text-rose-400');
+          }
+          resetLapDevCounter();
+        }
+
+        // 走行中のトレース判定（バトル中の追い越し以外を計測）
+        const battleOff = Math.abs(safeNum(mainCar.battleOffset, 0));
+        if (Math.sign(mainCar.speed - 30) === 1 && Math.sign(5 - battleOff) === 1) {
+          const desiredLat = pt.raceOffset * agg;
+          const absErr = Math.abs(info.signedLat - desiredLat);
+          const okRadius = Math.max(5.5, trkWidth * 0.085);
+          const isOffTrack = Math.sign(info.dist - trkWidth * 0.5) === 1;
+
+          lapTotalTicks += 1;
+          if (Math.sign(absErr - okRadius) === 1 || isOffTrack) {
+            lapMissTicks += 1;
+          }
+
+          const currentDevPct = (lapMissTicks / lapTotalTicks) * 100;
+          if (valDevCurrent) {
+            valDevCurrent.textContent = `${currentDevPct.toFixed(1)}%`;
+            valDevCurrent.className = Math.sign(5 - currentDevPct) !== -1
+              ? 'font-mono-tech font-bold text-emerald-400'
+              : (Math.sign(20 - currentDevPct) !== -1 ? 'font-mono-tech font-bold text-amber-300' : 'font-mono-tech font-bold text-rose-400');
+          }
+        }
+      }, 65);
+    })();
 
      </script>
   </script>
