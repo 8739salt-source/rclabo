@@ -3415,6 +3415,40 @@
         }
       }
     })();
+    // === パート11：ブレーキ力＆コーナー減速強度の最大値を確実に2倍化 ===
+    (function() {
+      const doubleRangeMax = (inputId) => {
+        const inp = document.getElementById(inputId);
+        if (!inp) return;
+        const origMax = parseFloat(inp.getAttribute('max') || inp.max);
+        if (!origMax || isNaN(origMax)) return;
+        const newMax = Number((origMax * 2).toFixed(2));
+        const currentVal = inp.value;
+
+        // 属性とプロパティの両方を更新し、valueを再代入してスライダーの可動域を強制反映
+        inp.setAttribute('max', String(newMax));
+        inp.max = newMax;
+        inp.value = currentVal;
+
+        // スライダー下の目盛りテキストも書き換え
+        const box = inp.parentElement;
+        if (box) {
+          box.querySelectorAll('span').forEach(sp => {
+            const t = sp.textContent.trim();
+            if (t === String(origMax) || t === origMax.toFixed(2)) {
+              sp.textContent = String(newMax);
+            } else if (t.startsWith(String(origMax))) {
+              sp.textContent = t.replace(String(origMax), String(newMax));
+            }
+          });
+        }
+      };
+
+      // 車両スペック「ブレーキ力」と AI「コーナー減速強度」の両方を2倍に拡張
+      doubleRangeMax('inp-car-brake');
+      doubleRangeMax('inp-ai-brake');
+    })();
+
 
      </script>
   </script>
