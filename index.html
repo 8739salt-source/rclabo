@@ -2565,33 +2565,43 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
-        // === 1. 任意ポイント（カスタムピン）追加＆最適ライン編集ロジック ===
+       // === パート1：任意ポイント計算＆コース点非表示 ===
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
     state.editRacingLineMode = false;
-    state.customLinePins = new Array(); // { sampleIdx, offset } の配列
+    state.customLinePins = new Array();
     let activePinIndex = -1;
     let hoverPinIndex = -1;
     let lastPinTapTime = 0;
     let lastPinTapIdx = -1;
+    let savedWaypointsBackup = null;
+
+    function toggleCourseWaypointsVisibility(hide) {
+      if (hide) {
+        if (!savedWaypointsBackup && Array.isArray(state.waypoints) && state.waypoints.length >= 3) {
+          savedWaypointsBackup = state.waypoints.map(p => ({ x: p.x, y: p.y }));
+          state.waypoints = new Array();
+          state.dragIndex = -1;
+          state.hoverIndex = -1;
+          state.hoverSegment = null;
+        }
+      } else {
+        if (savedWaypointsBackup) {
+          state.waypoints = savedWaypointsBackup;
+          savedWaypointsBackup = null;
+        }
+      }
+    }
 
     function recalcRacingLineCurvature() {
       const s = state.trackSamples;
       const n = s.length;
-      if (n < 12) {
-        state.apexIndices = new Array();
-        return;
-      }
+      if (n < 12) { state.apexIndices = new Array(); return; }
       let maxCurv = 0.0001;
       for (let i = 0; i < n; i++) {
-        const p0 = s.at((i - 5 + n) % n);
-        const p1 = s.at(i);
-        const p2 = s.at((i + 5) % n);
-        const v1x = p1.rx - p0.rx;
-        const v1y = p1.ry - p0.ry;
-        const v2x = p2.rx - p1.rx;
-        const v2y = p2.ry - p1.ry;
-        const l1 = Math.hypot(v1x, v1y) || 1;
-        const l2 = Math.hypot(v2x, v2y) || 1;
+        const p0 = s.at((i - 5 + n) % n), p1 = s.at(i), p2 = s.at((i + 5) % n);
+        const v1x = p1.rx - p0.rx, v1y = p1.ry - p0.ry;
+        const v2x = p2.rx - p1.rx, v2y = p2.ry - p1.ry;
+        const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
         const k = (v1x * v2y - v1y * v2x) / (l1 * l2 * ((l1 + l2) * 0.5));
         s.at(i).curvature = k;
         s.at(i).absCurv = Math.abs(k);
@@ -2603,29 +2613,21 @@
       for (let i = 0; i < n; i++) {
         const c = s.at(i).absCurv;
         if (c >= th && c >= s.at((i - 1 + n) % n).absCurv && c >= s.at((i + 1) % n).absCurv) {
-          if (apexes.length === 0 || (i - apexes.at(-1) > 22 && (n - i + apexes.at(0)) > 22)) {
-            apexes.push(i);
-          } else if (apexes.length > 0 && c > s.at(apexes.at(-1)).absCurv) {
-            apexes.splice(apexes.length - 1, 1, i);
-          }
+          if (apexes.length === 0 || (i - apexes.at(-1) > 22 && (n - i + apexes.at(0)) > 22)) apexes.push(i);
+          else if (apexes.length > 0 && c > s.at(apexes.at(-1)).absCurv) apexes.splice(apexes.length - 1, 1, i);
         }
       }
       state.apexIndices = apexes;
     }
 
-    // 自動計算されたベースラインに対して、追加されたカスタムピンの影響を滑らかに合成する
     function applyCustomPinsToTrack() {
-      const s = state.trackSamples;
-      const n = s.length;
+      const s = state.trackSamples, n = s.length;
       if (n < 12) return;
       const maxOff = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
 
-      // まずベースライン（autoOffset）を復元
       for (let i = 0; i < n; i++) {
         const pt = s.at(i);
-        if (typeof pt.baseAutoOffset !== 'number') {
-          pt.baseAutoOffset = pt.raceOffset;
-        }
+        if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = pt.raceOffset;
         pt.raceOffset = pt.baseAutoOffset;
       }
 
@@ -2639,115 +2641,84 @@
         return;
       }
 
-      // 影響半径（コース長に応じた滑らかな影響範囲）
       const rad = Math.max(20, Math.round(n * 0.085));
       const sigma2 = 2 * (rad * 0.44) ** 2;
 
-      // 各サンプル点について、ピンの目標オフセットへの重み付きブレンドを計算
       for (let i = 0; i < n; i++) {
         const pt = s.at(i);
-        let weightSum = 0;
-        let weightedDeltaSum = 0;
-
+        let weightSum = 0, weightedDeltaSum = 0;
         for (let p = 0; p < state.customLinePins.length; p++) {
           const pin = state.customLinePins.at(p);
           const pinIdx = Math.max(0, Math.min(n - 1, Math.round(pin.sampleIdx)));
           let dist = Math.abs(i - pinIdx);
-          if (dist > n / 2) dist = n - dist; // 周回ループの最短距離
-
-          if (dist <= rad * 1.5) {
+          if (dist > n / 2) dist = n - dist;
+          if (dist <= rad * 1.6) {
             const w = Math.exp(-(dist * dist) / sigma2);
             const pinBase = s.at(pinIdx).baseAutoOffset;
-            const targetDelta = pin.offset - pinBase;
-            weightedDeltaSum += targetDelta * w;
+            weightedDeltaSum += (pin.offset - pinBase) * w;
             weightSum += w;
           }
         }
-
         if (weightSum > 0) {
-          // 複数のピンが近い場合は重みで正規化して暴れを防ぐ
-          const normFactor = weightSum > 1 ? (1 / weightSum) : 1;
-          const finalOff = Math.max(-maxOff, Math.min(maxOff, pt.baseAutoOffset + weightedDeltaSum * normFactor));
-          pt.raceOffset = finalOff;
+          const norm = weightSum > 1 ? (1 / weightSum) : 1;
+          pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, pt.baseAutoOffset + weightedDeltaSum * norm));
         }
         pt.rx = pt.x + pt.nx * pt.raceOffset;
         pt.ry = pt.y + pt.ny * pt.raceOffset;
       }
-
       recalcRacingLineCurvature();
     }
-
+    // === パート2：白いポイント操作＆描画 ===
     const _origComputeRacingLine = computeRacingLine;
     computeRacingLine = function(forceAuto = false) {
-      if (forceAuto) {
-        state.customLinePins = new Array();
-      }
+      if (forceAuto) state.customLinePins = new Array();
       _origComputeRacingLine();
       const s = state.trackSamples;
-      for (let i = 0; i < s.length; i++) {
-        s.at(i).baseAutoOffset = s.at(i).raceOffset;
-      }
+      for (let i = 0; i < s.length; i++) s.at(i).baseAutoOffset = s.at(i).raceOffset;
       if (!forceAuto && Array.isArray(state.customLinePins) && state.customLinePins.length > 0) {
         applyCustomPinsToTrack();
       }
     };
 
-    // 既存のピンがクリックされたか検索
     function findCustomPinAt(x, y) {
       const s = state.trackSamples;
       if (!s || s.length < 12 || !Array.isArray(state.customLinePins)) return -1;
-      let best = -1;
-      let dist = 16;
+      let best = -1, dist = 18;
       for (let p = 0; p < state.customLinePins.length; p++) {
         const pin = state.customLinePins.at(p);
         const idx = Math.max(0, Math.min(s.length - 1, Math.round(pin.sampleIdx)));
         const pt = s.at(idx);
         const d = Math.hypot(x - pt.rx, y - pt.ry);
-        if (d < dist) {
-          dist = d;
-          best = p;
-        }
+        if (d < dist) { dist = d; best = p; }
       }
       return best;
     }
 
-    // クリック位置から最も近いコースサンプル位置と横オフセットを計算
     function getNearestSampleAndOffset(x, y) {
-      const s = state.trackSamples;
-      const n = s.length;
-      let bestIdx = 0;
-      let bestDistSq = Infinity;
+      const s = state.trackSamples, n = s.length;
+      let bestIdx = 0, bestDistSq = Infinity;
       for (let i = 0; i < n; i++) {
         const pt = s.at(i);
-        const dx = x - pt.x;
-        const dy = y - pt.y;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestIdx = i;
-        }
+        const dSq = (x - pt.x) ** 2 + (y - pt.y) ** 2;
+        if (dSq < bestDistSq) { bestDistSq = dSq; bestIdx = i; }
       }
       const center = s.at(bestIdx);
       const maxOff = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
       const rawOff = (x - center.x) * center.nx + (y - center.y) * center.ny;
-      const clampedOff = Math.max(-maxOff, Math.min(maxOff, rawOff));
       return {
         sampleIdx: bestIdx,
-        offset: clampedOff,
+        offset: Math.max(-maxOff, Math.min(maxOff, rawOff)),
         distFromCenter: Math.sqrt(bestDistSq)
       };
     }
 
-    // === 2. ピン操作・描画・自動セーブ・上部ボタン ===
     canvas.addEventListener('pointerdown', e => {
-      if (state.mode !== 'design' || !state.editRacingLineMode) return;
-      if (e.button === 2) return;
+      if (state.mode !== 'design' || !state.editRacingLineMode || e.button === 2) return;
       const pos = getCanvasPos(e);
       e.stopImmediatePropagation();
 
       const existingPin = findCustomPinAt(pos.x, pos.y);
       if (existingPin !== -1) {
-        // ダブルタップ判定（スマホ等でピンを消す用）
         const now = Date.now();
         if (existingPin === lastPinTapIdx && (now - lastPinTapTime) < 350) {
           state.customLinePins.splice(existingPin, 1);
@@ -2755,7 +2726,7 @@
           hoverPinIndex = -1;
           applyCustomPinsToTrack();
           saveLabData();
-          showToast('ラインポイントを削除しました');
+          showToast('白いポイントを削除しました');
           lastPinTapTime = 0;
           return;
         }
@@ -2765,19 +2736,16 @@
         return;
       }
 
-      // 新規ポイントの追加（コース路面付近をクリックした場合）
+      if (state.trackSamples.length < 12) return;
       const info = getNearestSampleAndOffset(pos.x, pos.y);
-      if (info.distFromCenter <= state.trackWidth * 0.75) {
-        state.customLinePins.push({
-          sampleIdx: info.sampleIdx,
-          offset: info.offset
-        });
+      if (info.distFromCenter <= state.trackWidth * 1.2) {
+        state.customLinePins.push({ sampleIdx: info.sampleIdx, offset: info.offset });
         activePinIndex = state.customLinePins.length - 1;
         applyCustomPinsToTrack();
         saveLabData();
-        showToast('ラインポイントを追加しました（ドラッグで調整 / 右クリックで削除）');
+        showToast('白いポイントを追加しました（ドラッグで調整 / 右クリックで削除）');
       } else {
-        showToast('コース内の好きな場所をクリックしてポイントを追加してください');
+        showToast('コース内の好きな場所をクリックして白いポイントを追加してください');
       }
     }, true);
 
@@ -2785,7 +2753,6 @@
       if (state.mode !== 'design' || !state.editRacingLineMode) return;
       const pos = getCanvasPos(e);
       e.stopImmediatePropagation();
-
       if (activePinIndex !== -1 && state.customLinePins.at(activePinIndex)) {
         const info = getNearestSampleAndOffset(pos.x, pos.y);
         const pin = state.customLinePins.at(activePinIndex);
@@ -2800,10 +2767,7 @@
     }, true);
 
     window.addEventListener('pointerup', () => {
-      if (activePinIndex !== -1) {
-        activePinIndex = -1;
-        saveLabData();
-      }
+      if (activePinIndex !== -1) { activePinIndex = -1; saveLabData(); }
     });
 
     canvas.addEventListener('contextmenu', e => {
@@ -2818,14 +2782,13 @@
         hoverPinIndex = -1;
         applyCustomPinsToTrack();
         saveLabData();
-        showToast('ラインポイントを削除しました');
+        showToast('白いポイントを削除しました');
       }
     }, true);
 
-    // 追加されたカスタムピンをコース上の緑の丸とは別色（シアン／水色の二重丸）で描画
     (function() {
       const _raf = window.requestAnimationFrame;
-      function drawCustomPinsOverlay() {
+      function drawWhitePins() {
         const s = state.trackSamples;
         if (s && s.length >= 12 && Array.isArray(state.customLinePins) && state.customLinePins.length > 0 && state.showRacingLine) {
           ctx.save();
@@ -2836,64 +2799,53 @@
             const isEdit = (state.mode === 'design' && state.editRacingLineMode);
             const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
 
-            // 外側の光彩リング
             ctx.beginPath();
-            ctx.arc(pt.rx, pt.ry, isHov ? 11 : (isEdit ? 8.5 : 5.5), 0, Math.PI * 2);
-            ctx.fillStyle = isHov ? 'rgba(56, 189, 248, 0.35)' : 'rgba(6, 182, 212, 0.25)';
+            ctx.arc(pt.rx, pt.ry, isHov ? 11 : (isEdit ? 8.5 : 5), 0, Math.PI * 2);
+            ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.35)' : 'rgba(255, 255, 255, 0.25)';
             ctx.fill();
 
-            // メインの丸（シアン色＋白枠）
             ctx.beginPath();
             ctx.arc(pt.rx, pt.ry, isHov ? 7 : (isEdit ? 5.5 : 3.5), 0, Math.PI * 2);
-            ctx.fillStyle = isHov ? '#facc15' : '#06b6d4';
+            ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
             ctx.fill();
             ctx.lineWidth = isEdit ? 2 : 1.5;
-            ctx.strokeStyle = '#ffffff';
+            ctx.strokeStyle = '#0f172a';
             ctx.stroke();
           }
           ctx.restore();
         }
-        _raf(drawCustomPinsOverlay);
+        _raf(drawWhitePins);
       }
-      _raf(drawCustomPinsOverlay);
+      _raf(drawWhitePins);
     })();
+    // === パート3：自動セーブ＆ストレージ保存・読込 ===
+    function getActiveWaypoints() {
+      return savedWaypointsBackup ? savedWaypointsBackup : state.waypoints;
+    }
 
     function createSavePayload() {
       return {
-        version: 'v13-pins',
-        trackWidth: state.trackWidth,
-        surfaceGrip: state.surfaceGrip,
-        carCount: state.carCount,
-        showSensors: state.showSensors,
-        showRacingLine: state.showRacingLine,
-        showGhost: state.showGhost,
-        waypoints: state.waypoints,
-        customLinePins: state.customLinePins,
-        ai: state.ai,
-        carSpec: state.carSpec,
-        bestLapTime: state.bestLapTime,
-        bestGhostFrames: state.bestGhostFrames,
-        lastLapTime: state.lastLapTime,
+        version: 'v13-white-pins', trackWidth: state.trackWidth, surfaceGrip: state.surfaceGrip,
+        carCount: state.carCount, showSensors: state.showSensors, showRacingLine: state.showRacingLine,
+        showGhost: state.showGhost, waypoints: getActiveWaypoints(), customLinePins: state.customLinePins,
+        ai: state.ai, carSpec: state.carSpec, bestLapTime: state.bestLapTime,
+        bestGhostFrames: state.bestGhostFrames, lastLapTime: state.lastLapTime,
         carsLearning: (state.cars || new Array()).map(c => ({
-          id: c.id,
-          learnProgress: c.learnProgress ?? 0,
-          learnedParams: c.learnedParams ?? null,
-          bestLap: c.bestLap ?? null,
-          lapCount: c.lapCount ?? 0,
-          sectorBest: c.sectorBest ?? null
+          id: c.id, learnProgress: c.learnProgress ?? 0, learnedParams: c.learnedParams ?? null,
+          bestLap: c.bestLap ?? null, lapCount: c.lapCount ?? 0, sectorBest: c.sectorBest ?? null
         }))
       };
     }
 
     function applySaveData(data, silent = false) {
       if (!data || typeof data !== 'object') return;
+      const wasEditing = state.editRacingLineMode;
+      if (wasEditing) toggleCourseWaypointsVisibility(false);
+
       Object.assign(state, {
-        trackWidth: data.trackWidth ?? state.trackWidth,
-        surfaceGrip: data.surfaceGrip ?? state.surfaceGrip,
-        carCount: data.carCount ?? state.carCount,
-        showSensors: data.showSensors ?? state.showSensors,
-        showRacingLine: data.showRacingLine ?? state.showRacingLine,
-        showGhost: data.showGhost ?? state.showGhost
+        trackWidth: data.trackWidth ?? state.trackWidth, surfaceGrip: data.surfaceGrip ?? state.surfaceGrip,
+        carCount: data.carCount ?? state.carCount, showSensors: data.showSensors ?? state.showSensors,
+        showRacingLine: data.showRacingLine ?? state.showRacingLine, showGhost: data.showGhost ?? state.showGhost
       });
       if (data.ai) Object.assign(state.ai, data.ai);
       if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
@@ -2907,8 +2859,7 @@
       state.lastLapTime = data.lastLapTime ?? state.lastLapTime;
 
       const sUI = (id, vid, v, f) => {
-        const i = document.getElementById(id);
-        const vl = document.getElementById(vid);
+        const i = document.getElementById(id), vl = document.getElementById(vid);
         if (i) i.value = v;
         if (vl) vl.textContent = f(v);
       };
@@ -2942,33 +2893,22 @@
       if (typeof renderCarRoster === 'function') renderCarRoster();
       if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
       if (typeof updateStatusUI === 'function') updateStatusUI();
+      if (wasEditing) toggleCourseWaypointsVisibility(true);
       if (!silent) showToast('進行状況を復元しました');
     }
 
-    function saveLabData() {
-      try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createSavePayload())); } catch (e) {}
-    }
-
-    function loadLabData() {
-      try {
-        const r = localStorage.getItem(AUTOSAVE_KEY);
-        if (r) applySaveData(JSON.parse(r), false);
-      } catch (e) {}
-    }
+    function saveLabData() { try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createSavePayload())); } catch (e) {} }
+    function loadLabData() { try { const r = localStorage.getItem(AUTOSAVE_KEY); if (r) applySaveData(JSON.parse(r), false); } catch (e) {} }
 
     function exportDataToStorage() {
       try {
         const blob = new Blob(new Array(JSON.stringify(createSavePayload(), null, 2)), { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
-        a.href = url;
-        a.download = `rc_lab_${Date.now()}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        a.href = url; a.download = `rc_lab_${Date.now()}.json`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        saveLabData();
-        showToast('ストレージに保存しました');
+        saveLabData(); showToast('ストレージに保存しました');
       } catch (e) { showToast('保存失敗'); }
     }
 
@@ -2976,64 +2916,57 @@
       if (!file) return;
       const r = new FileReader();
       r.onload = e => {
-        try {
-          applySaveData(JSON.parse(e.target.result), true);
-          saveLabData();
-          showToast('データを読み込みました');
-        } catch (err) { alert('読み込みに失敗しました'); }
+        try { applySaveData(JSON.parse(e.target.result), true); saveLabData(); showToast('データを読み込みました'); }
+        catch (err) { alert('読み込みに失敗しました'); }
       };
       r.readAsText(file);
     }
-
-    // === 3. 自動復元タイマー ＆ 上部ボタン生成 ===
-    setTimeout(() => {
-      loadLabData();
-      setInterval(saveLabData, 2000);
-    }, 300);
+    // === パート4：起動タイマー ＆ 上部ボタン ===
+    setTimeout(() => { loadLabData(); setInterval(saveLabData, 2000); }, 300);
     window.addEventListener('beforeunload', saveLabData);
 
     (function() {
       const mBtn = document.getElementById('btn-mode-design');
+      const sBtn = document.getElementById('btn-mode-sim');
       if (!mBtn || !mBtn.parentElement) return;
-      const mGrp = mBtn.parentElement;
-      const hdr = mGrp.parentElement;
+      const mGrp = mBtn.parentElement, hdr = mGrp.parentElement;
       const wrap = document.createElement('div');
       wrap.className = 'flex items-center gap-1.5 flex-wrap justify-center';
-      hdr.insertBefore(wrap, mGrp);
-      wrap.appendChild(mGrp);
+      hdr.insertBefore(wrap, mGrp); wrap.appendChild(mGrp);
 
       const lGrp = document.createElement('div');
       lGrp.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
       const bEdit = document.createElement('button');
       bEdit.textContent = 'ライン編集:OFF';
       bEdit.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition';
-      bEdit.onclick = () => {
-        state.editRacingLineMode = !state.editRacingLineMode;
-        if (state.editRacingLineMode) {
+
+      const setLineEditMode = (on) => {
+        state.editRacingLineMode = on;
+        toggleCourseWaypointsVisibility(on);
+        if (on) {
           if (state.mode !== 'design') mBtn.click();
           state.showRacingLine = true;
           if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
-          bEdit.className = 'px-2.5 py-1.5 rounded-md bg-cyan-600 text-white text-xs font-semibold transition shadow';
+          bEdit.className = 'px-2.5 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-semibold transition shadow';
           bEdit.textContent = 'ライン編集:ON';
-          showToast('ライン編集ON：コース上をクリックして水色のポイントを追加できます');
+          showToast('ライン編集ON：コース上をクリックで白いポイント追加（右クリックで削除）');
         } else {
           bEdit.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition';
           bEdit.textContent = 'ライン編集:OFF';
-          showToast('ライン編集OFF');
         }
       };
+
+      bEdit.onclick = () => {
+        setLineEditMode(!state.editRacingLineMode);
+        if (!state.editRacingLineMode) showToast('ライン編集OFF（コース編集に戻りました）');
+      };
+      if (sBtn) sBtn.addEventListener('click', () => { if (state.editRacingLineMode) setLineEditMode(false); });
 
       const bAuto = document.createElement('button');
       bAuto.textContent = '自動最適化';
       bAuto.className = 'px-2 py-1.5 rounded-md bg-slate-800 hover:bg-amber-700/80 text-amber-300 hover:text-white text-xs font-semibold transition';
-      bAuto.onclick = () => {
-        computeRacingLine(true);
-        saveLabData();
-        showToast('ポイントを消去して自動計算にリセットしました');
-      };
-      lGrp.appendChild(bEdit);
-      lGrp.appendChild(bAuto);
-      wrap.appendChild(lGrp);
+      bAuto.onclick = () => { computeRacingLine(true); saveLabData(); showToast('ポイントを消去して自動計算にリセットしました'); };
+      lGrp.appendChild(bEdit); lGrp.appendChild(bAuto); wrap.appendChild(lGrp);
 
       const dGrp = document.createElement('div');
       dGrp.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
@@ -3043,16 +2976,8 @@
       bSave.onclick = exportDataToStorage;
 
       const fInp = document.createElement('input');
-      fInp.type = 'file';
-      fInp.accept = '.json,application/json';
-      fInp.className = 'hidden';
-      fInp.onchange = e => {
-        const f = e.target.files && e.target.files.item(0);
-        if (f) {
-          importDataFromStorage(f);
-          fInp.value = '';
-        }
-      };
+      fInp.type = 'file'; fInp.accept = '.json,application/json'; fInp.className = 'hidden';
+      fInp.onchange = e => { const f = e.target.files && e.target.files.item(0); if (f) { importDataFromStorage(f); fInp.value = ''; } };
 
       const bLoad = document.createElement('button');
       bLoad.textContent = '読込';
@@ -3062,22 +2987,13 @@
       const bRst = document.createElement('button');
       bRst.textContent = '初期化';
       bRst.className = 'px-2.5 py-1.5 rounded-md bg-rose-950 hover:bg-rose-700 text-rose-300 hover:text-white text-xs font-semibold transition';
-      bRst.onclick = () => {
-        if (confirm('保存データをすべて消去して初期状態に戻しますか？')) {
-          localStorage.removeItem(AUTOSAVE_KEY);
-          location.reload();
-        }
-      };
+      bRst.onclick = () => { if (confirm('保存データをすべて消去して初期状態に戻しますか？')) { localStorage.removeItem(AUTOSAVE_KEY); location.reload(); } };
 
-      dGrp.appendChild(bSave);
-      dGrp.appendChild(bLoad);
-      dGrp.appendChild(bRst);
-      dGrp.appendChild(fInp);
+      dGrp.appendChild(bSave); dGrp.appendChild(bLoad); dGrp.appendChild(bRst); dGrp.appendChild(fInp);
       wrap.appendChild(dGrp);
     })();
 
      </script>
-
   </script>
 </body>
 </html>
