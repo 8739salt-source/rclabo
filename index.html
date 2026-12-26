@@ -3921,20 +3921,19 @@
         }
       }, 65);
     })();
-    // === パート16：マシンセッティング「アンダー＆オーバーステア」（#1車専用＋他車性格別固定） ===
+        // === パート16（確定版）：マシンセッティング「アンダー＆オーバーステア」（#1専用＋他車固定） ===
     (function initUnderOverSteerSetting() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // 1. 状態変数に #1車専用のステア特性値を追加（-50:強アンダー 〜 0:ニュートラル 〜 +50:強オーバー）
       state.carSpec.steerBalance = safeNum(state.carSpec.steerBalance, 0);
 
-      // #2〜#6 の性格に合わせた固定ステア特性マップ
+      // #2〜#6 の性格に合わせた固定ステア特性
       const FIXED_STEER_BALANCE = {
-        2: -18, // #2 安定型: 弱アンダーで安定重視
-        3: 22,  // #3 攻撃型: オーバー傾向で鋭くノーズを入れる
-        4: 15,  // #4 イン派: イン突き用の弱オーバー
-        5: -8,  // #5 精密派: ニュートラル〜微アンダー
-        6: -12  // #6 高速派: 高速コーナーでの安定重視
+        2: -18, // #2 安定型: 弱アンダー
+        3: 22,  // #3 攻撃型: オーバー
+        4: 15,  // #4 イン派: 弱オーバー
+        5: -8,  // #5 精密派: 微アンダー
+        6: -12  // #6 高速派: 弱アンダー
       };
 
       const formatSteerBalance = (v) => {
@@ -3944,31 +3943,69 @@
         return `+${num} (オーバー)`;
       };
 
-      // 2. 右パネルの「ブレーキ力(inp-car-brake)」のすぐ下にスライダーUIを自動挿入
+      // 1. 右パネル「ブレーキ力(inp-car-brake)」のすぐ下にスライダー部品を安全に作成して追加
       const brakeInp = document.getElementById('inp-car-brake');
       const specSection = brakeInp && brakeInp.parentElement ? brakeInp.parentElement.parentElement : null;
 
-      if (specSection) {
+      if (specSection && !document.getElementById('inp-car-steer-balance')) {
         const wrapper = document.createElement('div');
-        wrapper.className = 'pt-1';
-        wrapper.innerHTML = '<div class="flex justify-between items-center text-xs mb-1"><span class="text-slate-200 flex items-center gap-1"><span>ステア特性</span><span class="px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-mono-tech">#1専用</span></span><span id="val-car-steer-balance" class="font-mono-tech text-cyan-300 font-bold">0 (ニュートラル)</span></div><input id="inp-car-steer-balance" type="range" min="-50" max="50" step="1" value="0" class="w-full" /><div class="flex justify-between text-[10px] text-slate-500 mt-0.5"><span>-50 アンダー</span><span>0</span><span>+50 オーバー</span></div>';
+        wrapper.className = 'pt-2 mt-2 border-t border-slate-800/80';
+
+        const headerRow = document.createElement('div');
+        headerRow.className = 'flex justify-between items-center text-xs mb-1';
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'text-slate-200 flex items-center gap-1.5';
+        titleSpan.textContent = 'ステア特性 ';
+
+        const badge = document.createElement('span');
+        badge.className = 'px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-mono-tech';
+        badge.textContent = '#1専用';
+        titleSpan.appendChild(badge);
+
+        const valEl = document.createElement('span');
+        valEl.id = 'val-car-steer-balance';
+        valEl.className = 'font-mono-tech text-cyan-300 font-bold';
+        valEl.textContent = formatSteerBalance(state.carSpec.steerBalance);
+
+        headerRow.appendChild(titleSpan);
+        headerRow.appendChild(valEl);
+
+        const inp = document.createElement('input');
+        inp.id = 'inp-car-steer-balance';
+        inp.type = 'range';
+        inp.min = '-50';
+        inp.max = '50';
+        inp.step = '1';
+        inp.value = String(state.carSpec.steerBalance);
+        inp.className = 'w-full';
+
+        const scaleRow = document.createElement('div');
+        scaleRow.className = 'flex justify-between text-[10px] text-slate-500 mt-0.5';
+        const sLeft = document.createElement('span');
+        sLeft.textContent = '-50 アンダー';
+        const sMid = document.createElement('span');
+        sMid.textContent = '0';
+        const sRight = document.createElement('span');
+        sRight.textContent = '+50 オーバー';
+        scaleRow.appendChild(sLeft);
+        scaleRow.appendChild(sMid);
+        scaleRow.appendChild(sRight);
+
+        wrapper.appendChild(headerRow);
+        wrapper.appendChild(inp);
+        wrapper.appendChild(scaleRow);
         specSection.appendChild(wrapper);
 
-        const inp = document.getElementById('inp-car-steer-balance');
-        const valEl = document.getElementById('val-car-steer-balance');
-        if (inp && valEl) {
-          inp.value = state.carSpec.steerBalance;
-          valEl.textContent = formatSteerBalance(state.carSpec.steerBalance);
-          inp.addEventListener('input', () => {
-            const v = parseFloat(inp.value) || 0;
-            state.carSpec.steerBalance = v;
-            valEl.textContent = formatSteerBalance(v);
-            if (typeof saveLabData === 'function') saveLabData();
-          });
-        }
+        inp.addEventListener('input', () => {
+          const v = parseFloat(inp.value) || 0;
+          state.carSpec.steerBalance = v;
+          valEl.textContent = formatSteerBalance(v);
+          if (typeof saveLabData === 'function') saveLabData();
+        });
       }
 
-      // 3. 物理演算に割り込み、#1車はスライダー値、#2〜#6は固定値を適用
+      // 2. 物理演算への反映（#1車はスライダー値、#2〜#6は性格別固定値）
       let lastTime = performance.now();
       function stepSteerBalancePhysics(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -3982,7 +4019,6 @@
             const steer = safeNum(car.steer, 0);
             if (Math.sign(Math.abs(steer) - 0.02) !== 1 || Math.sign(car.speed - 25) !== 1) return;
 
-            // #1車（id===1 または isMain）はスライダー設定値、他車は性格別固定値を使用
             const isMainCar = (car.id === 1 || car.isMain === true);
             const balance = isMainCar
               ? safeNum(state.carSpec.steerBalance, 0)
@@ -3990,18 +4026,18 @@
 
             if (balance === 0) return;
 
-            const normBal = Math.max(-1, Math.min(1, balance / 50)); // -1.0(アンダー) 〜 +1.0(オーバー)
+            const normBal = Math.max(-1, Math.min(1, balance / 50));
             const speedRatio = Math.min(1.2, car.speed / maxSpd);
 
             if (Math.sign(normBal) === 1) {
-              // オーバーステア特性：ステア入力に対して旋回角速度を上乗せし、強すぎると速度がわずかに落ちる（テールスライド感）
+              // オーバーステア：旋回角速度を上乗せし、強すぎるとわずかに減速
               const extraTurn = steer * normBal * (1.45 + 0.65 * speedRatio) * dt;
               car.angle += extraTurn;
               if (Math.sign(Math.abs(steer) - 0.55) === 1 && Math.sign(normBal - 0.4) === 1) {
                 car.speed = Math.max(30, car.speed - (car.speed * 0.18 * normBal * Math.abs(steer) * dt));
               }
             } else {
-              // アンダーステア特性：特に高速域でハンドルが効きにくくなり、外へ膨らみやすくなる
+              // アンダーステア：旋回がマイルドになり外へ膨らみやすくなる
               const underPower = Math.abs(normBal);
               const resistTurn = steer * underPower * (0.95 + 0.85 * speedRatio) * dt;
               car.angle -= resistTurn;
@@ -4012,7 +4048,7 @@
       }
       requestAnimationFrame(stepSteerBalancePhysics);
 
-      // 4. セーブ・復元処理にスライダーUIの同期を追加
+      // 3. セーブ・復元処理との同期
       if (typeof applySaveData === 'function') {
         const _origApply = applySaveData;
         applySaveData = function(data, silent = false) {
@@ -4021,11 +4057,13 @@
           state.carSpec.steerBalance = bal;
           const inp = document.getElementById('inp-car-steer-balance');
           const valEl = document.getElementById('val-car-steer-balance');
-          if (inp) inp.value = bal;
+          if (inp) inp.value = String(bal);
           if (valEl) valEl.textContent = formatSteerBalance(bal);
         };
       }
     })();
+
+
 
      </script>
   </script>
