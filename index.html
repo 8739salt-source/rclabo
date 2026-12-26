@@ -3333,7 +3333,70 @@
       });
       observer.observe(hintBox, { attributes: true, attributeFilter: ['class', 'style'] });
     })();
+    // === パート9：「移動：ドラッグ / 挿入...」操作ガイドの非表示切替 ===
+    (function() {
+      // 画面内のテキストから「移動：ドラッグ」または「挿入：」を含む操作ガイドの箱を自動検索
+      const findGuideBox = () => {
+        const allDivs = Array.from(document.querySelectorAll('div'));
+        return allDivs.find(div => {
+          const txt = div.textContent || '';
+          return (txt.includes('移動：ドラッグ') || txt.includes('挿入：')) && div.children.length !== 0 && !div.closest('#sidebar') && !div.closest('header');
+        });
+      };
 
+      const guideBox = findGuideBox();
+      if (!guideBox) return;
+
+      // ガイドボックス自体にも「×」ボタンを追加
+      const closeBtn = document.createElement('button');
+      closeBtn.textContent = '×';
+      closeBtn.title = '操作ガイドを隠す';
+      closeBtn.className = 'ml-2 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs font-bold transition';
+      guideBox.appendChild(closeBtn);
+
+      // 上部バーに「操作ガイド:ON/OFF」ボタンを追加
+      const mBtn = document.getElementById('btn-mode-design');
+      const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      const bGuide = document.createElement('button');
+      bGuide.textContent = 'ガイド:ON';
+      bGuide.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+
+      let isGuideHidden = false;
+      const updateGuideUI = () => {
+        if (isGuideHidden) {
+          guideBox.style.setProperty('display', 'none', 'important');
+          bGuide.textContent = 'ガイド:OFF';
+          bGuide.className = 'px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-500 text-xs font-semibold transition border border-slate-800';
+        } else {
+          guideBox.style.removeProperty('display');
+          bGuide.textContent = 'ガイド:ON';
+          bGuide.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+        }
+      };
+
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        isGuideHidden = true;
+        updateGuideUI();
+      };
+
+      bGuide.onclick = () => {
+        isGuideHidden = !isGuideHidden;
+        updateGuideUI();
+      };
+
+      if (wrap) {
+        wrap.appendChild(bGuide);
+      }
+
+      // モード切替時にも非表示状態を維持
+      const observer = new MutationObserver(() => {
+        if (isGuideHidden && guideBox.style.display !== 'none') {
+          guideBox.style.setProperty('display', 'none', 'important');
+        }
+      });
+      observer.observe(guideBox, { attributes: true, attributeFilter: ['class', 'style'] });
+    })();
 
      </script>
   </script>
