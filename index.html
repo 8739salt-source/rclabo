@@ -2565,8 +2565,8 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
-         // =========================================================================
-    // 最適ライン直接ドラッグ編集 ＆ 自動セーブ・ストレージ保存システム
+        // =========================================================================
+    // 最適ライン直接ドラッグ編集 ＆ 自動セーブ・ストレージ保存システム (クリーン版)
     // =========================================================================
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
 
@@ -2910,16 +2910,16 @@ centerWrapper.appendChild(modeTabGroup);
 const lineGroup = document.createElement('div');
 lineGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
 const btnEditLine = document.createElement('button');
-btnEditLine.innerHTML = 'ライン編集:OFF';
+btnEditLine.textContent = 'ライン編集:OFF';
 btnEditLine.title = 'ONにすると最適ライン上の白い点をつまんで直接ドラッグ編集できます';
 btnEditLine.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition flex items-center';
 const updateEditLineBtnUI = () => {
 if (state.editRacingLineMode) {
 btnEditLine.className = 'px-2.5 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-semibold transition flex items-center shadow';
-btnEditLine.innerHTML = 'ライン編集:ON';
+btnEditLine.textContent = 'ライン編集:ON';
 } else {
 btnEditLine.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition flex items-center';
-btnEditLine.innerHTML = 'ライン編集:OFF';
+btnEditLine.textContent = 'ライン編集:OFF';
 }
 };
 btnEditLine.onclick = () => {
@@ -2937,7 +2937,7 @@ showToast('ライン編集OFF（通常のコース編集に戻りました）');
 updateEditLineBtnUI();
 };
 const btnResetLine = document.createElement('button');
-btnResetLine.innerHTML = '自動最適化';
+btnResetLine.textContent = '自動最適化';
 btnResetLine.title = '手動編集をリセットしてAIの自動計算ラインに戻す';
 btnResetLine.className = 'px-2 py-1.5 rounded-md bg-slate-800 hover:bg-amber-700/80 text-amber-300 hover:text-white text-xs font-semibold transition flex items-center';
 btnResetLine.onclick = () => {
@@ -2951,7 +2951,7 @@ centerWrapper.appendChild(lineGroup);
 const dataGroup = document.createElement('div');
 dataGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
 const btnSave = document.createElement('button');
-btnSave.innerHTML = '保存';
+btnSave.textContent = '保存';
 btnSave.title = 'スマホやPCのストレージにセーブデータを保存';
 btnSave.className = 'px-2.5 py-1.5 rounded-md bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold transition flex items-center shadow';
 btnSave.onclick = exportDataToStorage;
@@ -2966,12 +2966,12 @@ fileInput.value = '';
 }
 };
 const btnLoad = document.createElement('button');
-btnLoad.innerHTML = '読込';
+btnLoad.textContent = '読込';
 btnLoad.title = 'スマホやPCのストレージからセーブデータを読み込み';
 btnLoad.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center';
 btnLoad.onclick = () => fileInput.click();
 const btnReset = document.createElement('button');
-btnReset.innerHTML = '初期化';
+btnReset.textContent = '初期化';
 btnReset.title = '自動保存されたデータをすべて消去して初期状態に戻す';
 btnReset.className = 'px-2.5 py-1.5 rounded-md bg-rose-950/90 hover:bg-rose-700 text-rose-300 hover:text-white text-xs font-semibold transition flex items-center';
 btnReset.onclick = () => {
