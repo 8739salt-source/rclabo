@@ -2623,8 +2623,7 @@
     function applyCustomPinsToTrack() {
       const s = state.trackSamples, n = s.length;
       if (n < 12) return;
-      const maxOff = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
-
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - 2);
       for (let i = 0; i < n; i++) {
         const pt = s.at(i);
         if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = pt.raceOffset;
