@@ -2794,12 +2794,18 @@
       }
     }, true);
 
-    // メインの描画関数(draw)の完了直後に必ず白いポイントを上から重ねて描画する
-    (function hookMainDrawForPins() {
-      const renderPins = () => {
+        // 毎フレームの描画完了時に確実に白いポイントを重ねて描画する
+    (function hookCanvasRestoreForPins() {
+      let isDrawingPins = false;
+      const _origRestore = ctx.restore.bind(ctx);
+      ctx.restore = function() {
+        _origRestore();
+        if (isDrawingPins) return;
         const s = state.trackSamples;
         if (!s || s.length < 12 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) return;
         if (!state.showRacingLine) return;
+
+        isDrawingPins = true;
         ctx.save();
         for (let p = 0; p < state.customLinePins.length; p++) {
           const pin = state.customLinePins.at(p);
@@ -2810,7 +2816,7 @@
 
           ctx.beginPath();
           ctx.arc(pt.rx, pt.ry, isHov ? 12 : (isEdit ? 9 : 5.5), 0, Math.PI * 2);
-          ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.35)' : 'rgba(255, 255, 255, 0.3)';
+          ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.4)' : 'rgba(255, 255, 255, 0.35)';
           ctx.fill();
 
           ctx.beginPath();
@@ -2821,18 +2827,9 @@
           ctx.strokeStyle = '#0f172a';
           ctx.stroke();
         }
-        ctx.restore();
+        _origRestore();
+        isDrawingPins = false;
       };
-
-      if (typeof draw === 'function') {
-        const _origDraw = draw;
-        draw = function() {
-          _origDraw.apply(this, arguments);
-          renderPins();
-        };
-      } else {
-        setInterval(renderPins, 16);
-      }
     })();
 
     // === パート3：自動セーブ＆ストレージ保存・読込 ===
