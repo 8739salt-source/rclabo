@@ -3397,6 +3397,24 @@
       });
       observer.observe(guideBox, { attributes: true, attributeFilter: ['class', 'style'] });
     })();
+    // === パート10：車両スペック「ブレーキ力」の最大値を2倍に拡張 ===
+    (function() {
+      const brakeInput = document.getElementById('inp-car-brake');
+      if (brakeInput) {
+        const currentMax = parseFloat(brakeInput.max) || 800;
+        const doubledMax = currentMax * 2;
+        brakeInput.max = doubledMax;
+
+        // スライダー下の目盛り表示（最大値のテキスト）があれば自動更新
+        const rangeLabels = brakeInput.parentElement ? brakeInput.parentElement.querySelectorAll('span') : null;
+        if (rangeLabels && rangeLabels.length !== 0) {
+          const lastLabel = rangeLabels.item(rangeLabels.length - 1);
+          if (lastLabel && lastLabel.textContent.includes(String(currentMax))) {
+            lastLabel.textContent = lastLabel.textContent.replace(String(currentMax), String(doubledMax));
+          }
+        }
+      }
+    })();
 
      </script>
   </script>
