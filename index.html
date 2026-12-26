@@ -2565,7 +2565,389 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
-     
+         // === 1. 最適ライン直接編集ロジック ===
+    const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
+    state.editRacingLineMode = false;
+    state.customRaceOffsets = null;
+    let lineDragIndex = -1;
+    let lineHoverIndex = -1;
+    const LINE_HANDLE_STEP = 14;
+
+    function recalcRacingLineCurvature() {
+      const s = state.trackSamples;
+      const n = s.length;
+      if (n < 12) {
+        state.apexIndices = new Array();
+        return;
+      }
+      let maxCurv = 0.0001;
+      for (let i = 0; i < n; i++) {
+        const p0 = s.at((i - 5 + n) % n);
+        const p1 = s.at(i);
+        const p2 = s.at((i + 5) % n);
+        const v1x = p1.rx - p0.rx;
+        const v1y = p1.ry - p0.ry;
+        const v2x = p2.rx - p1.rx;
+        const v2y = p2.ry - p1.ry;
+        const l1 = Math.hypot(v1x, v1y) || 1;
+        const l2 = Math.hypot(v2x, v2y) || 1;
+        const k = (v1x * v2y - v1y * v2x) / (l1 * l2 * ((l1 + l2) * 0.5));
+        s.at(i).curvature = k;
+        s.at(i).absCurv = Math.abs(k);
+        if (s.at(i).absCurv > maxCurv) maxCurv = s.at(i).absCurv;
+      }
+      state.maxRaceCurv = maxCurv;
+      const apexes = new Array();
+      const th = maxCurv * 0.42;
+      for (let i = 0; i < n; i++) {
+        const c = s.at(i).absCurv;
+        if (c >= th && c >= s.at((i - 1 + n) % n).absCurv && c >= s.at((i + 1) % n).absCurv) {
+          if (apexes.length === 0 || (i - apexes.at(-1) > 22 && (n - i + apexes.at(0)) > 22)) {
+            apexes.push(i);
+          } else if (apexes.length > 0 && c > s.at(apexes.at(-1)).absCurv) {
+            apexes.splice(apexes.length - 1, 1, i);
+          }
+        }
+      }
+      state.apexIndices = apexes;
+    }
+
+    const _origComputeRacingLine = computeRacingLine;
+    computeRacingLine = function(forceAuto = false) {
+      if (forceAuto) state.customRaceOffsets = null;
+      _origComputeRacingLine();
+      const s = state.trackSamples;
+      const n = s.length;
+      if (!forceAuto && state.customRaceOffsets && state.customRaceOffsets.length === n) {
+        const maxOff = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+        for (let i = 0; i < n; i++) {
+          const off = Math.max(-maxOff, Math.min(maxOff, state.customRaceOffsets.at(i)));
+          const pt = s.at(i);
+          pt.raceOffset = off;
+          pt.rx = pt.x + pt.nx * off;
+          pt.ry = pt.y + pt.ny * off;
+        }
+        recalcRacingLineCurvature();
+      }
+    };
+
+    function findRacingLineHandleAt(x, y) {
+      const s = state.trackSamples;
+      if (!s || s.length < 12) return -1;
+      let best = -1;
+      let dist = 16;
+      for (let i = 0; i < s.length; i += LINE_HANDLE_STEP) {
+        const pt = s.at(i);
+        const d = Math.hypot(x - pt.rx, y - pt.ry);
+        if (d < dist) {
+          dist = d;
+          best = i;
+        }
+      }
+      return best;
+    }
+
+    function deformRacingLineAt(cIdx, pos) {
+      const s = state.trackSamples;
+      const n = s.length;
+      if (n < 12) return;
+      const maxOff = Math.max(8, state.trackWidth * 0.5 - CAR_COLLISION_RADIUS * 1.15);
+      const cs = s.at(cIdx);
+      const des = Math.max(-maxOff, Math.min(maxOff, (pos.x - cs.x) * cs.nx + (pos.y - cs.y) * cs.ny));
+      const delta = des - cs.raceOffset;
+      const rad = Math.max(18, Math.round(n * 0.08));
+      for (let d = -rad; d <= rad; d++) {
+        const idx = (cIdx + d + n) % n;
+        const pt = s.at(idx);
+        const w = Math.exp(-(d * d) / (2 * (rad * 0.42) ** 2));
+        const no = Math.max(-maxOff, Math.min(maxOff, pt.raceOffset + delta * w));
+        pt.raceOffset = no;
+        pt.rx = pt.x + pt.nx * no;
+        pt.ry = pt.y + pt.ny * no;
+      }
+      state.customRaceOffsets = s.map(pt => pt.raceOffset);
+      recalcRacingLineCurvature();
+    }
+    // === 2. ドラッグ操作＆ハンドル描画 ===
+    canvas.addEventListener('pointerdown', e => {
+      if (state.mode !== 'design' || !state.editRacingLineMode || e.button === 2) return;
+      const pos = getCanvasPos(e);
+      const h = findRacingLineHandleAt(pos.x, pos.y);
+      e.stopImmediatePropagation();
+      if (h !== -1) {
+        lineDragIndex = h;
+      } else {
+        showToast('緑の最適ライン上の白い丸をつまんでドラッグしてください');
+      }
+    }, true);
+
+    canvas.addEventListener('pointermove', e => {
+      if (state.mode !== 'design' || !state.editRacingLineMode) return;
+      const pos = getCanvasPos(e);
+      e.stopImmediatePropagation();
+      if (lineDragIndex !== -1) {
+        deformRacingLineAt(lineDragIndex, pos);
+        canvas.style.cursor = 'grabbing';
+      } else {
+        lineHoverIndex = findRacingLineHandleAt(pos.x, pos.y);
+        canvas.style.cursor = lineHoverIndex !== -1 ? 'grab' : 'default';
+      }
+    }, true);
+
+    window.addEventListener('pointerup', () => {
+      if (lineDragIndex !== -1) {
+        lineDragIndex = -1;
+        saveLabData();
+      }
+    });
+
+    (function() {
+      const _raf = window.requestAnimationFrame;
+      function drawH() {
+        if (state.mode === 'design' && state.editRacingLineMode && state.showRacingLine && state.trackSamples.length >= 12) {
+          const s = state.trackSamples;
+          ctx.save();
+          for (let i = 0; i < s.length; i += LINE_HANDLE_STEP) {
+            const pt = s.at(i);
+            const hov = (i === lineHoverIndex || i === lineDragIndex);
+            ctx.beginPath();
+            ctx.arc(pt.rx, pt.ry, hov ? 7.5 : 5, 0, Math.PI * 2);
+            ctx.fillStyle = hov ? '#38bdf8' : '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#0f172a';
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        _raf(drawH);
+      }
+      _raf(drawH);
+    })();
+    // === 3. 自動セーブ・ストレージ保存＆上部ボタン ===
+    function createSavePayload() {
+      return {
+        version: 'v13-line',
+        trackWidth: state.trackWidth,
+        surfaceGrip: state.surfaceGrip,
+        carCount: state.carCount,
+        showSensors: state.showSensors,
+        showRacingLine: state.showRacingLine,
+        showGhost: state.showGhost,
+        waypoints: state.waypoints,
+        customRaceOffsets: state.customRaceOffsets,
+        ai: state.ai,
+        carSpec: state.carSpec,
+        bestLapTime: state.bestLapTime,
+        bestGhostFrames: state.bestGhostFrames,
+        lastLapTime: state.lastLapTime,
+        carsLearning: (state.cars || new Array()).map(c => ({
+          id: c.id,
+          learnProgress: c.learnProgress ?? 0,
+          learnedParams: c.learnedParams ?? null,
+          bestLap: c.bestLap ?? null,
+          lapCount: c.lapCount ?? 0,
+          sectorBest: c.sectorBest ?? null
+        }))
+      };
+    }
+
+    function applySaveData(data, silent = false) {
+      if (!data || typeof data !== 'object') return;
+      Object.assign(state, {
+        trackWidth: data.trackWidth ?? state.trackWidth,
+        surfaceGrip: data.surfaceGrip ?? state.surfaceGrip,
+        carCount: data.carCount ?? state.carCount,
+        showSensors: data.showSensors ?? state.showSensors,
+        showRacingLine: data.showRacingLine ?? state.showRacingLine,
+        showGhost: data.showGhost ?? state.showGhost
+      });
+      if (data.ai) Object.assign(state.ai, data.ai);
+      if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
+      state.customRaceOffsets = Array.isArray(data.customRaceOffsets) ? data.customRaceOffsets : null;
+      if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
+        state.waypoints = data.waypoints;
+        if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
+      }
+      state.bestLapTime = data.bestLapTime ?? state.bestLapTime;
+      if (Array.isArray(data.bestGhostFrames)) state.bestGhostFrames = data.bestGhostFrames;
+      state.lastLapTime = data.lastLapTime ?? state.lastLapTime;
+
+      const sUI = (id, vid, v, f) => {
+        const i = document.getElementById(id);
+        const vl = document.getElementById(vid);
+        if (i) i.value = v;
+        if (vl) vl.textContent = f(v);
+      };
+      sUI('inp-track-width', 'val-track-width', state.trackWidth, v => `${v}px`);
+      sUI('inp-surface-grip', 'val-surface-grip', state.surfaceGrip, v => Number(v).toFixed(2));
+      sUI('inp-learn-rate', 'val-learn-rate', state.ai.learnRate, v => `${Number(v).toFixed(1)}x`);
+      sUI('inp-opt-iters', 'val-opt-iters', state.ai.optIterations, v => `${Math.round(v)}回`);
+      sUI('inp-racingline-agg', 'val-racingline-agg', Math.round(state.ai.racingLineAgg * 100), v => `${v}%`);
+      sUI('inp-pid-p', 'val-pid-p', state.ai.kp, v => Number(v).toFixed(2));
+      sUI('inp-pid-i', 'val-pid-i', state.ai.ki, v => Number(v).toFixed(3));
+      sUI('inp-pid-d', 'val-pid-d', state.ai.kd, v => Number(v).toFixed(2));
+      sUI('inp-ai-speed', 'val-ai-speed', Math.round(state.ai.targetSpeed * 100), v => `${v}%`);
+      sUI('inp-ai-brake', 'val-ai-brake', state.ai.cornerBrake, v => Number(v).toFixed(2));
+      sUI('inp-sensor-len', 'val-sensor-len', state.ai.sensorLen, v => `${v}px`);
+      sUI('inp-sensor-fov', 'val-sensor-fov', state.ai.sensorFov, v => `${v}°`);
+      sUI('inp-car-maxspeed', 'val-car-maxspeed', state.carSpec.maxSpeed, v => `${v}`);
+      sUI('inp-car-accel', 'val-car-accel', state.carSpec.accel, v => `${v}`);
+      sUI('inp-car-grip', 'val-car-grip', state.carSpec.grip, v => Number(v).toFixed(1));
+      sUI('inp-car-brake', 'val-car-brake', state.carSpec.brake, v => `${v}`);
+
+      const cg = document.getElementById('chk-ghost');
+      if (cg) cg.checked = state.showGhost;
+      if (el.valCarCount) el.valCarCount.textContent = state.carCount;
+      if (typeof resetCars === 'function') resetCars();
+      if (Array.isArray(data.carsLearning) && Array.isArray(state.cars)) {
+        data.carsLearning.forEach(sc => {
+          const t = state.cars.find(c => c.id === sc.id);
+          if (t) Object.assign(t, sc);
+        });
+      }
+      if (typeof renderCarRoster === 'function') renderCarRoster();
+      if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
+      if (typeof updateStatusUI === 'function') updateStatusUI();
+      if (!silent) showToast('進行状況を復元しました');
+    }
+
+    function saveLabData() {
+      try {
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createSavePayload()));
+      } catch (e) {}
+    }
+
+    function loadLabData() {
+      try {
+        const r = localStorage.getItem(AUTOSAVE_KEY);
+        if (r) applySaveData(JSON.parse(r), false);
+      } catch (e) {}
+    }
+
+    function exportDataToStorage() {
+      try {
+        const blob = new Blob(new Array(JSON.stringify(createSavePayload(), null, 2)), { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `rc_lab_${Date.now()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        saveLabData();
+        showToast('ストレージに保存しました');
+      } catch (e) {
+        showToast('保存失敗');
+      }
+    }
+
+    function importDataFromStorage(file) {
+      if (!file) return;
+      const r = new FileReader();
+      r.onload = e => {
+        try {
+          applySaveData(JSON.parse(e.target.result), true);
+          saveLabData();
+          showToast('データを読み込みました');
+        } catch (err) {
+          alert('読み込みに失敗しました');
+        }
+      };
+      r.readAsText(file);
+    }
+
+    setTimeout(() => {
+      loadLabData();
+      setInterval(saveLabData, 2000);
+    }, 300);
+    window.addEventListener('beforeunload', saveLabData);
+
+    (function() {
+      const mBtn = document.getElementById('btn-mode-design');
+      if (!mBtn || !mBtn.parentElement) return;
+      const mGrp = mBtn.parentElement;
+      const hdr = mGrp.parentElement;
+      const wrap = document.createElement('div');
+      wrap.className = 'flex items-center gap-1.5 flex-wrap justify-center';
+      hdr.insertBefore(wrap, mGrp);
+      wrap.appendChild(mGrp);
+
+      const lGrp = document.createElement('div');
+      lGrp.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
+      const bEdit = document.createElement('button');
+      bEdit.textContent = 'ライン編集:OFF';
+      bEdit.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition';
+      bEdit.onclick = () => {
+        state.editRacingLineMode = !state.editRacingLineMode;
+        if (state.editRacingLineMode) {
+          if (state.mode !== 'design') mBtn.click();
+          state.showRacingLine = true;
+          if (typeof syncRacingLineToggleUI === 'function') syncRacingLineToggleUI();
+          bEdit.className = 'px-2.5 py-1.5 rounded-md bg-emerald-600 text-white text-xs font-semibold transition shadow';
+          bEdit.textContent = 'ライン編集:ON';
+          showToast('緑のライン上の白い丸をドラッグできます');
+        } else {
+          bEdit.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition';
+          bEdit.textContent = 'ライン編集:OFF';
+          showToast('ライン編集OFF');
+        }
+      };
+
+      const bAuto = document.createElement('button');
+      bAuto.textContent = '自動最適化';
+      bAuto.className = 'px-2 py-1.5 rounded-md bg-slate-800 hover:bg-amber-700/80 text-amber-300 hover:text-white text-xs font-semibold transition';
+      bAuto.onclick = () => {
+        computeRacingLine(true);
+        saveLabData();
+        showToast('自動計算にリセットしました');
+      };
+      lGrp.appendChild(bEdit);
+      lGrp.appendChild(bAuto);
+      wrap.appendChild(lGrp);
+
+      const dGrp = document.createElement('div');
+      dGrp.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
+      const bSave = document.createElement('button');
+      bSave.textContent = '保存';
+      bSave.className = 'px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition shadow';
+      bSave.onclick = exportDataToStorage;
+
+      const fInp = document.createElement('input');
+      fInp.type = 'file';
+      fInp.accept = '.json,application/json';
+      fInp.className = 'hidden';
+      fInp.onchange = e => {
+        const f = e.target.files && e.target.files.item(0);
+        if (f) {
+          importDataFromStorage(f);
+          fInp.value = '';
+        }
+      };
+
+      const bLoad = document.createElement('button');
+      bLoad.textContent = '読込';
+      bLoad.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition';
+      bLoad.onclick = () => fInp.click();
+
+      const bRst = document.createElement('button');
+      bRst.textContent = '初期化';
+      bRst.className = 'px-2.5 py-1.5 rounded-md bg-rose-950 hover:bg-rose-700 text-rose-300 hover:text-white text-xs font-semibold transition';
+      bRst.onclick = () => {
+        if (confirm('保存データをすべて消去して初期状態に戻しますか？')) {
+          localStorage.removeItem(AUTOSAVE_KEY);
+          location.reload();
+        }
+      };
+
+      dGrp.appendChild(bSave);
+      dGrp.appendChild(bLoad);
+      dGrp.appendChild(bRst);
+      dGrp.appendChild(fInp);
+      wrap.appendChild(dGrp);
+    })();
+
      </script>
 
   </script>
