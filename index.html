@@ -2565,7 +2565,7 @@
       bindHelpButtons();
       requestAnimationFrame(loop);
     });
-        // =========================================================================
+         // =========================================================================
     // 最適ライン直接ドラッグ編集 ＆ 自動セーブ・ストレージ保存システム
     // =========================================================================
     const AUTOSAVE_KEY = 'rc_circuit_ai_lab_v13_save';
@@ -2907,7 +2907,6 @@ const centerWrapper = document.createElement('div');
 centerWrapper.className = 'flex items-center gap-1.5 sm:gap-2 flex-wrap justify-center';
 header.insertBefore(centerWrapper, modeTabGroup);
 centerWrapper.appendChild(modeTabGroup);
-// --- 最適ライン編集グループ ---
 const lineGroup = document.createElement('div');
 lineGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
 const btnEditLine = document.createElement('button');
@@ -2949,7 +2948,6 @@ showToast('最適ラインを自動計算にリセットしました');
 lineGroup.appendChild(btnEditLine);
 lineGroup.appendChild(btnResetLine);
 centerWrapper.appendChild(lineGroup);
-// --- データ保存・読込・初期化グループ ---
 const dataGroup = document.createElement('div');
 dataGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1';
 const btnSave = document.createElement('button');
