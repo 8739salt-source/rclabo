@@ -3592,6 +3592,110 @@
         }
       };
     })();
+    // === パート13：ライン追従度による学習％のリアルタイム増減（外れたらマイナス） ===
+    (function initLineAccuracyLearningPct() {
+      const UPDATE_MS = 60;
+
+      // 車両の学習％プロパティ（learnProgress / segConfidence）を安全に増減させるヘルパー
+      function adjustCarLearningPct(car, deltaPct, sampleIdx, n) {
+        // 1. 車両全体の学習度 (learnProgress: 0 〜 100) を直接増減
+        const curProg = typeof car.learnProgress === 'number' ? car.learnProgress : 0;
+        const nextProg = Math.max(0, Math.min(100, curProg + deltaPct));
+        car.learnProgress = nextProg;
+
+        // 2. 元のコードが区間ごとの学習度 (segConfidence: 0.0 〜 1.0) を使っている場合はそちらも連動
+        if (car.segConfidence && typeof car.segConfidence.length === 'number') {
+          const idx = ((sampleIdx % n) + n) % n;
+          const curConf = car.segConfidence.at(idx) ?? 0.5;
+          const nextConf = Math.max(0.05, Math.min(1.0, curConf + deltaPct * 0.015));
+          if (typeof car.segConfidence.set === 'function') {
+            car.segConfidence.set(new Array(nextConf), idx);
+          } else {
+            car.segConfidence[idx] = nextConf;
+          }
+        }
+      }
+
+      setInterval(() => {
+        if (!state.isRunning || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const n = samples.length;
+        const lr = Math.max(0.2, Math.min(3.0, state.ai.learnRate || 1.0));
+        const agg = Math.max(0, Math.min(1, state.ai.racingLineAgg));
+
+        let totalPct = 0;
+        let activeCount = 0;
+
+        state.cars.forEach(car => {
+          if (typeof car.learnProgress !== 'number') car.learnProgress = 0;
+
+          // 停車中や極端な低速時はスキップ
+          if (Math.sign(35 - car.speed) === 1) {
+            totalPct += car.learnProgress;
+            activeCount += 1;
+            return;
+          }
+
+          // バトルや追い越しで意図的にラインを譲っている最中は減点しない
+          const battleOff = Math.abs(car.battleOffset || 0);
+          if (Math.sign(battleOff - 5) === 1) {
+            totalPct += car.learnProgress;
+            activeCount += 1;
+            return;
+          }
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = info.index;
+          const pt = samples.at(idx);
+
+          // 理想ラインとのズレ距離 (px)
+          const desiredLat = pt.raceOffset * agg;
+          const absErr = Math.abs(info.signedLat - desiredLat);
+
+          // 合格ライン（コース幅の 12% または 7px 以内なら加点、それより外れたらマイナス）
+          const okRadius = Math.max(7, state.trackWidth * 0.12);
+          const maxErrRadius = Math.max(20, state.trackWidth * 0.55);
+
+          let deltaPct = 0;
+          if (Math.sign(okRadius - absErr) !== -1) {
+            // ライン上を綺麗にトレース中：中心に近いほど大きくプラス（100%へ近づく）
+            const accuracy = 1.0 - (absErr / okRadius); // 0.0 〜 1.0
+            deltaPct = (0.12 + 0.28 * accuracy) * lr;
+          } else {
+            // ラインから外れた（ふくらんだ）：外れた度合いに応じてマイナス減点
+            const missRatio = Math.min(2.5, (absErr - okRadius) / (maxErrRadius - okRadius));
+            deltaPct = -(0.35 + 1.15 * missRatio) * lr;
+
+            // 外れた分だけ「手前区間の減速学習」も追加強化して100%トレースへ導く
+            if (car.traceSpeedTrim && car.traceSpeedTrim.length === n) {
+              Array.from({ length: 14 }, (_, k) => {
+                const backIdx = (idx - (k + 5) + n) % n;
+                const curT = car.traceSpeedTrim.at(backIdx);
+                const addT = 0.0022 * missRatio * lr;
+                car.traceSpeedTrim.set(new Array(Math.min(0.48, curT + addT)), backIdx);
+              });
+            }
+          }
+
+          adjustCarLearningPct(car, deltaPct, idx, n);
+          totalPct += car.learnProgress;
+          activeCount += 1;
+        });
+
+        // 画面の学習％ゲージ（メインカーおよび平均学習度）をリアルタイム更新
+        const mainCar = state.cars.at(0);
+        if (mainCar && el.hudLearnPct && el.hudBarLearn) {
+          const pctInt = Math.round(mainCar.learnProgress);
+          el.hudLearnPct.textContent = `${pctInt}%`;
+          el.hudBarLearn.style.width = `${pctInt}%`;
+        }
+        if (el.valAvgLearn && activeCount !== 0) {
+          const avgInt = Math.round(totalPct / activeCount);
+          el.valAvgLearn.textContent = `${avgInt}%`;
+        }
+      }, UPDATE_MS);
+    })();
 
      </script>
   </script>
