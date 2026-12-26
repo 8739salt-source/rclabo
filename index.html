@@ -3278,6 +3278,62 @@
       });
       recalcRacingLineCurvature();
     };
+    // === パート8：編集ヒントボックスの表示／非表示切替ボタン ===
+    (function() {
+      const hintBox = document.getElementById('hud-design-hint');
+      if (!hintBox) return;
+
+      // ヒントボックス自体の右上にも小さな「×（閉じる）」ボタンを追加
+      const closeBtn = document.createElement('button');
+      closeBtn.textContent = '×';
+      closeBtn.title = 'ヒントを隠す';
+      closeBtn.className = 'ml-2 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs font-bold transition';
+      hintBox.appendChild(closeBtn);
+
+      // 上部のツールバーにも「ヒント:ON/OFF」ボタンを追加
+      const mBtn = document.getElementById('btn-mode-design');
+      const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      const bHint = document.createElement('button');
+      bHint.textContent = 'ヒント:ON';
+      bHint.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+
+      let isHintHidden = false;
+      const updateHintUI = () => {
+        if (isHintHidden) {
+          hintBox.style.display = 'none';
+          bHint.textContent = 'ヒント:OFF';
+          bHint.className = 'px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-500 text-xs font-semibold transition border border-slate-800';
+        } else {
+          hintBox.style.display = '';
+          bHint.textContent = 'ヒント:ON';
+          bHint.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+        }
+      };
+
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        isHintHidden = true;
+        updateHintUI();
+      };
+
+      bHint.onclick = () => {
+        isHintHidden = !isHintHidden;
+        updateHintUI();
+      };
+
+      if (wrap) {
+        wrap.appendChild(bHint);
+      }
+
+      // デザインモードに戻ったときも「非表示設定」を維持する
+      const observer = new MutationObserver(() => {
+        if (isHintHidden && hintBox.style.display !== 'none') {
+          hintBox.style.display = 'none';
+        }
+      });
+      observer.observe(hintBox, { attributes: true, attributeFilter: ['class', 'style'] });
+    })();
+
 
      </script>
   </script>
