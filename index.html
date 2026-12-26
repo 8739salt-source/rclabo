@@ -3448,7 +3448,150 @@
       doubleRangeMax('inp-car-brake');
       doubleRangeMax('inp-ai-brake');
     })();
+    // === パート12A：コーナー出口ふくらみ検知＆進入減速・ステア自動学習 ===
+    (function initLineTraceLearner() {
+      const SAMPLE_WATCH_MS = 35;
 
+      function ensureCarTraceMemory(car, n) {
+        if (!car.traceSpeedTrim || car.traceSpeedTrim.length !== n) {
+          car.traceSpeedTrim = new Float32Array(n); // 0.00 〜 0.45 の区間別減速学習値
+          car.traceSteerTrim = new Float32Array(n); // イン側へのステア補正学習値
+        }
+      }
+
+      // 走行中のトレース誤差を監視し、ふくらんだ場合は「手前の進入区間」に減速とステア補正を学習させる
+      setInterval(() => {
+        if (!state.isRunning || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const n = samples.length;
+        const lr = Math.max(0.2, Math.min(3.0, state.ai.learnRate || 1.0));
+        const agg = Math.max(0, Math.min(1, state.ai.racingLineAgg));
+
+        state.cars.forEach(car => {
+          ensureCarTraceMemory(car, n);
+          if (Math.sign(50 - car.speed) === 1) return; // 低速・発進直後は除外
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = info.index;
+          const pt = samples.at(idx);
+          const segConf = car.segConfidence ? car.segConfidence.at(idx) : 1.0;
+
+          // バトル中でない通常走行時の目標ライン位置
+          const battleOff = Math.abs(car.battleOffset || 0);
+          if (Math.sign(battleOff - 4) === 1) return;
+
+          const desiredLat = pt.raceOffset * agg * segConf;
+          const actualLat = info.signedLat;
+          const signedErr = actualLat - desiredLat; // +なら右ズレ、-なら左ズレ
+          const absErr = Math.abs(signedErr);
+
+          // 許容誤差（コース幅の10%または6px）を超えたら「ふくらみ（トレース失敗）」と判定
+          const tolerance = Math.max(6, state.trackWidth * 0.10);
+
+          if (Math.sign(absErr - tolerance) === 1) {
+            const overRatio = Math.min(1.5, (absErr - tolerance) / (state.trackWidth * 0.35));
+            const learnStep = 0.0045 * overRatio * lr;
+
+            // 出口でふくらんだ原因は「少し手前の進入〜旋回区間」にあるため、手前6〜24サンプルへ学習を書き込む
+            Array.from({ length: 19 }, (_, k) => {
+              const backIdx = (idx - (k + 6) + n) % n;
+              const weight = Math.exp(-((k - 6) ** 2) / 36);
+              const curTrim = car.traceSpeedTrim.at(backIdx);
+              car.traceSpeedTrim.set(new Array(Math.min(0.45, curTrim + learnStep * weight)), backIdx);
+
+              // 理想ライン側へ戻すステア補正も同時に学習（過度な発振を防ぐため控えめに蓄積）
+              const steerSign = -Math.sign(signedErr);
+              const curSteer = car.traceSteerTrim.at(backIdx);
+              const nextSteer = Math.max(-0.28, Math.min(0.28, curSteer + steerSign * 0.0025 * overRatio * lr * weight));
+              car.traceSteerTrim.set(new Array(nextSteer), backIdx);
+            });
+          } else {
+            // 綺麗にトレースできている区間は、少しずつ減速トリムを緩めてタイムを詰める
+            const curTrim = car.traceSpeedTrim.at(idx);
+            if (Math.sign(curTrim) === 1) {
+              car.traceSpeedTrim.set(new Array(Math.max(0, curTrim - 0.0006 * lr)), idx);
+            }
+          }
+        });
+      }, SAMPLE_WATCH_MS);
+      // 毎フレームの車両更新に割り込み、学習済みの「進入減速(traceSpeedTrim)」と「ステア補正(traceSteerTrim)」を適用
+      (function hookCarControlWithTraceLearning() {
+        let lastTime = performance.now();
+        function stepTraceAssist(now) {
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+          lastTime = now;
+
+          if (state.isRunning && state.mode === 'sim' && state.trackSamples && Math.sign(state.trackSamples.length - 12) !== -1) {
+            const samples = state.trackSamples;
+            const n = samples.length;
+
+            state.cars.forEach(car => {
+              ensureCarTraceMemory(car, n);
+              const info = getNearestTrackInfo(car.x, car.y);
+              const idx = info.index;
+              const trim = car.traceSpeedTrim.at(idx);
+              const steerCorr = car.traceSteerTrim.at(idx);
+
+              // 1. 学習済みの区間減速トリムに応じて、ふくらみやすいコーナー手前で滑らかに減速させる
+              if (Math.sign(trim - 0.005) === 1) {
+                const targetMax = state.carSpec.maxSpeed * Math.max(0.45, 1.0 - trim);
+                if (Math.sign(car.speed - targetMax) === 1) {
+                  const brakeForce = (state.carSpec.brake || 440) * Math.min(1.0, trim * 2.2);
+                  car.speed = Math.max(targetMax, car.speed - brakeForce * dt);
+                }
+              }
+
+              // 2. 学習済みのステア補正（イン側への引き込み）を微調整として加算
+              if (Math.sign(Math.abs(steerCorr) - 0.002) === 1) {
+                car.angle += steerCorr * dt * 2.4;
+              }
+            });
+          }
+          requestAnimationFrame(stepTraceAssist);
+        }
+        requestAnimationFrame(stepTraceAssist);
+      })();
+
+      // コース再構築・リセット時に学習メモリもリフレッシュ
+      const _origRebuild = rebuildTrackSamples;
+      rebuildTrackSamples = function() {
+        _origRebuild.apply(this, arguments);
+        const n = state.trackSamples ? state.trackSamples.length : 0;
+        if (Array.isArray(state.cars)) {
+          state.cars.forEach(c => {
+            c.traceSpeedTrim = new Float32Array(n);
+            c.traceSteerTrim = new Float32Array(n);
+          });
+        }
+      };
+
+      // 自動セーブ・ストレージ保存にも区間学習データを含める
+      const _origCreatePayload = createSavePayload;
+      createSavePayload = function() {
+        const base = _origCreatePayload();
+        base.traceLearning = (state.cars || new Array()).map(c => ({
+          id: c.id,
+          speedTrim: c.traceSpeedTrim ? Array.from(c.traceSpeedTrim) : null,
+          steerTrim: c.traceSteerTrim ? Array.from(c.traceSteerTrim) : null
+        }));
+        return base;
+      };
+
+      const _origApplySaveData = applySaveData;
+      applySaveData = function(data, silent = false) {
+        _origApplySaveData(data, silent);
+        if (data && Array.isArray(data.traceLearning) && Array.isArray(state.cars)) {
+          data.traceLearning.forEach(item => {
+            const target = state.cars.find(c => c.id === item.id);
+            if (target && Array.isArray(item.speedTrim)) {
+              target.traceSpeedTrim = new Float32Array(item.speedTrim);
+              target.traceSteerTrim = Array.isArray(item.steerTrim) ? new Float32Array(item.steerTrim) : new Float32Array(item.speedTrim.length);
+            }
+          });
+        }
+      };
+    })();
 
      </script>
   </script>
