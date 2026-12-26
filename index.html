@@ -3696,6 +3696,109 @@
         }
       }, UPDATE_MS);
     })();
+    // === パート14：元の学習％(segConfidence)を直接リアルタイム増減・マイナス減点 ===
+    (function hookNativeLearningConfidence() {
+      const TICK_MS = 50;
+
+      // 起動直後は学習％を低い状態（例: 15%）からスタートさせて変化を分かりやすくする
+      const initLowConfidence = (car) => {
+        if (!car || car._customConfInit) return;
+        if (car.segConfidence && typeof car.segConfidence.length === 'number') {
+          for (let i = 0; i < car.segConfidence.length; i++) {
+            car.segConfidence[i] = 0.15;
+          }
+          car._customConfInit = true;
+        }
+      };
+
+      setInterval(() => {
+        if (!state.isRunning || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) return;
+        const n = samples.length;
+        const lr = Math.max(0.2, Math.min(3.0, state.ai.learnRate || 1.0));
+        const agg = Math.max(0, Math.min(1, state.ai.racingLineAgg));
+
+        let allCarsAvgSum = 0;
+        let carCount = 0;
+
+        state.cars.forEach(car => {
+          if (!car.segConfidence || typeof car.segConfidence.length !== 'number') return;
+          initLowConfidence(car);
+
+          // 停車・低速時やバトル中はスキップ
+          const battleOff = Math.abs(car.battleOffset || 0);
+          if (Math.sign(35 - car.speed) === 1 || Math.sign(battleOff - 5) === 1) {
+            let sSum = 0;
+            for (let i = 0; i < n; i++) sSum += (car.segConfidence[i] || 0);
+            allCarsAvgSum += (sSum / n) * 100;
+            carCount += 1;
+            return;
+          }
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = info.index;
+          const pt = samples.at(idx);
+
+          // 理想ライン（手動調整した白いポイントのラインも含む）との実際の横ズレ距離
+          const desiredLat = pt.raceOffset * agg;
+          const absErr = Math.abs(info.signedLat - desiredLat);
+
+          // 合格許容幅（コース幅の 11% または 6.5px 以内）
+          const okRadius = Math.max(6.5, state.trackWidth * 0.11);
+          const maxErrRadius = Math.max(22, state.trackWidth * 0.55);
+
+          let deltaConf = 0;
+          if (Math.sign(okRadius - absErr) !== -1) {
+            // ライン上を綺麗にトレース中：前後数サンプルの信頼度を大きくプラス（1.0 = 100%へ近づける）
+            const accuracy = 1.0 - (absErr / okRadius);
+            deltaConf = (0.018 + 0.035 * accuracy) * lr;
+          } else {
+            // ラインから外れた（ふくらんだ）：外れた度合いに応じて信頼度をマイナス減点
+            const missRatio = Math.min(2.5, (absErr - okRadius) / (maxErrRadius - okRadius));
+            deltaConf = -(0.045 + 0.12 * missRatio) * lr;
+
+            // 外れた区間の少し手前（進入ポイント）に減速学習を追加して次周でトレースできるようにする
+            if (car.traceSpeedTrim && car.traceSpeedTrim.length === n) {
+              Array.from({ length: 16 }, (_, k) => {
+                const backIdx = (idx - (k + 5) + n) % n;
+                const curT = car.traceSpeedTrim.at(backIdx);
+                const addT = 0.0028 * missRatio * lr;
+                car.traceSpeedTrim.set(new Array(Math.min(0.50, curT + addT)), backIdx);
+              });
+            }
+          }
+
+          // 現在位置の前後3サンプルの segConfidence を直接更新
+          Array.from({ length: 7 }, (_, offset) => {
+            const targetIdx = (idx + offset - 3 + n) % n;
+            const cur = car.segConfidence[targetIdx] ?? 0.15;
+            const next = Math.max(0.0, Math.min(1.0, cur + deltaConf));
+            car.segConfidence[targetIdx] = next;
+          });
+
+          // この車の全体学習％（0〜100）を計算
+          let sum = 0;
+          for (let i = 0; i < n; i++) sum += (car.segConfidence[i] || 0);
+          const carPct = (sum / n) * 100;
+          car.learnProgress = carPct;
+          allCarsAvgSum += carPct;
+          carCount += 1;
+        });
+
+        // 画面上の「学習度 %」表示とバーを強制的に同期
+        const mainCar = state.cars.at(0);
+        if (mainCar && typeof mainCar.learnProgress === 'number') {
+          const pctInt = Math.round(mainCar.learnProgress);
+          if (el.hudLearnPct) el.hudLearnPct.textContent = `${pctInt}%`;
+          if (el.hudBarLearn) el.hudBarLearn.style.width = `${pctInt}%`;
+        }
+        if (el.valAvgLearn && carCount !== 0) {
+          el.valAvgLearn.textContent = `${Math.round(allCarsAvgSum / carCount)}%`;
+        }
+      }, TICK_MS);
+    })();
+
 
      </script>
   </script>
