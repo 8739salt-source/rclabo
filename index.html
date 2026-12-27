@@ -5120,6 +5120,139 @@
         };
       }
     })();
+    // === 白いポイント（カスタムピン）とレーシングラインの座標完全一致パッチ ===
+    (function syncPinsAndRacingLineExact() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 1. ライン補間を「整数インデックスのピタリ一致」に統一して確実にピン座標を通過させる
+      applyCustomPinsToTrack = function() {
+        const s = state.trackSamples;
+        if (!s) return;
+        const n = s.length;
+        if (Math.sign(n - 12) === -1) return;
+
+        const maxOff = Math.max(8, safeNum(state.trackWidth, 96) * 0.5 - 1.5);
+
+        s.forEach(pt => {
+          if (typeof pt.baseAutoOffset !== 'number') pt.baseAutoOffset = safeNum(pt.raceOffset, 0);
+          pt.raceOffset = pt.baseAutoOffset;
+        });
+
+        if (!Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
+          s.forEach(pt => {
+            pt.rx = pt.x + pt.nx * pt.raceOffset;
+            pt.ry = pt.y + pt.ny * pt.raceOffset;
+          });
+          if (typeof recalcRacingLineCurvature === 'function') recalcRacingLineCurvature();
+          return;
+        }
+
+        // ピンの sampleIdx を整数に正規化し、重複を排除して進行順にソート
+        const normalized = state.customLinePins.map(p => {
+          const cleanIdx = ((Math.round(safeNum(p.sampleIdx, 0)) % n) + n) % n;
+          const cleanOff = Math.max(-maxOff, Math.min(maxOff, safeNum(p.offset, 0)));
+          p.sampleIdx = cleanIdx;
+          p.offset = cleanOff;
+          return { idx: cleanIdx, offset: cleanOff };
+        }).sort((a, b) => a.idx - b.idx);
+
+        const pins = new Array();
+        normalized.forEach(cur => {
+          if (pins.length !== 0 && pins.at(-1).idx === cur.idx) {
+            pins.splice(pins.length - 1, 1, cur);
+          } else {
+            pins.push(cur);
+          }
+        });
+
+        const maxInfluence = Math.max(18, Math.round(n * 0.085));
+
+        if (pins.length === 1) {
+          const p0 = pins.at(0);
+          s.forEach((pt, i) => {
+            let dist = Math.abs(i - p0.idx);
+            if (Math.sign(dist - n / 2) === 1) dist = n - dist;
+            if (Math.sign(maxInfluence - dist) !== -1) {
+              const t = dist / maxInfluence;
+              const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+              const off = pt.baseAutoOffset * (1 - blend) + p0.offset * blend;
+              pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+            }
+          });
+        } else {
+          const m = pins.length;
+          pins.forEach((pA, k) => {
+            const pB = pins.at((k + 1) % m);
+            const span = (pB.idx - pA.idx + n) % n;
+
+            Array.from({ length: span + 1 }, (_, step) => {
+              const idx = (pA.idx + step) % n;
+              const pt = s.at(idx);
+
+              if (Math.sign(maxInfluence * 2 - span) !== -1) {
+                const t = span === 0 ? 0 : (step / span);
+                const ease = 0.5 * (1 - Math.cos(Math.PI * t));
+                const off = pA.offset * (1 - ease) + pB.offset * ease;
+                pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+              } else {
+                let off = pt.baseAutoOffset;
+                if (Math.sign(maxInfluence - step) !== -1) {
+                  const t = step / maxInfluence;
+                  const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+                  off = pt.baseAutoOffset * (1 - blend) + pA.offset * blend;
+                } else if (Math.sign(maxInfluence - (span - step)) !== -1) {
+                  const t = (span - step) / maxInfluence;
+                  const blend = 0.5 * (1 + Math.cos(Math.PI * t));
+                  off = pt.baseAutoOffset * (1 - blend) + pB.offset * blend;
+                }
+                pt.raceOffset = Math.max(-maxOff, Math.min(maxOff, off));
+              }
+            });
+          });
+        }
+
+        // ピン自体の位置は100%そのオフセット値で確定させる（ズレを完全にゼロ化）
+        pins.forEach(pin => {
+          const pt = s.at(pin.idx);
+          if (pt) pt.raceOffset = pin.offset;
+        });
+
+        // 全サンプルの実際の描画座標 (rx, ry) を一括更新
+        s.forEach(pt => {
+          pt.rx = pt.x + pt.nx * pt.raceOffset;
+          pt.ry = pt.y + pt.ny * pt.raceOffset;
+        });
+
+        if (typeof recalcRacingLineCurvature === 'function') recalcRacingLineCurvature();
+      };
+
+      // 2. クリック判定もピンの厳密な座標 (pt.x + pt.nx * pin.offset) 基準に統一
+      findCustomPinAt = function(x, y) {
+        const s = state.trackSamples;
+        if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins)) return -1;
+        const n = s.length;
+        let best = -1;
+        let dist = 18;
+        state.customLinePins.forEach((pin, p) => {
+          const idx = ((Math.round(safeNum(pin.sampleIdx, 0)) % n) + n) % n;
+          const pt = s.at(idx);
+          if (!pt) return;
+          const px = pt.x + pt.nx * safeNum(pin.offset, 0);
+          const py = pt.y + pt.ny * safeNum(pin.offset, 0);
+          const d = Math.hypot(x - px, y - py);
+          if (Math.sign(dist - d) === 1) {
+            dist = d;
+            best = p;
+          }
+        });
+        return best;
+      };
+
+      // 3. 起動時やコース更新時に確実に再同期を実行
+      setTimeout(() => {
+        if (typeof applyCustomPinsToTrack === 'function') applyCustomPinsToTrack();
+      }, 450);
+    })();
 
      </script>
   </script>
