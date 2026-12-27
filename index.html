@@ -3572,7 +3572,7 @@
             car.speed = Math.max(30, car.speed - car.speed * 0.22 * slideRatio * dt);
 
                     car.currentSlideRatio = slideRatio;
-
+}
           if (doLearnStep) {
             const battleOff = Math.abs(safeNum(car.battleOffset, 0));
             if (Math.sign(car.speed - 35) === 1 && Math.sign(5 - battleOff) === 1) {
