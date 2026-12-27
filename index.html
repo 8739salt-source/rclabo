@@ -5809,7 +5809,7 @@
     // 【右ウィンドウ（サイドバー）の中身復旧 ＆ プリセット部分のみピンポイント非表示】 ここまで
     // -------------------------------------------------------------------------
 
-    // -------------------------------------------------------------------------
+       // -------------------------------------------------------------------------
     // 【強制ブレーキングゾーン ＆ 右下表示切替（ブロック1/2）】 ここから
     // -------------------------------------------------------------------------
     (function initForcedBrakingZone() {
@@ -5914,7 +5914,7 @@
                 }
               }
 
-                            if (inBrakeZone) {
+              if (inBrakeZone) {
                 const isMain = (car.id === 1 || car.isMain === true);
                 const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
                 const brkMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.brake, 1.0);
@@ -5929,15 +5929,12 @@
                   const nextSpd = Math.max(targetSpeed, prevSpd - baseBrake * brkMult * 2.2 * dt);
                   car.speed = nextSpd;
 
-                  // 元のループや直線全開パッチが加速させた分の前進距離を打ち消して確実に減速させる
                   const cancelDist = (prevSpd - nextSpd) * dt * 0.9;
                   if (Number.isFinite(cancelDist) && Number.isFinite(car.angle)) {
                     car.x -= Math.cos(car.angle) * cancelDist;
                     car.y -= Math.sin(car.angle) * cancelDist;
                   }
                 }
-              }
-
               }
             });
           }
@@ -5996,7 +5993,6 @@
     (function initBrakeZoneUiAndFloatingToggle() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // 1. 上部バーに「ブレーキゾーン:OFF」「目標速度スライダー」「全消去」ボタンを追加
       const mBtn = document.getElementById('btn-mode-design');
       const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
       if (wrap && !document.getElementById('btn-toggle-brake-zone')) {
@@ -6065,7 +6061,6 @@
         wrap.appendChild(bGroup);
       }
 
-      // 2. セーブ・復元処理との連携
       if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
         const _origCreate = createSavePayload;
         createSavePayload = function() {
@@ -6085,7 +6080,6 @@
         };
       }
 
-      // 3. 右下フローティング「表示 ON / OFF」切替ボタン
       if (!document.getElementById('btn-floating-display-toggle')) {
         let isAllHudHidden = false;
         const floatBtn = document.createElement('button');
@@ -6129,9 +6123,8 @@
           if (shortcut && shortcut.parentElement) targets.push(shortcut.parentElement);
           if (offtrack && offtrack.parentElement) targets.push(offtrack.parentElement);
 
-                    document.querySelectorAll('div').forEach(div => {
+          document.querySelectorAll('div').forEach(div => {
             if (div === floatBtn || div.contains(floatBtn)) return;
-            // キャンバス（コース）を含む親要素やキャンバス自体は絶対に隠さない
             if (canvas && (div === canvas || div.contains(canvas))) return;
             if (div.closest('#sidebar') || div.closest('header')) return;
             const txt = div.textContent || '';
@@ -6139,7 +6132,6 @@
             const isLegend = txt.includes('最適ライン') || (txt.includes('低速') && txt.includes('高速'));
             if ((isGuide || isLegend) && div.children.length !== 0) targets.push(div);
           });
-
 
           targets.forEach(el => {
             if (!el) return;
@@ -6173,6 +6165,7 @@
       }
     })();
     // -------------------------------------------------------------------------
+
 
   </script>
 </body>
