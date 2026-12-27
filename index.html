@@ -5347,7 +5347,101 @@
         isLockDrawing = false;
       };
     })();
-        
+           // === 鑑賞・デザイン用「コースのみ表示（HUD・パネル一括非表示）」ボタン ===
+    (function addCleanCourseOnlyToggle() {
+      let isCourseOnlyMode = false;
+
+      // 上部ツールバーに「コースのみ:OFF」ボタンを追加
+      const mBtn = document.getElementById('btn-mode-design');
+      const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      if (!wrap || document.getElementById('btn-course-only-view')) return;
+
+      const bClean = document.createElement('button');
+      bClean.id = 'btn-course-only-view';
+      bClean.textContent = 'コースのみ:OFF';
+      bClean.title = '設定パネルやHUD表示をすべて隠してコースとマシンだけを表示します（Escキーで解除）';
+      bClean.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+
+      // 隠す対象のUI要素をまとめて制御する関数
+      function applyCourseOnlyVisibility(hideUI) {
+        const sidebar = document.getElementById('sidebar');
+        const hudWrap = document.getElementById('hud-telemetry-wrapper');
+        const hintBox = document.getElementById('hud-design-hint');
+        const devCur = document.getElementById('custom-dev-cur');
+        const devBadge = devCur && devCur.parentElement ? devCur.parentElement.parentElement : null;
+
+        // 下部の「移動：ドラッグ / 挿入...」操作ガイドパネルも検索
+        const guideBox = Array.from(document.querySelectorAll('div')).find(div => {
+          const txt = div.textContent || '';
+          return (txt.includes('移動：ドラッグ') || txt.includes('挿入：')) && div.children.length !== 0 && !div.closest('#sidebar') && !div.closest('header');
+        });
+
+        const toggleEl = (elem, hide) => {
+          if (!elem) return;
+          if (hide) {
+            if (elem.dataset.prevDisplay === undefined) {
+              elem.dataset.prevDisplay = elem.style.display || '';
+            }
+            elem.style.setProperty('display', 'none', 'important');
+          } else {
+            if (elem.dataset.prevDisplay !== undefined && elem.dataset.prevDisplay !== '') {
+              elem.style.display = elem.dataset.prevDisplay;
+            } else {
+              elem.style.removeProperty('display');
+            }
+            delete elem.dataset.prevDisplay;
+          }
+        };
+
+        toggleEl(sidebar, hideUI);
+        toggleEl(hudWrap, hideUI);
+        toggleEl(hintBox, hideUI);
+        toggleEl(devBadge, hideUI);
+        toggleEl(guideBox, hideUI);
+
+        // サイドバーが消えた分だけキャンバス（コース領域）のサイズを再計算させる
+        if (typeof resizeCanvas === 'function') {
+          setTimeout(() => resizeCanvas(), 30);
+        }
+      }
+
+      function setCourseOnlyMode(on) {
+        isCourseOnlyMode = on;
+        applyCourseOnlyVisibility(on);
+        if (on) {
+          bClean.textContent = 'コースのみ:ON';
+          bClean.className = 'px-2.5 py-1.5 rounded-md bg-indigo-600 text-white text-xs font-semibold transition shadow border border-indigo-400';
+          if (typeof showToast === 'function') showToast('コースのみ表示（もう一度押すかEscキーで元に戻ります）');
+        } else {
+          bClean.textContent = 'コースのみ:OFF';
+          bClean.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+        }
+      }
+
+      bClean.onclick = () => setCourseOnlyMode(!isCourseOnlyMode);
+
+      // モード切替（デザイン⇔走行シミュ）時にも「コースのみ:ON」なら非表示を維持
+      const sBtn = document.getElementById('btn-mode-sim');
+      [mBtn, sBtn].forEach(btn => {
+        if (btn) {
+          btn.addEventListener('click', () => {
+            if (isCourseOnlyMode) {
+              setTimeout(() => applyCourseOnlyVisibility(true), 20);
+            }
+          });
+        }
+      });
+
+      // Escキーでも解除できるようにする
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isCourseOnlyMode) {
+          setCourseOnlyMode(false);
+        }
+      });
+
+      wrap.appendChild(bClean);
+    })();
+ 
           
   </script>
 </body>
