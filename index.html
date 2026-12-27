@@ -5347,6 +5347,77 @@
         isLockDrawing = false;
       };
     })();
+    // === 白い丸の2重・多重描画を強制リセットして1重のみに統一する最終パッチ ===
+    (function enforceSingleWhitePinRender() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // これまで蓄積された複数の ctx.restore フックが白い丸を描かないようブロック用フラグを立てる
+      window._blockOldPinRenders = true;
+
+      // 元のオリジナル ctx.restore を保存している場合はそれを使い、1フレームに1回だけ描画する
+      const currentRestore = ctx.restore.bind(ctx);
+      let isRenderingSinglePin = false;
+      let lastDrawnFrameId = -1;
+      let frameCounter = 0;
+
+      // 毎フレームの開始時にフレーム番号を進める
+      function tickFrameCounter() {
+        frameCounter += 1;
+        requestAnimationFrame(tickFrameCounter);
+      }
+      requestAnimationFrame(tickFrameCounter);
+
+      ctx.restore = function() {
+        // 既存のフック群を走らせる前に state.showRacingLine を一時的に隠して古い丸描画をスキップさせる
+        const origShowLine = state.showRacingLine;
+        if (!isRenderingSinglePin) {
+          state.showRacingLine = false;
+          currentRestore();
+          state.showRacingLine = origShowLine;
+        } else {
+          currentRestore();
+          return;
+        }
+
+        // 1フレームにつき1回だけ、正しい緑のライン座標 (pt.rx, pt.ry) に白い丸を1つだけ描画
+        if (lastDrawnFrameId === frameCounter) return;
+        const s = state.trackSamples;
+        if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) return;
+        if (!origShowLine) return;
+
+        lastDrawnFrameId = frameCounter;
+        isRenderingSinglePin = true;
+        ctx.save();
+        const n = s.length;
+
+        state.customLinePins.forEach((pin, p) => {
+          const idx = ((Math.round(safeNum(pin.sampleIdx, 0)) % n) + n) % n;
+          const pt = s.at(idx);
+          if (!pt) return;
+
+          const isEdit = (state.mode === 'design' && state.editRacingLineMode);
+          const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
+
+          // 光彩リング
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, isHov ? 12 : (isEdit ? 9 : 5.5), 0, Math.PI * 2);
+          ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.45)' : 'rgba(255, 255, 255, 0.35)';
+          ctx.fill();
+
+          // 白い丸本体（ホバー・ドラッグ中は黄色）
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, isHov ? 7.5 : (isEdit ? 6 : 4), 0, Math.PI * 2);
+          ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#0f172a';
+          ctx.stroke();
+        });
+
+        currentRestore();
+        isRenderingSinglePin = false;
+      };
+    })();
 
      </script>
   </script>
