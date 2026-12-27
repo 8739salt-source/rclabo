@@ -5451,69 +5451,21 @@
         isDrawingCleanPin = false;
       };
     })();
-         // === 完全一致マスター：緑のライン描画と白い丸の座標を100%同一化 ===
-    (function unifyLineAndPinCoordinates() {
+         // === 100%完全座標一致版（元の描画式 x + nx * raceOffset * agg と完全同期） ===
+    (function exactSyncWithNativeLineDraw() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // 1. 元のプログラムが green/yellow/red のレーシングラインを描く際、
-      //    独自に maxOffset や racingLineAgg で縮めてしまうのを防ぎ、常に pt.rx, pt.ry そのものを描かせる
-      const _origMoveTo = ctx.moveTo.bind(ctx);
-      const _origLineTo = ctx.lineTo.bind(ctx);
-
-      function snapToExactSampleIfClose(x, y) {
-        const s = state.trackSamples;
-        if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
-          return { x, y };
-        }
-        // もし描画しようとしている点が「コースサンプルの法線上」にある場合、計算済みの pt.rx, pt.ry へピタッと吸着させる
-        const n = s.length;
-        for (let i = 0; i < n; i++) {
-          const pt = s.at(i);
-          // サンプル中心からの法線投影距離をチェック（元のライン描画は必ずサンプル点を通る）
-          const dx = x - pt.x;
-          const dy = y - pt.y;
-          const alongTrack = Math.abs(dx * (-pt.ny) + dy * pt.nx);
-          if (Math.sign(0.8 - alongTrack) === 1) {
-            const latDist = Math.abs(dx * pt.nx + dy * pt.ny);
-            const maxHalf = safeNum(state.trackWidth, 96) * 0.55;
-            if (Math.sign(maxHalf - latDist) === 1) {
-              return { x: pt.rx, y: pt.ry };
-            }
-          }
-        }
-        return { x, y };
+      // 元のプログラムが緑の線を描画するのと100%同じ計算式
+      function getExactNativeLinePos(pt) {
+        const agg = safeNum(state.ai && state.ai.racingLineAgg, 1.0);
+        const off = safeNum(pt.raceOffset, 0) * agg;
+        return {
+          x: pt.x + pt.nx * off,
+          y: pt.y + pt.ny * off
+        };
       }
 
-      ctx.moveTo = function(x, y) {
-        if (state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
-          const snapped = snapToExactSampleIfClose(x, y);
-          return _origMoveTo(snapped.x, snapped.y);
-        }
-        return _origMoveTo(x, y);
-      };
-
-      ctx.lineTo = function(x, y) {
-        if (state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
-          const snapped = snapToExactSampleIfClose(x, y);
-          return _origLineTo(snapped.x, snapped.y);
-        }
-        return _origLineTo(x, y);
-      };
-
-      // 2. 古い多重丸のブロック（新しい半径 6.8 / 5.2 / 3.8 / 10.5 / 8.2 / 5.2 以外を遮断）
-      const _origArc = ctx.arc.bind(ctx);
-      let allowCleanPinArc = false;
-      ctx.arc = function(x, y, r, sAngle, eAngle, counterclockwise) {
-        if (!allowCleanPinArc && state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
-          const isOldPinRadius = (r === 4 || r === 5.5 || r === 6 || r === 7.5 || r === 9 || r === 12);
-          if (isOldPinRadius && sAngle === 0 && Math.sign(eAngle - 6.2) === 1) {
-            return;
-          }
-        }
-        return _origArc(x, y, r, sAngle, eAngle, counterclockwise);
-      };
-
-      // 3. クリック・ドラッグの座標計算を pt.rx, pt.ry に完全統一
+      // 1. クリック・ドラッグした指/マウスの位置に「緑の線」が来るよう agg で逆算補正して保存
       getNearestSampleAndOffset = function(x, y) {
         const s = state.trackSamples;
         const n = s ? s.length : 0;
@@ -5531,16 +5483,22 @@
         }
 
         const center = s.at(bestIdx);
-        const maxOff = Math.max(8, safeNum(state.trackWidth, 96) * 0.5 - 1.5);
         const rawOff = (x - center.x) * center.nx + (y - center.y) * center.ny;
+        const agg = safeNum(state.ai && state.ai.racingLineAgg, 1.0);
+        const safeAgg = Math.sign(Math.abs(agg) - 0.05) === 1 ? agg : 1.0;
+
+        // 実際に画面に描かれる緑の線のオフセットが rawOff に一致するよう逆算
+        const targetRaceOffset = rawOff / safeAgg;
+        const maxOff = Math.max(8, safeNum(state.trackWidth, 96) * 0.5 - 1.5);
 
         return {
           sampleIdx: bestIdx,
-          offset: Math.max(-maxOff, Math.min(maxOff, rawOff)),
+          offset: Math.max(-maxOff, Math.min(maxOff, targetRaceOffset)),
           distFromCenter: Math.sqrt(bestDistSq)
         };
       };
 
+      // 2. ホバー・クリック判定も緑の線上の実座標で行う
       findCustomPinAt = function(x, y) {
         const s = state.trackSamples;
         if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins)) return -1;
@@ -5552,7 +5510,8 @@
           const idx = ((Math.round(safeNum(pin.sampleIdx, 0)) % n) + n) % n;
           const pt = s.at(idx);
           if (!pt) return;
-          const d = Math.hypot(x - pt.rx, y - pt.ry);
+          const pos = getExactNativeLinePos(pt);
+          const d = Math.hypot(x - pos.x, y - pos.y);
           if (Math.sign(dist - d) === 1) {
             dist = d;
             best = p;
@@ -5561,8 +5520,21 @@
         return best;
       };
 
-      // 4. 白い丸を pt.rx, pt.ry に1重だけ描画（緑の線も snapToExactSampleIfClose で同じ pt.rx, pt.ry を通るため100%一致）
-      let isDrawingPin = false;
+      // 3. 古い多重丸のブロック（新しい半径 6.8 / 5.2 / 3.8 / 10.5 / 8.2 / 5.2 以外を遮断）
+      const _origArc = ctx.arc.bind(ctx);
+      let allowNativeSyncPin = false;
+      ctx.arc = function(x, y, r, sAngle, eAngle, counterclockwise) {
+        if (!allowNativeSyncPin && state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
+          const isOldPinRadius = (r === 4 || r === 5.5 || r === 6 || r === 7.5 || r === 9 || r === 12);
+          if (isOldPinRadius && sAngle === 0 && Math.sign(eAngle - 6.2) === 1) {
+            return;
+          }
+        }
+        return _origArc(x, y, r, sAngle, eAngle, counterclockwise);
+      };
+
+      // 4. 緑の線と100%同一の計算式で白い丸を1フレームに1回だけ描画
+      let isDrawingSyncedPin = false;
       let fTick = 0;
       let lastFTick = -1;
       function countF() { fTick += 1; requestAnimationFrame(countF); }
@@ -5571,14 +5543,14 @@
       const _currRestore = ctx.restore.bind(ctx);
       ctx.restore = function() {
         _currRestore();
-        if (isDrawingPin || lastFTick === fTick) return;
+        if (isDrawingSyncedPin || lastFTick === fTick) return;
         const s = state.trackSamples;
         if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) return;
         if (!state.showRacingLine) return;
 
         lastFTick = fTick;
-        isDrawingPin = true;
-        allowCleanPinArc = true;
+        isDrawingSyncedPin = true;
+        allowNativeSyncPin = true;
         ctx.save();
         const n = s.length;
 
@@ -5587,16 +5559,18 @@
           const pt = s.at(idx);
           if (!pt) return;
 
+          // 元のコードの x1 = p1.x + p1.nx * (p1.raceOffset * agg) と100%同じ座標！
+          const pos = getExactNativeLinePos(pt);
           const isEdit = (state.mode === 'design' && state.editRacingLineMode);
           const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
 
           ctx.beginPath();
-          ctx.arc(pt.rx, pt.ry, isHov ? 10.5 : (isEdit ? 8.2 : 5.2), 0, Math.PI * 2);
+          ctx.arc(pos.x, pos.y, isHov ? 10.5 : (isEdit ? 8.2 : 5.2), 0, Math.PI * 2);
           ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.45)' : 'rgba(255, 255, 255, 0.35)';
           ctx.fill();
 
           ctx.beginPath();
-          ctx.arc(pt.rx, pt.ry, isHov ? 6.8 : (isEdit ? 5.2 : 3.8), 0, Math.PI * 2);
+          ctx.arc(pos.x, pos.y, isHov ? 6.8 : (isEdit ? 5.2 : 3.8), 0, Math.PI * 2);
           ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
           ctx.fill();
           ctx.lineWidth = 2;
@@ -5605,11 +5579,11 @@
         });
 
         _currRestore();
-        allowCleanPinArc = false;
-        isDrawingPin = false;
+        allowNativeSyncPin = false;
+        isDrawingSyncedPin = false;
       };
     })();
-
+    
   </script>
 </body>
 </html>
