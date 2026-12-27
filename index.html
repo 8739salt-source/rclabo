@@ -4262,6 +4262,74 @@
         }
       };
     })();
+    // === 全調整スライダーの可動範囲（上限・下限）を大幅に一括拡張 ===
+    (function expandAllSliderRanges() {
+      // 各スライダーIDごとの新しい [最小値, 最大値, 刻み幅] 設定
+      const CUSTOM_RANGES = {
+        'inp-track-width':     { min: 30,   max: 240,  step: 2 },
+        'inp-surface-grip':    { min: 0.20, max: 2.50, step: 0.05 },
+        'inp-learn-rate':      { min: 0.1,  max: 5.0,  step: 0.1 },
+        'inp-opt-iters':       { min: 10,   max: 600,  step: 10 },
+        'inp-racingline-agg':  { min: 0,    max: 150,  step: 5 },
+        'inp-pid-p':           { min: 0.10, max: 5.00, step: 0.05 },
+        'inp-pid-i':           { min: 0.000,max: 0.200,step: 0.002 },
+        'inp-pid-d':           { min: 0.00, max: 2.00, step: 0.02 },
+        'inp-ai-speed':        { min: 10,   max: 150,  step: 2 },
+        'inp-ai-brake':        { min: 0.00, max: 1.00, step: 0.01 },
+        'inp-sensor-len':      { min: 40,   max: 450,  step: 5 },
+        'inp-sensor-fov':      { min: 15,   max: 180,  step: 5 },
+        'inp-car-maxspeed':    { min: 80,   max: 1000, step: 10 },
+        'inp-car-accel':       { min: 50,   max: 1000, step: 10 },
+        'inp-car-grip':        { min: 1.0,  max: 25.0, step: 0.2 },
+        'inp-car-brake':       { min: 100,  max: 1600, step: 20 },
+        'inp-car-count':       { min: 1,    max: 12,   step: 1 }
+      };
+
+      const allRanges = document.querySelectorAll('input[type="range"]');
+      allRanges.forEach(inp => {
+        const id = inp.id;
+        const origMin = parseFloat(inp.getAttribute('min') || inp.min || '0');
+        const origMax = parseFloat(inp.getAttribute('max') || inp.max || '100');
+        const curVal = inp.value;
+
+        let newMin = origMin;
+        let newMax = origMax;
+        let newStep = inp.step;
+
+        if (id && CUSTOM_RANGES[id]) {
+          newMin = CUSTOM_RANGES[id].min;
+          newMax = CUSTOM_RANGES[id].max;
+          newStep = CUSTOM_RANGES[id].step;
+        } else if (Number.isFinite(origMax) && origMax !== 0) {
+          // リストにないスライダーも自動的に上限を2.5倍に拡張
+          newMax = Number((origMax * 2.5).toFixed(2));
+        }
+
+        inp.setAttribute('min', String(newMin));
+        inp.setAttribute('max', String(newMax));
+        if (newStep !== undefined) inp.setAttribute('step', String(newStep));
+
+        inp.min = newMin;
+        inp.max = newMax;
+        if (newStep !== undefined) inp.step = newStep;
+        inp.value = curVal;
+
+        // スライダー下の目盛りテキスト（最小値・最大値表示）も自動更新
+        const box = inp.parentElement;
+        if (box) {
+          const spans = box.querySelectorAll('span');
+          spans.forEach(sp => {
+            const t = sp.textContent.trim();
+            if (t.startsWith(String(origMax)) || t.startsWith(origMax.toFixed(1)) || t.startsWith(origMax.toFixed(2))) {
+              sp.textContent = t.replace(String(origMax), String(newMax)).replace(origMax.toFixed(2), newMax.toFixed(2)).replace(origMax.toFixed(1), newMax.toFixed(1));
+            }
+            if (origMin !== 0 && (t.startsWith(String(origMin)) || t.startsWith(origMin.toFixed(2)))) {
+              sp.textContent = t.replace(String(origMin), String(newMin)).replace(origMin.toFixed(2), newMin.toFixed(2));
+            }
+          });
+        }
+      });
+    })();
 
 
      </script>
