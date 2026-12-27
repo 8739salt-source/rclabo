@@ -3921,281 +3921,210 @@
         }
       }, 65);
     })();
-        // === パート16（確定版）：マシンセッティング「アンダー＆オーバーステア」（#1専用＋他車固定） ===
-    (function initUnderOverSteerSetting() {
+           // === パート18A：物理逆算ブレーキング・トレイルブレーキ・オンザレール解消 ===
+    (function initProBrakingAndGripPhysics() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      state.carSpec.steerBalance = safeNum(state.carSpec.steerBalance, 0);
+      // 路面グリップがオンザレールになりすぎないよう実効グリップ係数をリアルにスケーリング（約0.62倍）
+      const REAL_GRIP_SCALE = 0.62;
 
-      // #2〜#6 の性格に合わせた固定ステア特性
-      const FIXED_STEER_BALANCE = {
-        2: -18, // #2 安定型: 弱アンダー
-        3: 22,  // #3 攻撃型: オーバー
-        4: 15,  // #4 イン派: 弱オーバー
-        5: -8,  // #5 精密派: 微アンダー
-        6: -12  // #6 高速派: 弱アンダー
-      };
+      let lastTime = performance.now();
 
-      const formatSteerBalance = (v) => {
-        const num = Math.round(safeNum(v, 0));
-        if (num === 0) return '0 (ニュートラル)';
-        if (Math.sign(num) === -1) return `${num} (アンダー)`;
-        return `+${num} (オーバー)`;
-      };
+      function stepProPhysics(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
 
-      // 1. 右パネル「ブレーキ力(inp-car-brake)」のすぐ下にスライダー部品を安全に作成して追加
-      const brakeInp = document.getElementById('inp-car-brake');
-      const specSection = brakeInp && brakeInp.parentElement ? brakeInp.parentElement.parentElement : null;
+        if (!state.isRunning || state.mode !== 'sim') {
+          requestAnimationFrame(stepProPhysics);
+          return;
+        }
 
-      if (specSection && !document.getElementById('inp-car-steer-balance')) {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'pt-2 mt-2 border-t border-slate-800/80';
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepProPhysics);
+          return;
+        }
 
-        const headerRow = document.createElement('div');
-        headerRow.className = 'flex justify-between items-center text-xs mb-1';
+        const n = samples.length;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const brakePower = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const baseGrip = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
+        const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
+        const effectiveGrip = baseGrip * surfGrip * REAL_GRIP_SCALE;
+        const cornerBrakeFactor = Math.max(0.01, safeNum(state.ai.cornerBrake, 0.15));
 
-        const titleSpan = document.createElement('span');
-        titleSpan.className = 'text-slate-200 flex items-center gap-1.5';
-        titleSpan.textContent = 'ステア特性 ';
+        // サンプル1点あたりの概算距離 (px)
+        const stepDist = Math.max(4, (state.trackLength || (n * 12)) / n);
 
-        const badge = document.createElement('span');
-        badge.className = 'px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-mono-tech';
-        badge.textContent = '#1専用';
-        titleSpan.appendChild(badge);
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed) || !Number.isFinite(car.angle)) return;
 
-        const valEl = document.createElement('span');
-        valEl.id = 'val-car-steer-balance';
-        valEl.className = 'font-mono-tech text-cyan-300 font-bold';
-        valEl.textContent = formatSteerBalance(state.carSpec.steerBalance);
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
 
-        headerRow.appendChild(titleSpan);
-        headerRow.appendChild(valEl);
+          // ===============================================================
+          // 1. 先読み物理限界速度 V = sqrt(μ * g * R) ＆ 制動距離の逆算
+          // ===============================================================
+          const lookSteps = Math.max(12, Math.min(45, Math.round((car.speed * car.speed) / (2 * brakePower * stepDist) + 10)));
+          let reqBrakeIntensity = 0; // 0.0 〜 1.0
+          let activeBrakePointIdx = -1;
 
-        const inp = document.createElement('input');
-        inp.id = 'inp-car-steer-balance';
-        inp.type = 'range';
-        inp.min = '-50';
-        inp.max = '50';
-        inp.step = '1';
-        inp.value = String(state.carSpec.steerBalance);
-        inp.className = 'w-full';
+          for (let k = 2; Math.sign(lookSteps - k) !== -1; k += 2) {
+            const fIdx = (idx + k) % n;
+            const fSample = samples.at(fIdx);
+            if (!fSample) continue;
+            const curv = Math.max(0.0001, safeNum(fSample.absCurv, 0));
 
-        const scaleRow = document.createElement('div');
-        scaleRow.className = 'flex justify-between text-[10px] text-slate-500 mt-0.5';
-        const sLeft = document.createElement('span');
-        sLeft.textContent = '-50 アンダー';
-        const sMid = document.createElement('span');
-        sMid.textContent = '0';
-        const sRight = document.createElement('span');
-        sRight.textContent = '+50 オーバー';
-        scaleRow.appendChild(sLeft);
-        scaleRow.appendChild(sMid);
-        scaleRow.appendChild(sRight);
+            // 曲率半径 R = 1 / curv から物理的な限界旋回速度を算出
+            const radius = Math.min(2000, 1.0 / curv);
+            // コーナー減速強度スライダー(cornerBrake)も限界速度の安全マージンに反映
+            const safetyMargin = Math.max(0.65, 1.12 - cornerBrakeFactor * 1.1);
+            const vLimit = Math.min(maxSpd, Math.sqrt(effectiveGrip * 52.0 * radius) * safetyMargin);
 
-        wrapper.appendChild(headerRow);
-        wrapper.appendChild(inp);
-        wrapper.appendChild(scaleRow);
-        specSection.appendChild(wrapper);
+            if (Math.sign(car.speed - vLimit) === 1) {
+              const distToCorner = Math.max(1, k * stepDist);
+              // 必要な減速度 a_req = (v^2 - vLimit^2) / (2 * d)
+              const reqDecel = ((car.speed * car.speed) - (vLimit * vLimit)) / (2.0 * distToCorner);
+              const ratio = reqDecel / (brakePower * 0.92);
 
-        inp.addEventListener('input', () => {
-          const v = parseFloat(inp.value) || 0;
-          state.carSpec.steerBalance = v;
-          valEl.textContent = formatSteerBalance(v);
-          if (typeof saveLabData === 'function') saveLabData();
+              if (Math.sign(ratio - 0.55) === 1 && Math.sign(ratio - reqBrakeIntensity) === 1) {
+                reqBrakeIntensity = Math.min(1.0, ratio);
+                activeBrakePointIdx = fIdx;
+              }
+            }
+          }
+
+          // ===============================================================
+          // 2. トレイルブレーキング（ステア角に応じてブレーキを段階的にリリース）
+          // ===============================================================
+          const absSteer = Math.abs(safeNum(car.steer, 0));
+          // ハンドルを切り込むほど縦ブレーキを緩め、横グリップへ配分する（最大65%リリース）
+          const trailRelease = 1.0 - Math.min(0.65, absSteer * 0.72);
+          let finalBrake = reqBrakeIntensity * trailRelease;
+
+          // ===============================================================
+          // 3. コーナリング中のオーバースピード自動補正（スタビリティ制御）
+          // ===============================================================
+          const curSample = samples.at(idx);
+          const curCurv = curSample ? safeNum(curSample.absCurv, 0) : 0;
+          const lateralG = (car.speed * car.speed) * curCurv; // 現在の横G
+          const maxLateralG = effectiveGrip * 58.0; // タイヤの横グリップ限界
+
+          if (Math.sign(lateralG - maxLateralG * 0.92) === 1 && Math.sign(car.speed - 45) === 1) {
+            // 横Gが限界を超えそうなら軽くタックインブレーキを当てて減速＋ノーズをインへ向ける
+            const overG = Math.min(1.0, (lateralG - maxLateralG * 0.92) / (maxLateralG * 0.5));
+            finalBrake = Math.max(finalBrake, 0.35 * overG);
+            car.angle += Math.sign(safeNum(car.steer, 0)) * 0.45 * overG * dt;
+          }
+
+          // ブレーキの適用とブレーキランプ状態の記録
+          car.isBrakingNow = Math.sign(finalBrake - 0.15) === 1;
+          car.brakeIntensity = finalBrake;
+          car.targetBrakeIdx = activeBrakePointIdx;
+
+          if (car.isBrakingNow) {
+            const decel = brakePower * finalBrake * dt;
+            car.speed = Math.max(28, car.speed - decel);
+          }
+
+          // ===============================================================
+          // 4. オンザレール感の解消（タイヤの横グリップ限界＆慣性横滑り）
+          // ===============================================================
+          if (Math.sign(lateralG - maxLateralG * 0.78) === 1 && Math.sign(car.speed - 45) === 1) {
+            const slideRatio = Math.min(1.2, (lateralG - maxLateralG * 0.78) / (maxLateralG * 0.65));
+            // 遠心力方向（カーブの外側）へ車体がジワッと横滑りする
+            const outDir = -Math.sign(safeNum(car.steer, 0));
+            const slideAngle = car.angle + outDir * (Math.PI * 0.5);
+            const slideSpeed = car.speed * 0.22 * slideRatio;
+
+            car.x += Math.cos(slideAngle) * slideSpeed * dt;
+            car.y += Math.sin(slideAngle) * slideSpeed * dt;
+
+            // 横滑りによるタイヤ摩擦抵抗（わずかな減速）とスキール白煙
+            car.speed = Math.max(30, car.speed - car.speed * 0.25 * slideRatio * dt);
+            if (Array.isArray(state.particles) && Math.random() < slideRatio * 0.65) {
+              state.particles.push({
+                x: car.x - Math.cos(car.angle) * 8 + (Math.random() - 0.5) * 6,
+                y: car.y - Math.sin(car.angle) * 8 + (Math.random() - 0.5) * 6,
+                vx: (Math.random() - 0.5) * 12,
+                vy: (Math.random() - 0.5) * 12,
+                life: 1.0,
+                maxLife: 0.4,
+                size: 3.0 + Math.random() * 2.0,
+                color: 'rgba(203, 213, 225, 0.45)'
+              });
+            }
+          }
         });
+
+        requestAnimationFrame(stepProPhysics);
       }
-
-      // 2. 物理演算への反映（#1車はスライダー値、#2〜#6は性格別固定値）
-      let lastTime = performance.now();
-      function stepSteerBalancePhysics(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-        lastTime = now;
-
-        if (state.isRunning && state.mode === 'sim' && Array.isArray(state.cars)) {
-          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-
-          state.cars.forEach(car => {
-            if (!car || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
-            const steer = safeNum(car.steer, 0);
-            if (Math.sign(Math.abs(steer) - 0.02) !== 1 || Math.sign(car.speed - 25) !== 1) return;
-
-            const isMainCar = (car.id === 1 || car.isMain === true);
-            const balance = isMainCar
-              ? safeNum(state.carSpec.steerBalance, 0)
-              : safeNum(FIXED_STEER_BALANCE[car.id], 0);
-
-            if (balance === 0) return;
-
-            const normBal = Math.max(-1, Math.min(1, balance / 50));
-            const speedRatio = Math.min(1.2, car.speed / maxSpd);
-
-            if (Math.sign(normBal) === 1) {
-              // オーバーステア：旋回角速度を上乗せし、強すぎるとわずかに減速
-              const extraTurn = steer * normBal * (1.45 + 0.65 * speedRatio) * dt;
-              car.angle += extraTurn;
-              if (Math.sign(Math.abs(steer) - 0.55) === 1 && Math.sign(normBal - 0.4) === 1) {
-                car.speed = Math.max(30, car.speed - (car.speed * 0.18 * normBal * Math.abs(steer) * dt));
-              }
-            } else {
-              // アンダーステア：旋回がマイルドになり外へ膨らみやすくなる
-              const underPower = Math.abs(normBal);
-              const resistTurn = steer * underPower * (0.95 + 0.85 * speedRatio) * dt;
-              car.angle -= resistTurn;
-            }
-          });
-        }
-        requestAnimationFrame(stepSteerBalancePhysics);
-      }
-      requestAnimationFrame(stepSteerBalancePhysics);
-
-      // 3. セーブ・復元処理との同期
-      if (typeof applySaveData === 'function') {
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          const bal = safeNum(state.carSpec.steerBalance, 0);
-          state.carSpec.steerBalance = bal;
-          const inp = document.getElementById('inp-car-steer-balance');
-          const valEl = document.getElementById('val-car-steer-balance');
-          if (inp) inp.value = String(bal);
-          if (valEl) valEl.textContent = formatSteerBalance(bal);
-        };
-      }
+      requestAnimationFrame(stepProPhysics);
     })();
-    // === パート17：リアル物理強化版（パワーオーバー・テールスライド・スピン／プッシュアンダー） ===
-    (function upgradeRealisticUnderOverSteer() {
-      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+    // === パート18B：ブレーキランプ点灯 ＆ コース上の減速ポイント視覚化 ===
+    (function drawBrakingVisuals() {
+      let isDrawingBrakes = false;
+      const _origRestore = ctx.restore.bind(ctx);
 
-      const FIXED_STEER_BALANCE = {
-        2: -22, // #2 安定型: しっかりしたアンダーで安定重視
-        3: 28,  // #3 攻撃型: 強めのオーバーでテールを流す
-        4: 18,  // #4 イン派: イン突き用の適度なオーバー
-        5: -10, // #5 精密派: 微アンダー
-        6: -16  // #6 高速派: 高速コーナー安定重視のアンダー
+      ctx.restore = function() {
+        _origRestore();
+        if (isDrawingBrakes || state.mode !== 'sim') return;
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1 || !Array.isArray(state.cars)) return;
+
+        isDrawingBrakes = true;
+        ctx.save();
+
+        // 1. #1車が現在ロックオンしている「コーナー進入目標（ブレーキング対象地点）」に赤いリングを表示
+        const mainCar = state.cars.at(0);
+        if (mainCar && mainCar.isBrakingNow && typeof mainCar.targetBrakeIdx === 'number' && Math.sign(mainCar.targetBrakeIdx) !== -1) {
+          const targetPt = samples.at(mainCar.targetBrakeIdx % samples.length);
+          if (targetPt) {
+            ctx.beginPath();
+            ctx.arc(targetPt.rx, targetPt.ry, 10, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            // 車体から減速目標地点への薄い赤いガイド線
+            ctx.beginPath();
+            ctx.moveTo(mainCar.x, mainCar.y);
+            ctx.lineTo(targetPt.rx, targetPt.ry);
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash(new Array(4, 4));
+            ctx.stroke();
+            ctx.setLineDash(new Array());
+          }
+        }
+
+        // 2. ブレーキを踏んでいる全車両のテールに「赤いブレーキランプ」を点灯
+        state.cars.forEach(car => {
+          if (!car || !car.isBrakingNow || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+          const intensity = Math.max(0.3, Math.min(1.0, car.brakeIntensity || 0.8));
+
+          ctx.save();
+          ctx.translate(car.x, car.y);
+          ctx.rotate(car.angle);
+
+          // テールランプの赤い光彩（左右2灯）
+          ctx.fillStyle = `rgba(255, 30, 60, ${0.85 * intensity})`;
+          ctx.shadowColor = '#ff1e3c';
+          ctx.shadowBlur = 10 * intensity;
+
+          ctx.beginPath();
+          ctx.arc(-9, -4.5, 2.3, 0, Math.PI * 2);
+          ctx.arc(-9, 4.5, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        });
+
+        _origRestore();
+        isDrawingBrakes = false;
       };
-
-      let lastTime = performance.now();
-
-      function stepRealisticBalance(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-        lastTime = now;
-
-        if (state.isRunning && state.mode === 'sim' && Array.isArray(state.cars)) {
-          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-          const gripSpec = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
-          const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
-
-          state.cars.forEach(car => {
-            if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
-
-            const isMainCar = (car.id === 1 || car.isMain === true);
-            const balance = isMainCar
-              ? safeNum(state.carSpec.steerBalance, 0)
-              : safeNum(FIXED_STEER_BALANCE[car.id], 0);
-
-            // スリップ角（車体の向きと実際の進行方向のズレ）を初期化
-            if (!Number.isFinite(car.slipAngle)) car.slipAngle = 0;
-
-            if (balance === 0) {
-              car.slipAngle *= Math.max(0, 1 - dt * 8.0);
-              return;
-            }
-
-            const steer = safeNum(car.steer, 0);
-            const throttle = safeNum(car.throttle, Math.min(1, car.speed / maxSpd));
-            const normBal = Math.max(-1, Math.min(1, balance / 50)); // -1.0(強アンダー) 〜 +1.0(強オーバー)
-            const speedRatio = Math.min(1.4, car.speed / maxSpd);
-
-            if (Math.sign(normBal) === 1) {
-              // =========================================================
-              // 【オーバーステア特性】アクセルオンでテールスライド＆スピン
-              // =========================================================
-              const overPower = normBal; // 0.0 〜 1.0
-              const turnDemand = Math.abs(steer) * speedRatio * (0.4 + 0.9 * throttle);
-
-              // アクセルを踏みながらステアを切るとリアが流れ始める
-              const slideTrigger = turnDemand * overPower * (1.25 / Math.sqrt(surfGrip));
-
-              if (Math.sign(slideTrigger - 0.14) === 1 && Math.sign(car.speed - 35) === 1) {
-                // テールスライド角（スリップ角）を蓄積
-                const targetSlip = Math.sign(steer) * Math.min(1.35, (slideTrigger - 0.14) * 2.6);
-                car.slipAngle += (targetSlip - car.slipAngle) * Math.min(1, dt * 6.5);
-
-                // 車体の鼻先がインへ急激に向く（オーバーステア回転）
-                const yawBoost = steer * overPower * (2.6 + 2.2 * throttle) * speedRatio * dt;
-                car.angle += yawBoost;
-
-                // 実際の進行方向は慣性で少し外へ膨らみつつ横滑り（ドリフト軌跡）
-                const driftMoveAngle = car.angle - car.slipAngle * 0.65;
-                const driftDx = (Math.cos(driftMoveAngle) - Math.cos(car.angle)) * car.speed * dt * 0.55;
-                const driftDy = (Math.sin(driftMoveAngle) - Math.sin(car.angle)) * car.speed * dt * 0.55;
-                if (Number.isFinite(driftDx) && Number.isFinite(driftDy)) {
-                  car.x += driftDx;
-                  car.y += driftDy;
-                }
-
-                // タイヤスモーク（白煙）を発生させる
-                if (Array.isArray(state.particles) && Math.random() < Math.min(0.85, Math.abs(car.slipAngle) * 1.1)) {
-                  const rearX = car.x - Math.cos(car.angle) * 10;
-                  const rearY = car.y - Math.sin(car.angle) * 10;
-                  state.particles.push({
-                    x: rearX + (Math.random() - 0.5) * 6,
-                    y: rearY + (Math.random() - 0.5) * 6,
-                    vx: (Math.random() - 0.5) * 14,
-                    vy: (Math.random() - 0.5) * 14,
-                    life: 1.0,
-                    maxLife: 0.45,
-                    size: 3.5 + Math.random() * 2.5,
-                    color: 'rgba(226, 232, 240, 0.55)'
-                  });
-                }
-
-                // スリップ角が限界（約0.75rad以上）を超えると「スピン状態」になり大きく減速
-                if (Math.sign(Math.abs(car.slipAngle) - 0.72) === 1) {
-                  car.angle += Math.sign(car.slipAngle) * 3.8 * overPower * dt;
-                  car.speed = Math.max(25, car.speed - (car.speed * 1.65 * overPower * dt));
-                } else {
-                  // 適度なドリフト中は横抵抗でわずかに減速
-                  car.speed = Math.max(30, car.speed - (car.speed * 0.35 * Math.abs(car.slipAngle) * dt));
-                }
-              } else {
-                // アクセルを抜くか直線に戻るとグリップが回復して姿勢が戻る
-                car.slipAngle *= Math.max(0, 1 - dt * 7.5);
-              }
-            } else {
-              // =========================================================
-              // 【アンダーステア特性】アクセルは踏めるがフロントが逃げて曲がらない
-              // =========================================================
-              const underPower = Math.abs(normBal); // 0.0 〜 1.0
-              car.slipAngle *= Math.max(0, 1 - dt * 9.0);
-
-              if (Math.sign(Math.abs(steer) - 0.03) === 1 && Math.sign(car.speed - 30) === 1) {
-                // 速度が高く、アクセルを踏んでいるほどフロントが外へ逃げて旋回力が大幅に落ちる
-                const pushFactor = underPower * (0.45 + 1.15 * speedRatio) * (0.55 + 0.75 * throttle);
-                const underLoss = steer * Math.min(2.8, pushFactor * 2.1) * dt;
-                car.angle -= underLoss;
-
-                // フロントが外へ押し出される（プッシュアンダーの横ずれ）
-                const pushOutAngle = car.angle + Math.sign(steer) * (Math.PI * 0.5);
-                const pushDist = Math.abs(steer) * underPower * speedRatio * (car.speed * 0.14) * dt;
-                if (Number.isFinite(pushDist)) {
-                  car.x += Math.cos(pushOutAngle) * pushDist;
-                  car.y += Math.sin(pushOutAngle) * pushDist;
-                }
-
-                // アンダーステア時はリアが安定しているため、立ち上がりでアクセルを踏みやすい（わずかなトラクション補助）
-                if (Math.sign(throttle - 0.6) === 1) {
-                  car.speed = Math.min(maxSpd * 1.02, car.speed + 18 * underPower * dt);
-                }
-              }
-            }
-          });
-        }
-        requestAnimationFrame(stepRealisticBalance);
-      }
-      requestAnimationFrame(stepRealisticBalance);
     })();
-
 
      </script>
   </script>
