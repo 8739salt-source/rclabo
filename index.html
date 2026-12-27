@@ -6278,6 +6278,51 @@
     // -------------------------------------------------------------------------
     // 【実車風プログレッシブブレーキング ＆ スムーズリリース制御】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【「理想ライン」表示切替に「強制ブレーキングゾーン」の表示を連動させるパッチ】 ここから
+    // -------------------------------------------------------------------------
+    (function syncBrakeZoneVisibilityWithRacingLine() {
+      // 1. 強制ブレーキングゾーンの描画処理が走る直前に「state.showRacingLine」をチェックし、
+      //    理想ラインがOFF（かつ編集モードでもない）なら赤い破線も隠す
+      let isSyncCheck = false;
+      const _prevRestore = ctx.restore.bind(ctx);
+
+      ctx.restore = function() {
+        if (isSyncCheck) {
+          _prevRestore();
+          return;
+        }
+
+        // 理想ラインがOFF かつ ブレーキゾーン編集中でない場合は、描画中だけマスクを一時的に隠す
+        const shouldHideZone = (!state.showRacingLine && !state.editBrakeZoneMode);
+        if (shouldHideZone && Array.isArray(state.forcedBrakeZoneMask) && state.forcedBrakeZoneMask.length !== 0) {
+          const backupMask = state.forcedBrakeZoneMask;
+          state.forcedBrakeZoneMask = new Array();
+          isSyncCheck = true;
+          _prevRestore();
+          isSyncCheck = false;
+          state.forcedBrakeZoneMask = backupMask;
+        } else {
+          isSyncCheck = true;
+          _prevRestore();
+          isSyncCheck = false;
+        }
+      };
+
+      // 2. 右下またはサイドバーの「理想ライン（chk-show-racingline や関連ボタン）」が押された時も即座に反映
+      const chkLine = document.getElementById('chk-show-racingline');
+      if (chkLine) {
+        chkLine.addEventListener('change', () => {
+          if (!chkLine.checked && state.editBrakeZoneMode) {
+            // 理想ラインをOFFにしたとき、編集モードも自動でOFFにする場合はコメント解除可能
+          }
+        });
+      }
+    })();
+    // -------------------------------------------------------------------------
+    // 【「理想ライン」表示切替に「強制ブレーキングゾーン」の表示を連動させるパッチ】 ここまで
+    // -------------------------------------------------------------------------
+
 
   </script>
 </body>
