@@ -4150,6 +4150,118 @@
         }
       }, 400);
     })();
+    // === 確実トレース学習：地点別の限界速度マップ学習 ＆ 強制速度キャップ ===
+    (function initStrictLineSpeedLearner() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      function ensureSpeedMap(car, n, maxSpd) {
+        if (!car.learnedSpeedCap || car.learnedSpeedCap.length !== n) {
+          car.learnedSpeedCap = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            car.learnedSpeedCap[i] = maxSpd; // 初期状態は100%全開許容
+          }
+        }
+      }
+
+      let lastTime = performance.now();
+      function stepStrictSpeedControl(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim') {
+          requestAnimationFrame(stepStrictSpeedControl);
+          return;
+        }
+
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepStrictSpeedControl);
+          return;
+        }
+
+        const n = samples.length;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const brakePower = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const agg = Math.max(0, Math.min(1, safeNum(state.ai.racingLineAgg, 1.0)));
+        const lr = Math.max(0.2, Math.min(3.0, safeNum(state.ai.learnRate, 1.0)));
+        const minSafeFloor = Math.max(55, maxSpd * 0.25); // 最低保証速度（止まらないようにする）
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+          ensureSpeedMap(car, n, maxSpd);
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index) || !Number.isFinite(info.signedLat)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const pt = samples.at(idx);
+          if (!pt || !Number.isFinite(pt.raceOffset)) return;
+
+          // 1. 現在位置＋少し前方(先読み8点)の「学習済み限界速度」のうち最も低い速度を上限にする
+          let allowedSpeed = maxSpd;
+          for (let look = 0; Math.sign(10 - look) === 1; look++) {
+            const fIdx = (idx + look) % n;
+            const cap = safeNum(car.learnedSpeedCap[fIdx], maxSpd);
+            if (Math.sign(allowedSpeed - cap) === 1) {
+              allowedSpeed = cap;
+            }
+          }
+
+          // 2. 現在のスピードが学習済み限界速度を超えていたら、スロットルを切って確実にその速度まで落とす
+          if (Math.sign(car.speed - allowedSpeed) === 1) {
+            car.throttle = 0;
+            car.isBrakingNow = true;
+            car.brakeIntensity = Math.min(1.0, (car.speed - allowedSpeed) / 60);
+            car.speed = Math.max(allowedSpeed, car.speed - brakePower * 1.4 * dt);
+          }
+
+          // 3. ラインからのズレを監視し、外れたら「手前10〜30地点の限界速度」を学習して引き下げる
+          const battleOff = Math.abs(safeNum(car.battleOffset, 0));
+          if (Math.sign(car.speed - 35) === 1 && Math.sign(5 - battleOff) === 1) {
+            const desiredLat = pt.raceOffset * agg;
+            const absErr = Math.abs(info.signedLat - desiredLat);
+            // 許容幅：コース幅の 9%（約8px）以上外れたら「速度オーバー」と学習
+            const allowBand = Math.max(5.5, trkWidth * 0.09);
+
+            if (Math.sign(absErr - allowBand) === 1) {
+              const overPx = absErr - allowBand;
+              const dropAmount = Math.min(8.0, (0.8 + overPx * 0.25) * lr * (dt * 25));
+
+              // 外れた原因は「少し手前の区間」のスピードの出しすぎなので、手前8〜28サンプルの速度上限を下げる
+              for (let b = 8; Math.sign(28 - b) === 1; b++) {
+                const backIdx = (idx - b + n) % n;
+                const w = Math.exp(-((b - 16) ** 2) / 55);
+                const curCap = safeNum(car.learnedSpeedCap[backIdx], maxSpd);
+                car.learnedSpeedCap[backIdx] = Math.max(minSafeFloor, curCap - dropAmount * w);
+              }
+            } else {
+              // ライン上を綺麗にトレースできた区間は、少しずつ上限速度を戻してタイムを詰める（限界探索）
+              const curCap = safeNum(car.learnedSpeedCap[idx], maxSpd);
+              if (Math.sign(maxSpd - curCap) === 1) {
+                car.learnedSpeedCap[idx] = Math.min(maxSpd, curCap + 0.12 * lr * (dt * 25));
+              }
+            }
+          }
+        });
+
+        requestAnimationFrame(stepStrictSpeedControl);
+      }
+      requestAnimationFrame(stepStrictSpeedControl);
+
+      // コース変更・リセット時は速度学習マップもリセット
+      const _origRebuild = rebuildTrackSamples;
+      rebuildTrackSamples = function() {
+        _origRebuild.apply(this, arguments);
+        const n = state.trackSamples ? state.trackSamples.length : 0;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        if (Array.isArray(state.cars)) {
+          state.cars.forEach(c => {
+            c.learnedSpeedCap = new Float32Array(n);
+            for (let i = 0; i < n; i++) c.learnedSpeedCap[i] = maxSpd;
+          });
+        }
+      };
+    })();
 
 
      </script>
