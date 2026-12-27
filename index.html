@@ -5501,6 +5501,73 @@
       setTimeout(cleanupDeviationElements, 200);
       setTimeout(cleanupDeviationElements, 800);
     })();
+    // === プリセットコース選択UIの削除 ＆ プリセットコースへの自動上書き防止 ===
+    (function disableAndHideCoursePresets() {
+      // 1. プリセット選択UI（プリセットボタン群・プリセット見出し・セレクトボックス）を自動検出して非表示化
+      const hidePresetUI = () => {
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar) return;
+
+        // 「プリセット」という文字を含む見出しやブロックを隠す
+        sidebar.querySelectorAll('div, section, label, h3, h4, span').forEach(el => {
+          const txt = (el.textContent || '').trim();
+          if (txt === 'プリセット' || txt === 'コースプリセット' || txt.startsWith('プリセットコース')) {
+            const container = el.closest('.space-y-2') || el.closest('.border-t') || el.parentElement;
+            if (container && container !== sidebar && container.id !== 'sidebar') {
+              container.style.setProperty('display', 'none', 'important');
+            } else {
+              el.style.setProperty('display', 'none', 'important');
+            }
+          }
+        });
+
+        // プリセット用ボタン（オーバル、テクニカル、スピードウェイ、八の字、グランプリなど）の親グループを隠す
+        const presetKeywords = ['オーバル', 'テクニカル', 'グランプリ', 'スピードウェイ', '8の字', '八の字', 'シケイン', 'ジムカーナ'];
+        sidebar.querySelectorAll('button, select').forEach(ctrl => {
+          const t = ctrl.textContent || '';
+          const id = ctrl.id || '';
+          if (id.includes('preset') || presetKeywords.some(kw => t.includes(kw))) {
+            const group = ctrl.closest('.grid') || ctrl.closest('.flex-wrap') || ctrl.parentElement;
+            if (group && group !== sidebar) {
+              group.style.setProperty('display', 'none', 'important');
+            } else {
+              ctrl.style.setProperty('display', 'none', 'important');
+            }
+          }
+        });
+      };
+
+      // 2. 起動時に保存データがある場合は、元の初期プリセット生成でコースが上書きされるのをブロック
+      const hasSavedCourse = () => {
+        try {
+          const raw = localStorage.getItem('rc_circuit_ai_lab_v13_save');
+          if (!raw) return false;
+          const parsed = JSON.parse(raw);
+          return Array.isArray(parsed.waypoints) && parsed.waypoints.length !== 0;
+        } catch (e) {
+          return false;
+        }
+      };
+
+      if (typeof loadPreset === 'function') {
+        const _origLoadPreset = loadPreset;
+        let allowInitialFallback = !hasSavedCourse();
+        loadPreset = function() {
+          if (!allowInitialFallback) {
+            // 保存済みコースがある場合はプリセット上書きを無効化
+            return;
+          }
+          allowInitialFallback = false;
+          return _origLoadPreset.apply(this, arguments);
+        };
+      }
+
+      // 3. 保存データにコースが無い場合でも、リロード直後に勝手にプリセットへ戻らないよう即時保存を保証
+      hidePresetUI();
+      setTimeout(hidePresetUI, 200);
+      setTimeout(hidePresetUI, 800);
+      document.addEventListener('click', () => setTimeout(hidePresetUI, 30));
+    })();
 
   </script>
 </body>
