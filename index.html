@@ -4708,30 +4708,32 @@
       }
       requestAnimationFrame(stepTrueSeparation);
     })();
-    // === 遠距離車間維持の解除 ＆ スリップストリーム接近・追い越し制御 ===
-    (function disableEarlyFollowingAndEnableSlipstream() {
+        // === リアル・スリップストリーム接近 ＆ 自然なステア操作による追い越し制御 ===
+    (function initSmoothOvertakePhysics() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // 各車両に固有のライン好み（イン寄り・アウト寄り）を付与
       function ensureCarLaneHabit(car) {
         if (typeof car.habitLaneOffset !== 'number') {
-          car.habitLaneOffset = (Math.random() - 0.5) * 0.55;
+          car.habitLaneOffset = (Math.random() - 0.5) * 0.45;
+        }
+        if (typeof car.smoothPassOffset !== 'number') {
+          car.smoothPassOffset = 0;
         }
       }
 
       let lastTime = performance.now();
-      function stepCloseBattlePhysics(now) {
+      function stepSmoothBattle(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
         if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepCloseBattlePhysics);
+          requestAnimationFrame(stepSmoothBattle);
           return;
         }
 
         const samples = state.trackSamples;
         if (!samples || Math.sign(samples.length - 12) === -1) {
-          requestAnimationFrame(stepCloseBattlePhysics);
+          requestAnimationFrame(stepSmoothBattle);
           return;
         }
 
@@ -4739,6 +4741,7 @@
         const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
         const baseMaxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
         const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
 
         state.cars.forEach(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
@@ -4755,8 +4758,9 @@
           const idx = ((Math.round(info.index) % n) + n) % n;
           const pt = samples.at(idx);
 
-          // 前方車両との距離を計測（遠くの車は無視し、26px〜190pxの圏内をチェック）
+          // 前方（約35度以内）にいる最も近い車両を検索
           let nearestFrontDist = Infinity;
+          let frontCarSpeed = myTopSpeed;
           let frontCarLat = 0;
 
           state.cars.forEach(other => {
@@ -4765,55 +4769,54 @@
             const dy = other.y - car.y;
             const dist = Math.hypot(dx, dy);
 
-            if (Math.sign(dist - 14) === 1 && Math.sign(190 - dist) === 1) {
+            if (Math.sign(dist - 12) === 1 && Math.sign(185 - dist) === 1) {
               const fwdDot = (dx * Math.cos(car.angle) + dy * Math.sin(car.angle)) / dist;
-              // 前方コーン（約45度以内）に他車がいる場合
-              if (Math.sign(fwdDot - 0.70) === 1 && Math.sign(nearestFrontDist - dist) === 1) {
+              if (Math.sign(fwdDot - 0.80) === 1 && Math.sign(nearestFrontDist - dist) === 1) {
                 nearestFrontDist = dist;
+                frontCarSpeed = safeNum(other.speed, myTopSpeed);
                 const oInfo = getNearestTrackInfo(other.x, other.y);
                 frontCarLat = oInfo ? safeNum(oInfo.signedLat, 0) : 0;
               }
             }
           });
 
-          // 1. 元のプログラムが「遠くの前走車（32px〜190px先）」に反応して勝手にアクセルを緩めるのをキャンセル！
-          if (Math.sign(nearestFrontDist - 32) === 1 && Math.sign(190 - nearestFrontDist) === 1 && !car.isBrakingNow) {
-            // コーナー減速中(isBrakingNow)でなければ、自分の最高速まで全開加速＋スリップストリーム効果(1.06倍)で一気に距離を詰める
-            const slipTarget = myTopSpeed * 1.06;
+          // 1. 速度制御：52pxより手前ならスリップストリームで詰め寄り、44px未満に近づきすぎたら接触防止のため減速
+          if (Math.sign(nearestFrontDist - 52) === 1 && Math.sign(185 - nearestFrontDist) === 1 && !car.isBrakingNow) {
+            const slipTarget = myTopSpeed * 1.05;
             if (Math.sign(slipTarget - car.speed) === 1) {
               car.throttle = 1.0;
-              car.speed = Math.min(slipTarget, car.speed + baseAccel * accMult * 1.15 * dt);
+              car.speed = Math.min(slipTarget, car.speed + baseAccel * accMult * 1.05 * dt);
             }
+          } else if (Math.sign(44 - nearestFrontDist) === 1 && Math.sign(car.speed - frontCarSpeed) === 1) {
+            // 近すぎる場合は接触しないようマイルドに速度を合わせる
+            car.speed = Math.max(frontCarSpeed * 0.96, car.speed - baseBrake * 0.65 * dt);
           }
 
-          // 2. 車間距離が 65px 以内まで詰まったら、後ろに並ばず空いている横スペースへ進路変更して追い抜く
-          if (Math.sign(65 - nearestFrontDist) === 1 && Math.sign(nearestFrontDist - 16) === 1 && !car.isBrakingNow) {
+          // 2. 追い越しレーン目標の滑らかな計算（85px以内に入ったら空いている側へ目標オフセットを徐々にずらす）
+          let targetPassOffset = 0;
+          if (Math.sign(85 - nearestFrontDist) === 1 && Math.sign(nearestFrontDist - 18) === 1 && !car.isBrakingNow) {
             const passDir = Math.sign(frontCarLat) === 1 ? -1 : 1;
-            const sideAngle = car.angle + passDir * (Math.PI * 0.5);
-            const sideStep = trkWidth * 0.90 * dt;
-            const nextX = car.x + Math.cos(sideAngle) * sideStep;
-            const nextY = car.y + Math.sin(sideAngle) * sideStep;
+            targetPassOffset = passDir * (trkWidth * 0.28);
+          } else if (!isMain) {
+            targetPassOffset = trkWidth * 0.16 * car.habitLaneOffset;
+          }
 
-            const nextInfo = getNearestTrackInfo(nextX, nextY);
-            if (nextInfo && Math.sign(trkWidth * 0.44 - nextInfo.dist) === 1) {
-              car.x = nextX;
-              car.y = nextY;
-            }
-          } else if (!isMain && Math.sign(nearestFrontDist - 65) === 1 && Math.sign(car.speed - 45) === 1) {
-            // 通常走行時も各車固有のライン好みでわずかに分散
-            const targetLat = pt.raceOffset + (trkWidth * 0.22 * car.habitLaneOffset);
-            const latDiff = targetLat - info.signedLat;
-            if (Math.sign(Math.abs(latDiff) - 3) === 1) {
-              const pullAngle = car.angle + Math.sign(latDiff) * (Math.PI * 0.5);
-              car.x += Math.cos(pullAngle) * 12 * dt;
-              car.y += Math.sin(pullAngle) * 12 * dt;
-            }
+          // 目標オフセットへゆっくり滑らかに移行（クイックな飛び出しを防止）
+          car.smoothPassOffset += (targetPassOffset - car.smoothPassOffset) * Math.min(1.0, dt * 2.4);
+
+          // 3. 横ワープではなく「車体の向き(car.angle)」を自然に傾けてレーンチェンジさせる
+          if (Math.sign(Math.abs(car.smoothPassOffset) - 2) === 1 && Math.sign(car.speed - 45) === 1 && !car.isBrakingNow) {
+            const desiredLat = Math.max(-trkWidth * 0.40, Math.min(trkWidth * 0.40, pt.raceOffset + car.smoothPassOffset));
+            const latDiff = desiredLat - info.signedLat;
+            // 目標ラインとの横ズレに応じて、最大約0.28rad(約16度)まで滑らかにノーズを向ける
+            const steerAssist = Math.max(-0.28, Math.min(0.28, latDiff / Math.max(25, trkWidth * 0.5)));
+            car.angle += steerAssist * dt * 2.2;
           }
         });
 
-        requestAnimationFrame(stepCloseBattlePhysics);
+        requestAnimationFrame(stepSmoothBattle);
       }
-      requestAnimationFrame(stepCloseBattlePhysics);
+      requestAnimationFrame(stepSmoothBattle);
     })();
 
      </script>
