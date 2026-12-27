@@ -5480,6 +5480,27 @@
 
       wrap.appendChild(bClean);
     })();
+    // === 「ライン逸脱率」表示の完全削除パッチ ===
+    (function removeLineDeviationHud() {
+      const cleanupDeviationElements = () => {
+        // 1. 左上の「ライン逸脱率」独立カードを削除
+        const devCur = document.getElementById('custom-dev-cur');
+        if (devCur) {
+          const card = devCur.closest('.glass-panel') || devCur.parentElement;
+          if (card) card.remove();
+        }
+        // 2. テレメトリ内に追加された「ライン逸脱率:」行があれば削除
+        document.querySelectorAll('div').forEach(div => {
+          if (div.children.length === 2 && (div.textContent || '').includes('ライン逸脱率:')) {
+            div.remove();
+          }
+        });
+      };
+
+      cleanupDeviationElements();
+      setTimeout(cleanupDeviationElements, 200);
+      setTimeout(cleanupDeviationElements, 800);
+    })();
 
   </script>
 </body>
