@@ -4818,112 +4818,95 @@
       }
       requestAnimationFrame(stepSmoothBattle);
     })();
-    // === 滑らかロングドリフト版（チャタリング完全防止・慣性ダンパー制御） ===
-    (function initSmoothInertiaDrift() {
+        // === 完全無振動ドリフト版（横座標の強制押し出し廃止・PIDハンチング根絶） ===
+    (function initZeroVibrationDrift() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
       let lastTime = performance.now();
-      function stepSmoothDrift(now) {
+      function stepZeroVibDrift(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
         if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepSmoothDrift);
+          requestAnimationFrame(stepZeroVibDrift);
           return;
         }
 
         const samples = state.trackSamples;
         if (!samples || Math.sign(samples.length - 12) === -1) {
-          requestAnimationFrame(stepSmoothDrift);
+          requestAnimationFrame(stepZeroVibDrift);
           return;
         }
 
         const n = samples.length;
         const surfGrip = Math.max(0.15, safeNum(state.surfaceGrip, 1.0));
+        const tireGrip = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
         const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
 
-        // 路面グリップが 0.88 未満のときにドリフト感度が発生（0.0 〜 1.0）
-        const driftFactor = Math.max(0, Math.min(1.0, (0.88 - surfGrip) / 0.58));
+        // 路面グリップとタイヤグリップの総合値から滑りやすさ（0.0 〜 1.0）を算出
+        const combinedGrip = surfGrip * (tireGrip / 7.2);
+        const driftEase = Math.max(0, Math.min(1.0, (0.90 - combinedGrip) / 0.65));
 
         state.cars.forEach(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
 
-          // 慣性状態変数の初期化（急激なON/OFFを防ぐためのダンパー）
-          if (!Number.isFinite(car.driftStateVal)) car.driftStateVal = 0;     // 0.0(グリップ) 〜 1.0(フルドリフト)
-          if (!Number.isFinite(car.driftDirSign)) car.driftDirSign = 0;       // ドリフト中の旋回方向 (-1 or +1)
-          if (!Number.isFinite(car.visualDriftAngle)) car.visualDriftAngle = 0; // 車体の傾き角(rad)
-          if (!Number.isFinite(car.driftLatVel)) car.driftLatVel = 0;         // 横滑り慣性速度
+          if (!Number.isFinite(car.smoothDriftLevel)) car.smoothDriftLevel = 0;
+          if (!Number.isFinite(car.smoothTurnDir)) car.smoothTurnDir = 0;
+          if (!Number.isFinite(car.visualDriftAngle)) car.visualDriftAngle = 0;
+          if (!Number.isFinite(car.prevSteerFiltered)) car.prevSteerFiltered = 0;
 
-          if (driftFactor === 0) {
-            car.driftStateVal *= Math.max(0, 1 - dt * 8);
-            car.visualDriftAngle *= Math.max(0, 1 - dt * 8);
-            car.driftLatVel *= Math.max(0, 1 - dt * 8);
-            return;
-          }
+          // 1. ブルブル振動の最大原因である「ステアリングの高速左右切り返し」をローパスフィルタで平滑化
+          const rawSteer = safeNum(car.steer, 0);
+          car.prevSteerFiltered += (rawSteer - car.prevSteerFiltered) * Math.min(1.0, dt * 14.0);
+          car.steer = car.prevSteerFiltered;
 
           const info = getNearestTrackInfo(car.x, car.y);
           if (!info || !Number.isFinite(info.index)) return;
           const idx = ((Math.round(info.index) % n) + n) % n;
 
-          // 前方数サンプルを含めた「コーナー区間の平均曲率」を見ることで、1点ごとのガタつきを防止
-          let avgCurv = 0;
-          for (let k = 0; Math.sign(6 - k) === 1; k++) {
+          // 前方8サンプルの広い平均曲率を使って、1点ごとのガタつきを完全に消す
+          let wideCurv = 0;
+          for (let k = 0; Math.sign(8 - k) === 1; k++) {
             const p = samples.at((idx + k) % n);
-            if (p) avgCurv += safeNum(p.absCurv, 0);
+            if (p) wideCurv += safeNum(p.absCurv, 0);
           }
-          avgCurv /= 6;
+          wideCurv /= 8;
 
-          const steer = safeNum(car.steer, 0);
           const speedRatio = Math.min(1.3, car.speed / maxSpd);
-          const cornerEnergy = (car.speed * car.speed) * avgCurv;
+          const cornerLoad = (car.speed * car.speed) * wideCurv;
 
-          // ヒステリシス判定：すでにドリフト中なら維持しやすく、完全に直線に戻るまで途切れさせない
-          const enterThreshold = 14.0 / Math.max(0.35, driftFactor);
-          const holdThreshold = 5.5 / Math.max(0.35, driftFactor);
-          const isCurrentlyDrifting = Math.sign(car.driftStateVal - 0.25) === 1;
-          const activeThreshold = isCurrentlyDrifting ? holdThreshold : enterThreshold;
-
-          let targetDriftState = 0;
-          if (Math.sign(cornerEnergy - activeThreshold) === 1 && Math.sign(car.speed - 45) === 1) {
-            targetDriftState = Math.min(1.0, ((cornerEnergy - holdThreshold) / (enterThreshold * 2.2)) * driftFactor * (0.7 + 0.5 * speedRatio));
-            if (Math.sign(Math.abs(steer) - 0.03) === 1) {
-              // 旋回方向を滑らかに追従（急反転防止）
-              const sSign = Math.sign(steer);
-              car.driftDirSign += (sSign - car.driftDirSign) * Math.min(1.0, dt * 5.0);
+          let targetLevel = 0;
+          if (Math.sign(driftEase) === 1 && Math.sign(cornerLoad - 8.0) === 1 && Math.sign(car.speed - 40) === 1) {
+            targetLevel = Math.min(1.0, (cornerLoad / 110.0) * driftEase * (0.65 + 0.55 * speedRatio));
+            if (Math.sign(Math.abs(car.prevSteerFiltered) - 0.04) === 1) {
+              const dir = Math.sign(car.prevSteerFiltered);
+              car.smoothTurnDir += (dir - car.smoothTurnDir) * Math.min(1.0, dt * 4.5);
             }
           }
 
-          // ドリフト強度を「入りはスッと、戻りはゆっくり」の慣性フィルタで平滑化（ガクガク完全防止）
-          const smoothRate = Math.sign(targetDriftState - car.driftStateVal) === 1 ? 3.8 : 2.6;
-          car.driftStateVal += (targetDriftState - car.driftStateVal) * Math.min(1.0, dt * smoothRate);
+          // ドリフトレベルをゆっくり滑らかに変化させる（急激なON/OFFをゼロ化）
+          const rate = Math.sign(targetLevel - car.smoothDriftLevel) === 1 ? 3.2 : 2.2;
+          car.smoothDriftLevel += (targetLevel - car.smoothDriftLevel) * Math.min(1.0, dt * rate);
 
-          if (Math.sign(car.driftStateVal - 0.02) === 1) {
-            // 1. 車体の傾き角（ドリフトアングル）を目標値へヌルヌルと追従させる
-            const targetVisAngle = car.driftDirSign * (0.58 * car.driftStateVal); // 最大約33度
-            car.visualDriftAngle += (targetVisAngle - car.visualDriftAngle) * Math.min(1.0, dt * 4.5);
+          if (Math.sign(car.smoothDriftLevel - 0.02) === 1) {
+            // 横座標(x,y)を無理やり押すのをやめ、代わりに「車体の斜め傾き(ドリフト角)」と「滑らかなドリフト減速」だけを適用
+            const targetAngle = car.smoothTurnDir * (0.62 * car.smoothDriftLevel); // 最大約35度の美しいドリフトアングル
+            car.visualDriftAngle += (targetAngle - car.visualDriftAngle) * Math.min(1.0, dt * 4.2);
 
-            // 2. 横滑り速度も慣性付きで滑らかに変化させ、コース外へ飛ぶような急変を防ぐ
-            const targetLatSpd = car.speed * 0.22 * car.driftStateVal;
-            car.driftLatVel += (targetLatSpd - car.driftLatVel) * Math.min(1.0, dt * 4.0);
-
-            const outAngle = car.angle - Math.sign(car.driftDirSign) * (Math.PI * 0.5);
-            car.x += Math.cos(outAngle) * car.driftLatVel * dt;
-            car.y += Math.sin(outAngle) * car.driftLatVel * dt;
-
-            // スリップ発光エフェクトにも滑らかな値を渡す
-            car.currentSlideRatio = Math.max(safeNum(car.currentSlideRatio, 0), car.driftStateVal);
+            // ドリフト中のタイヤ抵抗による自然な減速（横押しによるハンチングは一切発生しない）
+            car.speed = Math.max(35, car.speed - car.speed * 0.14 * car.smoothDriftLevel * dt);
+            car.currentSlideRatio = Math.max(safeNum(car.currentSlideRatio, 0), car.smoothDriftLevel);
           } else {
-            car.visualDriftAngle *= Math.max(0, 1 - dt * 5.0);
-            car.driftLatVel *= Math.max(0, 1 - dt * 5.0);
-            car.driftDirSign *= Math.max(0, 1 - dt * 4.0);
+            car.visualDriftAngle *= Math.max(0, 1 - dt * 4.5);
+            car.smoothTurnDir *= Math.max(0, 1 - dt * 3.5);
           }
         });
 
-        requestAnimationFrame(stepSmoothDrift);
+        requestAnimationFrame(stepZeroVibDrift);
       }
-      requestAnimationFrame(stepSmoothDrift);
+      requestAnimationFrame(stepZeroVibDrift);
 
-      // 描画時に車体の回転角へ滑らかなドリフトアングルを合成
+      // 描画時に車体の回転角へ滑らかなドリフト角を合成
       const _origRotate = ctx.rotate.bind(ctx);
       ctx.rotate = function(rad) {
         if (state.mode === 'sim' && Array.isArray(state.cars)) {
