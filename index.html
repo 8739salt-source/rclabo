@@ -5347,7 +5347,7 @@
         isLockDrawing = false;
       };
     })();
-         // === 鑑賞・デザイン用「コースのみ表示」（ライン逸脱率カードも完全非表示） ===
+        // === 鑑賞・デザイン用「コースのみ表示」（コースの拡大縮小・変形を完全防止） ===
     (function addCleanCourseOnlyToggle() {
       let isCourseOnlyMode = false;
 
@@ -5358,14 +5358,39 @@
       const bClean = document.createElement('button');
       bClean.id = 'btn-course-only-view';
       bClean.textContent = 'コースのみ:OFF';
-      bClean.title = '設定パネル・テレメトリ・ライン逸脱率・操作ガイドをすべて隠してコースとマシンだけを表示します（Escキーで解除）';
+      bClean.title = '設定パネルやHUD表示を隠してコースとマシンだけを表示します（Escキーで解除）';
       bClean.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
+
+      // コースの座標・大きさを一切変えずにキャンバス枠だけをリサイズする関数
+      function resizeCanvasKeepCourseSize() {
+        if (typeof resizeCanvas !== 'function') return;
+
+        // リサイズ前のコース座標を退避
+        const savedWaypoints = Array.isArray(state.waypoints)
+          ? state.waypoints.map(p => ({ x: p.x, y: p.y }))
+          : null;
+        const savedSamples = Array.isArray(state.trackSamples)
+          ? state.trackSamples.map(pt => Object.assign({}, pt))
+          : null;
+        const savedPins = Array.isArray(state.customLinePins)
+          ? state.customLinePins.map(pin => Object.assign({}, pin))
+          : null;
+        const savedApex = Array.isArray(state.apexIndices) ? state.apexIndices.slice() : null;
+        const savedLength = state.trackLength;
+
+        resizeCanvas();
+
+        // resizeCanvas() による自動引き伸ばしを打ち消し、元のコースサイズをそのまま復元
+        if (savedWaypoints) state.waypoints = savedWaypoints;
+        if (savedSamples && savedSamples.length !== 0) state.trackSamples = savedSamples;
+        if (savedPins) state.customLinePins = savedPins;
+        if (savedApex) state.apexIndices = savedApex;
+        if (typeof savedLength === 'number') state.trackLength = savedLength;
+      }
 
       if (canvas && canvas.parentElement && typeof ResizeObserver === 'function') {
         const ro = new ResizeObserver(() => {
-          if (typeof resizeCanvas === 'function') {
-            resizeCanvas();
-          }
+          resizeCanvasKeepCourseSize();
         });
         ro.observe(canvas.parentElement);
       }
@@ -5375,11 +5400,9 @@
         const hudWrap = document.getElementById('hud-telemetry-wrapper');
         const hintBox = document.getElementById('hud-design-hint');
 
-        // 左上の「ライン逸脱率」カード（#custom-dev-cur の親カード）を確実に取得
         const devCur = document.getElementById('custom-dev-cur');
         const devCard = devCur ? devCur.closest('.glass-panel') : null;
 
-        // 下部の「移動：ドラッグ / 挿入...」操作ガイドパネルを取得
         const guideBox = Array.from(document.querySelectorAll('div')).find(div => {
           const txt = div.textContent || '';
           return (txt.includes('移動：ドラッグ') || txt.includes('挿入：')) && div.children.length !== 0 && !div.closest('#sidebar') && !div.closest('header');
@@ -5410,9 +5433,7 @@
         toggleEl(devCard, hideUI);
         toggleEl(guideBox, hideUI);
 
-        if (typeof resizeCanvas === 'function') {
-          resizeCanvas();
-        }
+        resizeCanvasKeepCourseSize();
       }
 
       function setCourseOnlyMode(on) {
@@ -5441,7 +5462,6 @@
         }
       });
 
-      // 逸脱率カード側の定期表示タイマーに上書きされないよう監視
       setInterval(() => {
         if (isCourseOnlyMode) {
           const devCur = document.getElementById('custom-dev-cur');
@@ -5460,7 +5480,7 @@
 
       wrap.appendChild(bClean);
     })();
-    
+
   </script>
 </body>
 </html>
