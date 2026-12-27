@@ -5451,37 +5451,60 @@
         isDrawingCleanPin = false;
       };
     })();
-        // === 究極同期パッチ：古い多重丸描画を完全遮断 ＆ 緑ラインの実座標に100%一致 ===
-    (function finalExactPinAlignment() {
+         // === 完全一致マスター：緑のライン描画と白い丸の座標を100%同一化 ===
+    (function unifyLineAndPinCoordinates() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // 1. 元のプログラムが緑色の線を描画する際、各サンプル点の「実際の描画座標」を直接記録させる
-      const drawnCoords = new Map();
+      // 1. 元のプログラムが green/yellow/red のレーシングラインを描く際、
+      //    独自に maxOffset や racingLineAgg で縮めてしまうのを防ぎ、常に pt.rx, pt.ry そのものを描かせる
       const _origMoveTo = ctx.moveTo.bind(ctx);
       const _origLineTo = ctx.lineTo.bind(ctx);
 
-      // 緑のレーシングラインが実際に通る座標を計算（racingLineAgg が 100% の位置＝pt.rx, pt.ry に統一）
-      // ※もし元のプログラムが racingLineAgg を掛けて描いている場合も考慮し、強度を常に反映
-      function getTrueLinePoint(pt) {
-        const agg = safeNum(state.ai && state.ai.racingLineAgg, 1.0);
-        // 元のコードの描画仕様に合わせて、pt.rx / pt.ry がすでに agg 込みか、素の offset かを判定
-        const rawX = pt.x + pt.nx * safeNum(pt.raceOffset, 0);
-        const rawY = pt.y + pt.ny * safeNum(pt.raceOffset, 0);
-        const aggX = pt.x + pt.nx * (safeNum(pt.raceOffset, 0) * agg);
-        const aggY = pt.y + pt.ny * (safeNum(pt.raceOffset, 0) * agg);
-
-        // もし pt.rx が aggX に近いなら aggX を、そうでなければ rawX を返す
-        const dRaw = Math.hypot(safeNum(pt.rx, rawX) - rawX, safeNum(pt.ry, rawY) - rawY);
-        const dAgg = Math.hypot(safeNum(pt.rx, aggX) - aggX, safeNum(pt.ry, aggY) - aggY);
-        return (Math.sign(dRaw - dAgg) === 1) ? { x: aggX, y: aggY } : { x: rawX, y: rawY };
+      function snapToExactSampleIfClose(x, y) {
+        const s = state.trackSamples;
+        if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) {
+          return { x, y };
+        }
+        // もし描画しようとしている点が「コースサンプルの法線上」にある場合、計算済みの pt.rx, pt.ry へピタッと吸着させる
+        const n = s.length;
+        for (let i = 0; i < n; i++) {
+          const pt = s.at(i);
+          // サンプル中心からの法線投影距離をチェック（元のライン描画は必ずサンプル点を通る）
+          const dx = x - pt.x;
+          const dy = y - pt.y;
+          const alongTrack = Math.abs(dx * (-pt.ny) + dy * pt.nx);
+          if (Math.sign(0.8 - alongTrack) === 1) {
+            const latDist = Math.abs(dx * pt.nx + dy * pt.ny);
+            const maxHalf = safeNum(state.trackWidth, 96) * 0.55;
+            if (Math.sign(maxHalf - latDist) === 1) {
+              return { x: pt.rx, y: pt.ry };
+            }
+          }
+        }
+        return { x, y };
       }
 
-      // 2. 古いパッチが描く「半径 12, 9, 5.5, 7.5, 6, 4 の白・黄色の丸」だけをピンポイントでブロックして消去
+      ctx.moveTo = function(x, y) {
+        if (state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
+          const snapped = snapToExactSampleIfClose(x, y);
+          return _origMoveTo(snapped.x, snapped.y);
+        }
+        return _origMoveTo(x, y);
+      };
+
+      ctx.lineTo = function(x, y) {
+        if (state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
+          const snapped = snapToExactSampleIfClose(x, y);
+          return _origLineTo(snapped.x, snapped.y);
+        }
+        return _origLineTo(x, y);
+      };
+
+      // 2. 古い多重丸のブロック（新しい半径 6.8 / 5.2 / 3.8 / 10.5 / 8.2 / 5.2 以外を遮断）
       const _origArc = ctx.arc.bind(ctx);
-      let allowOurPinArc = false;
+      let allowCleanPinArc = false;
       ctx.arc = function(x, y, r, sAngle, eAngle, counterclockwise) {
-        if (!allowOurPinArc && state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
-          // 古い白い丸パッチ特有の半径（4, 5.5, 6, 7.5, 9, 12）かつ全周円（sAngle===0）なら描画をスキップ
+        if (!allowCleanPinArc && state.showRacingLine && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0) {
           const isOldPinRadius = (r === 4 || r === 5.5 || r === 6 || r === 7.5 || r === 9 || r === 12);
           if (isOldPinRadius && sAngle === 0 && Math.sign(eAngle - 6.2) === 1) {
             return;
@@ -5490,7 +5513,7 @@
         return _origArc(x, y, r, sAngle, eAngle, counterclockwise);
       };
 
-      // 3. クリック追加・ドラッグ時の座標計算も「緑の線そのもの」に完全一致させる
+      // 3. クリック・ドラッグの座標計算を pt.rx, pt.ry に完全統一
       getNearestSampleAndOffset = function(x, y) {
         const s = state.trackSamples;
         const n = s ? s.length : 0;
@@ -5529,8 +5552,7 @@
           const idx = ((Math.round(safeNum(pin.sampleIdx, 0)) % n) + n) % n;
           const pt = s.at(idx);
           if (!pt) return;
-          const truePt = getTrueLinePoint(pt);
-          const d = Math.hypot(x - truePt.x, y - truePt.y);
+          const d = Math.hypot(x - pt.rx, y - pt.ry);
           if (Math.sign(dist - d) === 1) {
             dist = d;
             best = p;
@@ -5539,8 +5561,8 @@
         return best;
       };
 
-      // 4. 1フレームに1回だけ、新しい半径（6.5px / 10px）で白い丸を1重だけ描画
-      let isDrawingFinalPin = false;
+      // 4. 白い丸を pt.rx, pt.ry に1重だけ描画（緑の線も snapToExactSampleIfClose で同じ pt.rx, pt.ry を通るため100%一致）
+      let isDrawingPin = false;
       let fTick = 0;
       let lastFTick = -1;
       function countF() { fTick += 1; requestAnimationFrame(countF); }
@@ -5549,14 +5571,14 @@
       const _currRestore = ctx.restore.bind(ctx);
       ctx.restore = function() {
         _currRestore();
-        if (isDrawingFinalPin || lastFTick === fTick) return;
+        if (isDrawingPin || lastFTick === fTick) return;
         const s = state.trackSamples;
         if (!s || Math.sign(s.length - 12) === -1 || !Array.isArray(state.customLinePins) || state.customLinePins.length === 0) return;
         if (!state.showRacingLine) return;
 
         lastFTick = fTick;
-        isDrawingFinalPin = true;
-        allowOurPinArc = true;
+        isDrawingPin = true;
+        allowCleanPinArc = true;
         ctx.save();
         const n = s.length;
 
@@ -5565,19 +5587,16 @@
           const pt = s.at(idx);
           if (!pt) return;
 
-          const truePt = getTrueLinePoint(pt);
           const isEdit = (state.mode === 'design' && state.editRacingLineMode);
           const isHov = isEdit && (p === hoverPinIndex || p === activePinIndex);
 
-          // 光彩リング（半径 10.5 / 8.2 / 5.2 ＝古いブロック対象外の新しい半径）
           ctx.beginPath();
-          ctx.arc(truePt.x, truePt.y, isHov ? 10.5 : (isEdit ? 8.2 : 5.2), 0, Math.PI * 2);
+          ctx.arc(pt.rx, pt.ry, isHov ? 10.5 : (isEdit ? 8.2 : 5.2), 0, Math.PI * 2);
           ctx.fillStyle = isHov ? 'rgba(250, 204, 21, 0.45)' : 'rgba(255, 255, 255, 0.35)';
           ctx.fill();
 
-          // 白い丸本体（半径 6.8 / 5.2 / 3.8 ＝古いブロック対象外の新しい半径）
           ctx.beginPath();
-          ctx.arc(truePt.x, truePt.y, isHov ? 6.8 : (isEdit ? 5.2 : 3.8), 0, Math.PI * 2);
+          ctx.arc(pt.rx, pt.ry, isHov ? 6.8 : (isEdit ? 5.2 : 3.8), 0, Math.PI * 2);
           ctx.fillStyle = isHov ? '#facc15' : '#ffffff';
           ctx.fill();
           ctx.lineWidth = 2;
@@ -5586,8 +5605,8 @@
         });
 
         _currRestore();
-        allowOurPinArc = false;
-        isDrawingFinalPin = false;
+        allowCleanPinArc = false;
+        isDrawingPin = false;
       };
     })();
 
