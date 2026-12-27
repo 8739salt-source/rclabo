@@ -6322,6 +6322,102 @@
     // -------------------------------------------------------------------------
     // 【「理想ライン」表示切替に「強制ブレーキングゾーン」の表示を連動させるパッチ】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【最優先ブレーキング統合パッチ（全開加速との競合解消・確実減速）】 ここから
+    // -------------------------------------------------------------------------
+    (function initMasterBrakeOverride() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 車両が現在「減速すべき状態か」と「目標上限速度」を一括判定する共通フラグを付与
+      function evaluateCarBrakeRequirement(car, samples, n) {
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const isMain = (car.id === 1 || car.isMain === true);
+        const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+        const carTop = maxSpd * spdMult;
+
+        const info = getNearestTrackInfo(car.x, car.y);
+        if (!info || !Number.isFinite(info.index)) return { mustBrake: false, capSpeed: carTop };
+        const idx = ((Math.round(info.index) % n) + n) % n;
+
+        // 1. 強制ブレーキングゾーン（赤い破線）のチェック（速度に応じた先読み距離）
+        const hasMask = Array.isArray(state.forcedBrakeZoneMask) && state.forcedBrakeZoneMask.length === n;
+        if (hasMask) {
+          const targetRatio = Math.max(0.15, Math.min(0.90, safeNum(state.brakeZoneTargetPct, 40) / 100));
+          const zoneCap = Math.max(35, carTop * targetRatio);
+          // 速い車ほど手前（最大26サンプル先）からブレーキングを開始する
+          const lookAhead = Math.max(8, Math.min(26, Math.round((car.speed / maxSpd) * 22)));
+
+          for (let k = 0; Math.sign(lookAhead - k) === 1; k++) {
+            if (state.forcedBrakeZoneMask[(idx + k) % n] === true) {
+              return { mustBrake: true, capSpeed: zoneCap, isForcedZone: true };
+            }
+          }
+        }
+
+        // 2. 学習済み限界速度（learnedSpeedCap）のチェック
+        if (car.learnedSpeedCap && car.learnedSpeedCap.length === n) {
+          let minLearned = carTop;
+          for (let k = 0; Math.sign(10 - k) === 1; k++) {
+            const cap = safeNum(car.learnedSpeedCap[(idx + k) % n], maxSpd) * spdMult;
+            if (Math.sign(minLearned - cap) === 1) minLearned = cap;
+          }
+          if (Math.sign(car.speed - minLearned - 5) === 1) {
+            return { mustBrake: true, capSpeed: minLearned, isForcedZone: false };
+          }
+        }
+
+        return { mustBrake: false, capSpeed: carTop };
+      }
+
+      // 描画直前（ctx.restore）のタイミング＝元の加速計算が終わった「直後」に割り込んで確実に速度を抑え込む
+      let lastSyncTime = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isApplyingBrakeLock = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isApplyingBrakeLock || !state.isRunning || state.mode !== 'sim') return;
+
+        const samples = state.trackSamples;
+        const n = samples ? samples.length : 0;
+        if (Math.sign(n - 12) === -1 || !Array.isArray(state.cars)) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastSyncTime) / 1000));
+        // 1フレームに1回だけ実行するためのガード
+        if (Math.sign(0.008 - dt) === 1) return;
+        lastSyncTime = now;
+
+        isApplyingBrakeLock = true;
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+
+          const req = evaluateCarBrakeRequirement(car, samples, n);
+          if (req.mustBrake && Math.sign(car.speed - req.capSpeed) === 1) {
+            const isMain = (car.id === 1 || car.isMain === true);
+            const brkMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.brake, 1.0);
+
+            // プログレッシブ制動（差が大きいほど強く、目標速度に近づくとスッと緩める）
+            const diff = car.speed - req.capSpeed;
+            const pressure = Math.max(0.25, Math.min(1.0, diff / Math.max(35, maxSpd * 0.20)));
+            const decel = baseBrake * brkMult * pressure * 1.45 * dt;
+
+            car.throttle = 0;
+            car.isBrakingNow = true;
+            car.brakeIntensity = pressure;
+            car.speed = Math.max(req.capSpeed, car.speed - decel);
+          }
+        });
+
+        isApplyingBrakeLock = false;
+      };
+    })();
+    // -------------------------------------------------------------------------
+    // 【最優先ブレーキング統合パッチ（全開加速との競合解消・確実減速）】 ここまで
+    // -------------------------------------------------------------------------
 
 
   </script>
