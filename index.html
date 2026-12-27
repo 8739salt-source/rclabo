@@ -5568,6 +5568,117 @@
       setTimeout(hidePresetUI, 800);
       document.addEventListener('click', () => setTimeout(hidePresetUI, 30));
     })();
+    // -------------------------------------------------------------------------
+    // 【周回方向反転（右回り ⇔ 左回り）切替ボタン】 ここから
+    // -------------------------------------------------------------------------
+    (function initTrackDirectionToggle() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 現在のウェイポイント配列の符号付き面積から「右回り(時計回り)」か「左回り(反時計回り)」かを自動判定
+      function detectIsClockwise(pts) {
+        if (!Array.isArray(pts) || Math.sign(pts.length - 3) === -1) return true;
+        let area2 = 0;
+        const n = pts.length;
+        for (let i = 0; i < n; i++) {
+          const p1 = pts.at(i);
+          const p2 = pts.at((i + 1) % n);
+          area2 += (p2.x - p1.x) * (p2.y + p1.y);
+        }
+        // Canvas座標系（Y軸下向き）では、area2 < 0 が時計回り（右回り）
+        return Math.sign(area2) === -1;
+      }
+
+      const mBtn = document.getElementById('btn-mode-design');
+      const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      if (!wrap || document.getElementById('btn-toggle-direction')) return;
+
+      const bDir = document.createElement('button');
+      bDir.id = 'btn-toggle-direction';
+      bDir.title = 'コースの周回方向（右回り ⇔ 左回り）を反転します';
+      bDir.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold transition border border-slate-700';
+
+      function updateDirectionButtonLabel() {
+        const pts = (typeof getActiveWaypoints === 'function') ? getActiveWaypoints() : state.waypoints;
+        const isCW = detectIsClockwise(pts);
+        bDir.textContent = isCW ? '周回:右回り' : '周回:左回り';
+      }
+
+      function reverseTrackDirection() {
+        const isEditingLine = Boolean(state.editRacingLineMode);
+        // ライン編集中でウェイポイントが退避されている場合は一旦復元
+        if (isEditingLine && typeof toggleCourseWaypointsVisibility === 'function') {
+          toggleCourseWaypointsVisibility(false);
+        }
+
+        if (!Array.isArray(state.waypoints) || Math.sign(state.waypoints.length - 3) === -1) {
+          if (isEditingLine && typeof toggleCourseWaypointsVisibility === 'function') {
+            toggleCourseWaypointsVisibility(true);
+          }
+          return;
+        }
+
+        // スタートライン（0番目）の位置を維持したまま、1番目以降の順番を逆転させる
+        const firstPt = state.waypoints.at(0);
+        const restPts = state.waypoints.slice(1).reverse();
+        state.waypoints = new Array(firstPt).concat(restPts);
+
+        const oldSampleLen = state.trackSamples ? state.trackSamples.length : 0;
+
+        // コースサンプルとレーシングラインを再構築
+        if (typeof rebuildTrackSamples === 'function') {
+          rebuildTrackSamples();
+        }
+
+        // 追加済みの白いポイント（カスタムピン）があれば逆回り側の位置・符号へ反転同期
+        const newSampleLen = state.trackSamples ? state.trackSamples.length : 0;
+        if (Array.isArray(state.customLinePins) && state.customLinePins.length !== 0 && oldSampleLen !== 0 && newSampleLen !== 0) {
+          state.customLinePins.forEach(pin => {
+            const ratio = ((safeNum(pin.sampleIdx, 0) % oldSampleLen) + oldSampleLen) % oldSampleLen / oldSampleLen;
+            const revRatio = (1.0 - ratio) % 1.0;
+            pin.sampleIdx = Math.round(revRatio * newSampleLen) % newSampleLen;
+            pin.offset = -safeNum(pin.offset, 0);
+          });
+          if (typeof applyCustomPinsToTrack === 'function') {
+            applyCustomPinsToTrack();
+          }
+        }
+
+        // 逆回り用のベストタイム・ゴースト・学習データをリセットして再スタート
+        state.bestLapTime = null;
+        state.lastLapTime = null;
+        state.bestGhostFrames = new Array();
+
+        if (typeof resetCars === 'function') {
+          resetCars();
+        }
+
+        if (isEditingLine && typeof toggleCourseWaypointsVisibility === 'function') {
+          toggleCourseWaypointsVisibility(true);
+        }
+
+        updateDirectionButtonLabel();
+        if (typeof saveLabData === 'function') saveLabData();
+        if (typeof showToast === 'function') {
+          showToast(`周回方向を「${bDir.textContent.replace('周回:', '')}」に反転しました`);
+        }
+      }
+
+      bDir.onclick = reverseTrackDirection;
+      wrap.appendChild(bDir);
+
+      // 起動時・復元時に現在の向きを自動判定してボタン文字を同期
+      setTimeout(updateDirectionButtonLabel, 450);
+      if (typeof applySaveData === 'function') {
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          updateDirectionButtonLabel();
+        };
+      }
+    })();
+    // -------------------------------------------------------------------------
+    // 【周回方向反転（右回り ⇔ 左回り）切替ボタン】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
