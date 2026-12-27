@@ -6182,6 +6182,102 @@
     // -------------------------------------------------------------------------
     // 【右下の「表示:ON/OFF」ボタンの完全削除】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【実車風プログレッシブブレーキング ＆ スムーズリリース制御】 ここから
+    // -------------------------------------------------------------------------
+    (function initRealisticCarBraking() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      let lastTime = performance.now();
+
+      function stepRealisticBraking(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepRealisticBraking);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const hasMask = Math.sign(n - 12) !== -1 && Array.isArray(state.forcedBrakeZoneMask) && state.forcedBrakeZoneMask.length === n;
+        const targetRatio = Math.max(0.15, Math.min(0.90, safeNum(state.brakeZoneTargetPct, 40) / 100));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+
+          // ブレーキ油圧（0.0 〜 1.0：ペダルの踏み込みと抜きの滑らかさを表現）
+          if (!Number.isFinite(car.brakePressure)) car.brakePressure = 0;
+
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const brkMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.brake, 1.0);
+
+          let wantBrake = false;
+          let targetSpeed = maxSpd * spdMult;
+
+          // 1. 強制ブレーキングゾーンの先読み判定（少し手前から滑らかに減速準備に入る）
+          if (hasMask) {
+            const info = getNearestTrackInfo(car.x, car.y);
+            if (info && Number.isFinite(info.index)) {
+              const idx = ((Math.round(info.index) % n) + n) % n;
+              // 先読み距離を現在の速度に応じて可変にし、速い車ほど手前からブレーキを開始
+              const lookSteps = Math.max(6, Math.min(22, Math.round((car.speed / maxSpd) * 18)));
+              for (let look = 0; Math.sign(lookSteps - look) === 1; look++) {
+                if (state.forcedBrakeZoneMask[(idx + look) % n] === true) {
+                  wantBrake = true;
+                  targetSpeed = Math.max(35, maxSpd * spdMult * targetRatio);
+                  break;
+                }
+              }
+            }
+          }
+
+          // 2. 通常のコーナー進入減速（isBrakingNow）とも連動させる
+          if (!wantBrake && car.isBrakingNow) {
+            wantBrake = true;
+            const intensity = Math.max(0.2, Math.min(1.0, safeNum(car.brakeIntensity, 0.7)));
+            targetSpeed = Math.max(40, car.speed * (1.0 - 0.35 * intensity));
+          }
+
+          if (wantBrake && Math.sign(car.speed - targetSpeed) === 1) {
+            // 目標速度との差が大きいほど強く踏み、目標速度に近づくほどスッとペダルを緩める（実車のリリース操作）
+            const speedDiff = car.speed - targetSpeed;
+            const releaseCurve = Math.min(1.0, speedDiff / Math.max(35, maxSpd * 0.22));
+            const desiredPressure = Math.max(0.15, releaseCurve);
+
+            // 油圧の立ち上がり（踏み込みは速く、抜きは滑らかに）
+            const rampSpeed = Math.sign(desiredPressure - car.brakePressure) === 1 ? 9.5 : 6.0;
+            car.brakePressure += (desiredPressure - car.brakePressure) * Math.min(1.0, dt * rampSpeed);
+
+            // 高速域ほど空力ドラッグ＋ダウンフォースで強い減速Gがかかり、低速ではマイルドになる実車特性
+            const aeroBonus = 1.0 + 0.35 * Math.min(1.2, car.speed / maxSpd);
+            const decel = baseBrake * brkMult * car.brakePressure * aeroBonus * dt;
+
+            car.throttle = 0;
+            car.isBrakingNow = true;
+            car.brakeIntensity = car.brakePressure;
+            car.speed = Math.max(targetSpeed, car.speed - decel);
+          } else {
+            // ブレーキ解除時は油圧がスッと抜けて自然なアクセルオンへ移行
+            car.brakePressure *= Math.max(0, 1.0 - dt * 12.0);
+            if (Math.sign(0.05 - car.brakePressure) === 1) {
+              car.brakePressure = 0;
+            }
+          }
+        });
+
+        requestAnimationFrame(stepRealisticBraking);
+      }
+
+      requestAnimationFrame(stepRealisticBraking);
+    })();
+    // -------------------------------------------------------------------------
+    // 【実車風プログレッシブブレーキング ＆ スムーズリリース制御】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
