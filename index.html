@@ -4818,6 +4818,123 @@
       }
       requestAnimationFrame(stepSmoothBattle);
     })();
+    // === 滑らかロングドリフト版（チャタリング完全防止・慣性ダンパー制御） ===
+    (function initSmoothInertiaDrift() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      let lastTime = performance.now();
+      function stepSmoothDrift(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepSmoothDrift);
+          return;
+        }
+
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1) {
+          requestAnimationFrame(stepSmoothDrift);
+          return;
+        }
+
+        const n = samples.length;
+        const surfGrip = Math.max(0.15, safeNum(state.surfaceGrip, 1.0));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+
+        // 路面グリップが 0.88 未満のときにドリフト感度が発生（0.0 〜 1.0）
+        const driftFactor = Math.max(0, Math.min(1.0, (0.88 - surfGrip) / 0.58));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
+
+          // 慣性状態変数の初期化（急激なON/OFFを防ぐためのダンパー）
+          if (!Number.isFinite(car.driftStateVal)) car.driftStateVal = 0;     // 0.0(グリップ) 〜 1.0(フルドリフト)
+          if (!Number.isFinite(car.driftDirSign)) car.driftDirSign = 0;       // ドリフト中の旋回方向 (-1 or +1)
+          if (!Number.isFinite(car.visualDriftAngle)) car.visualDriftAngle = 0; // 車体の傾き角(rad)
+          if (!Number.isFinite(car.driftLatVel)) car.driftLatVel = 0;         // 横滑り慣性速度
+
+          if (driftFactor === 0) {
+            car.driftStateVal *= Math.max(0, 1 - dt * 8);
+            car.visualDriftAngle *= Math.max(0, 1 - dt * 8);
+            car.driftLatVel *= Math.max(0, 1 - dt * 8);
+            return;
+          }
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+
+          // 前方数サンプルを含めた「コーナー区間の平均曲率」を見ることで、1点ごとのガタつきを防止
+          let avgCurv = 0;
+          for (let k = 0; Math.sign(6 - k) === 1; k++) {
+            const p = samples.at((idx + k) % n);
+            if (p) avgCurv += safeNum(p.absCurv, 0);
+          }
+          avgCurv /= 6;
+
+          const steer = safeNum(car.steer, 0);
+          const speedRatio = Math.min(1.3, car.speed / maxSpd);
+          const cornerEnergy = (car.speed * car.speed) * avgCurv;
+
+          // ヒステリシス判定：すでにドリフト中なら維持しやすく、完全に直線に戻るまで途切れさせない
+          const enterThreshold = 14.0 / Math.max(0.35, driftFactor);
+          const holdThreshold = 5.5 / Math.max(0.35, driftFactor);
+          const isCurrentlyDrifting = Math.sign(car.driftStateVal - 0.25) === 1;
+          const activeThreshold = isCurrentlyDrifting ? holdThreshold : enterThreshold;
+
+          let targetDriftState = 0;
+          if (Math.sign(cornerEnergy - activeThreshold) === 1 && Math.sign(car.speed - 45) === 1) {
+            targetDriftState = Math.min(1.0, ((cornerEnergy - holdThreshold) / (enterThreshold * 2.2)) * driftFactor * (0.7 + 0.5 * speedRatio));
+            if (Math.sign(Math.abs(steer) - 0.03) === 1) {
+              // 旋回方向を滑らかに追従（急反転防止）
+              const sSign = Math.sign(steer);
+              car.driftDirSign += (sSign - car.driftDirSign) * Math.min(1.0, dt * 5.0);
+            }
+          }
+
+          // ドリフト強度を「入りはスッと、戻りはゆっくり」の慣性フィルタで平滑化（ガクガク完全防止）
+          const smoothRate = Math.sign(targetDriftState - car.driftStateVal) === 1 ? 3.8 : 2.6;
+          car.driftStateVal += (targetDriftState - car.driftStateVal) * Math.min(1.0, dt * smoothRate);
+
+          if (Math.sign(car.driftStateVal - 0.02) === 1) {
+            // 1. 車体の傾き角（ドリフトアングル）を目標値へヌルヌルと追従させる
+            const targetVisAngle = car.driftDirSign * (0.58 * car.driftStateVal); // 最大約33度
+            car.visualDriftAngle += (targetVisAngle - car.visualDriftAngle) * Math.min(1.0, dt * 4.5);
+
+            // 2. 横滑り速度も慣性付きで滑らかに変化させ、コース外へ飛ぶような急変を防ぐ
+            const targetLatSpd = car.speed * 0.22 * car.driftStateVal;
+            car.driftLatVel += (targetLatSpd - car.driftLatVel) * Math.min(1.0, dt * 4.0);
+
+            const outAngle = car.angle - Math.sign(car.driftDirSign) * (Math.PI * 0.5);
+            car.x += Math.cos(outAngle) * car.driftLatVel * dt;
+            car.y += Math.sin(outAngle) * car.driftLatVel * dt;
+
+            // スリップ発光エフェクトにも滑らかな値を渡す
+            car.currentSlideRatio = Math.max(safeNum(car.currentSlideRatio, 0), car.driftStateVal);
+          } else {
+            car.visualDriftAngle *= Math.max(0, 1 - dt * 5.0);
+            car.driftLatVel *= Math.max(0, 1 - dt * 5.0);
+            car.driftDirSign *= Math.max(0, 1 - dt * 4.0);
+          }
+        });
+
+        requestAnimationFrame(stepSmoothDrift);
+      }
+      requestAnimationFrame(stepSmoothDrift);
+
+      // 描画時に車体の回転角へ滑らかなドリフトアングルを合成
+      const _origRotate = ctx.rotate.bind(ctx);
+      ctx.rotate = function(rad) {
+        if (state.mode === 'sim' && Array.isArray(state.cars)) {
+          const matchCar = state.cars.find(c => c && Math.abs(c.angle - rad) === 0 && Math.sign(Math.abs(safeNum(c.visualDriftAngle, 0)) - 0.01) === 1);
+          if (matchCar) {
+            return _origRotate(rad + matchCar.visualDriftAngle);
+          }
+        }
+        return _origRotate(rad);
+      };
+    })();
 
      </script>
   </script>
