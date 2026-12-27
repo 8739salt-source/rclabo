@@ -5756,6 +5756,58 @@
     // -------------------------------------------------------------------------
     // 【走行中の車体ラベル非表示 ＆ 紛らわしい車両カラー（黄・橙）の識別強化】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（サイドバー）の中身復旧 ＆ プリセット部分のみピンポイント非表示】 ここから
+    // -------------------------------------------------------------------------
+    (function restoreSidebarContentSafely() {
+      const fixSidebarDisplay = () => {
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar) return;
+
+        // 1. 「コースのみ:ON」モード中でなければ、誤って隠されたサイドバー内の全コンテナを復元
+        const bClean = document.getElementById('btn-course-only-view');
+        const isCleanMode = bClean && bClean.textContent.includes('ON');
+        if (!isCleanMode) {
+          sidebar.style.removeProperty('display');
+        }
+
+        sidebar.querySelectorAll('div, section').forEach(el => {
+          if (el.style.display === 'none') {
+            // スライダー（input）やタブ中身が含まれている大きな箱は必ず復元する
+            if (el.querySelector('input') || el.querySelector('canvas') || el.id === 'car-roster' || el.querySelector('#car-roster')) {
+              el.style.removeProperty('display');
+            }
+          }
+        });
+
+        // 2. プリセットのボタン（オーバル、テクニカル、グランプリ等）の直近の小さな親だけピンポイントで隠す
+        const presetKeywords = ['オーバル', 'テクニカル', 'グランプリ', 'スピードウェイ', '8の字', '八の字', 'シケイン', 'ジムカーナ'];
+        sidebar.querySelectorAll('button').forEach(btn => {
+          const t = (btn.textContent || '').trim();
+          if (presetKeywords.some(kw => t.includes(kw))) {
+            btn.style.setProperty('display', 'none', 'important');
+            const smallBox = btn.parentElement;
+            // 親要素の中にスライダー(input)が含まれていない小さなボタン箱なら、見出しごと隠す
+            if (smallBox && !smallBox.querySelector('input') && smallBox !== sidebar) {
+              smallBox.style.setProperty('display', 'none', 'important');
+              const prevLabel = smallBox.previousElementSibling;
+              if (prevLabel && (prevLabel.textContent || '').includes('プリセット')) {
+                prevLabel.style.setProperty('display', 'none', 'important');
+              }
+            }
+          }
+        });
+      };
+
+      fixSidebarDisplay();
+      setTimeout(fixSidebarDisplay, 100);
+      setTimeout(fixSidebarDisplay, 400);
+      setTimeout(fixSidebarDisplay, 1000);
+      document.addEventListener('click', () => setTimeout(fixSidebarDisplay, 50));
+    })();
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（サイドバー）の中身復旧 ＆ プリセット部分のみピンポイント非表示】 ここまで
+    // -------------------------------------------------------------------------
 
 
   </script>
