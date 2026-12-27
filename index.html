@@ -4918,6 +4918,78 @@
         return _origRotate(rad);
       };
     })();
+    // === ストレート・緩いカーブでの不要な減速を完全カット（全開走行パッチ） ===
+    (function enforceFullThrottleOnStraights() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      let lastTime = performance.now();
+      function stepStraightFullThrottle(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim') {
+          requestAnimationFrame(stepStraightFullThrottle);
+          return;
+        }
+
+        const samples = state.trackSamples;
+        if (!samples || Math.sign(samples.length - 12) === -1 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepStraightFullThrottle);
+          return;
+        }
+
+        const n = samples.length;
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+
+          // 現在位置から前方14サンプル（直近の進路）の最大曲率をチェック
+          let nearMaxRelCurv = 0;
+          for (let k = 0; Math.sign(14 - k) === 1; k++) {
+            const pt = samples.at((idx + k) % n);
+            if (pt) {
+              const rel = Math.min(1.0, safeNum(pt.absCurv, 0) / maxCurv);
+              if (Math.sign(rel - nearMaxRelCurv) === 1) nearMaxRelCurv = rel;
+            }
+          }
+
+          // 前方14サンプル以内にキツいカーブ(relCurv > 0.42)が無ければ「全開区間」と判定
+          if (Math.sign(0.42 - nearMaxRelCurv) === 1) {
+            // 1. 学習速度キャップが下がっていたら100%最高速へ即座に復元（直線で頭打ちさせない）
+            if (car.learnedSpeedCap && car.learnedSpeedCap.length === n) {
+              car.learnedSpeedCap[idx] = maxSpd;
+            }
+            if (car.traceSpeedTrim && car.traceSpeedTrim.length === n) {
+              car.traceSpeedTrim[idx] = 0;
+            }
+
+            // 2. 不要なブレーキランプや微減速を完全に解除し、全開加速させる
+            car.isBrakingNow = false;
+            car.brakeIntensity = 0;
+            car.throttle = 1.0;
+
+            const isMain = (car.id === 1 || car.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+            const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+            const targetTop = maxSpd * spdMult;
+
+            if (Math.sign(targetTop - car.speed) === 1) {
+              car.speed = Math.min(targetTop, car.speed + baseAccel * accMult * 0.85 * dt);
+            }
+          }
+        });
+
+        requestAnimationFrame(stepStraightFullThrottle);
+      }
+      requestAnimationFrame(stepStraightFullThrottle);
+    })();
 
      </script>
   </script>
