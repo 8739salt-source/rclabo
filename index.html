@@ -6419,6 +6419,42 @@
     // 【最優先ブレーキング統合パッチ（全開加速との競合解消・確実減速）】 ここまで
     // -------------------------------------------------------------------------
 
+    // -------------------------------------------------------------------------
+    // 【強制ブレーキングゾーンの完全廃止・UI削除パッチ】 ここから
+    // -------------------------------------------------------------------------
+    (function disableAndRemoveForcedBrakeZone() {
+      // 1. 状態とマスクデータをクリアして無効化
+      state.editBrakeZoneMode = false;
+      state.forcedBrakeZoneMask = new Array();
+
+      // 2. 上部バーの「ブレーキゾーン:OFF」ボタンとその親グループを削除
+      const cleanupUI = () => {
+        const btn = document.getElementById('btn-toggle-brake-zone');
+        if (btn) {
+          const group = btn.parentElement;
+          if (group) group.remove();
+          else btn.remove();
+        }
+      };
+
+      cleanupUI();
+      setTimeout(cleanupUI, 100);
+      setTimeout(cleanupUI, 500);
+
+      // 3. セーブデータ復元時にもマスクが空になるよう上書き
+      if (typeof applySaveData === 'function') {
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          state.editBrakeZoneMode = false;
+          state.forcedBrakeZoneMask = new Array();
+          cleanupUI();
+        };
+      }
+    })();
+    // -------------------------------------------------------------------------
+    // 【強制ブレーキングゾーンの完全廃止・UI削除パッチ】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
