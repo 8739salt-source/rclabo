@@ -5679,6 +5679,84 @@
     // -------------------------------------------------------------------------
     // 【周回方向反転（右回り ⇔ 左回り）切替ボタン】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【走行中の車体ラベル非表示 ＆ 紛らわしい車両カラー（黄・橙）の識別強化】 ここから
+    // -------------------------------------------------------------------------
+    (function cleanCarLabelsAndDistinctColors() {
+      // 1. オレンジと黄色が被らないよう、ハッキリ識別できる高コントラスト配色に再割り当て
+      const DISTINCT_COLORS = new Array(
+        '#38bdf8', // #1: 鮮やかなスカイブルー（自車）
+        '#f43f5e', // #2: 鮮烈なローズレッド
+        '#a855f7', // #3: クリアなパープル（紫）
+        '#10b981', // #4: エメラルドグリーン（緑）
+        '#f97316', // #5: 濃いビビッドオレンジ（黄色を廃止してオレンジに統一）
+        '#f8fafc', // #6: ピュアホワイト（白）
+        '#ec4899', // #7: ショッキングピンク
+        '#14b8a6', // #8: ティール（青緑）
+        '#8b5cf6', // #9: バイオレット
+        '#ef4444', // #10: クリムゾンレッド
+        '#06b6d4', // #11: シアン
+        '#84cc16'  // #12: ライム
+      );
+
+      function applyDistinctCarColors() {
+        if (!Array.isArray(state.cars)) return;
+        state.cars.forEach((car, idx) => {
+          if (!car) return;
+          const colorIdx = ((car.id ? car.id - 1 : idx) % DISTINCT_COLORS.length + DISTINCT_COLORS.length) % DISTINCT_COLORS.length;
+          car.color = DISTINCT_COLORS.at(colorIdx);
+        });
+        if (typeof renderCarRoster === 'function') renderCarRoster();
+        if (typeof window.renderRivalSpecBadges === 'function') window.renderRivalSpecBadges();
+      }
+
+      // 2. 走行中の車体に付随するテキスト表示（#1 MAIN などの車上ラベル）のみを非表示にする
+      const _origFillText = ctx.fillText.bind(ctx);
+      const _origStrokeText = ctx.strokeText.bind(ctx);
+
+      function isCarLabelText(text) {
+        if (state.mode !== 'sim') return false;
+        const str = String(text || '').trim();
+        if (!str) return false;
+        // 「#1」「#2」「MAIN」「SAFE」「AGGR」「APEX」「SMOOTH」「TURBO」などの車体ラベルを判定
+        if (str.startsWith('#')) return true;
+        if (Array.isArray(state.cars)) {
+          return state.cars.some(c => c && c.name && str.includes(c.name));
+        }
+        return false;
+      }
+
+      ctx.fillText = function(text, x, y, maxWidth) {
+        if (isCarLabelText(text)) return;
+        return _origFillText(text, x, y, maxWidth);
+      };
+
+      ctx.strokeText = function(text, x, y, maxWidth) {
+        if (isCarLabelText(text)) return;
+        return _origStrokeText(text, x, y, maxWidth);
+      };
+
+      // 起動時・リセット時・復元時に識別しやすいカラーを自動適用
+      setTimeout(applyDistinctCarColors, 400);
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          applyDistinctCarColors();
+        };
+      }
+      if (typeof applySaveData === 'function') {
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          applyDistinctCarColors();
+        };
+      }
+    })();
+    // -------------------------------------------------------------------------
+    // 【走行中の車体ラベル非表示 ＆ 紛らわしい車両カラー（黄・橙）の識別強化】 ここまで
+    // -------------------------------------------------------------------------
+
 
   </script>
 </body>
