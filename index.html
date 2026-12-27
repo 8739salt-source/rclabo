@@ -3571,19 +3571,7 @@
             car.y += Math.sin(slideAngle) * slideSpeed * dt;
             car.speed = Math.max(30, car.speed - car.speed * 0.22 * slideRatio * dt);
 
-            if (Array.isArray(state.particles) && Math.random() < slideRatio * 0.55) {
-              state.particles.push({
-                x: car.x - Math.cos(car.angle) * 8 + (Math.random() - 0.5) * 6,
-                y: car.y - Math.sin(car.angle) * 8 + (Math.random() - 0.5) * 6,
-                vx: (Math.random() - 0.5) * 12,
-                vy: (Math.random() - 0.5) * 12,
-                life: 1.0,
-                maxLife: 0.38,
-                size: 2.8 + Math.random() * 2.0,
-                color: 'rgba(203, 213, 225, 0.42)'
-              });
-            }
-          }
+                    car.currentSlideRatio = slideRatio;
 
           if (doLearnStep) {
             const battleOff = Math.abs(safeNum(car.battleOffset, 0));
