@@ -5914,7 +5914,7 @@
                 }
               }
 
-              if (inBrakeZone) {
+                            if (inBrakeZone) {
                 const isMain = (car.id === 1 || car.isMain === true);
                 const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
                 const brkMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.brake, 1.0);
@@ -5925,8 +5925,19 @@
                 car.brakeIntensity = 1.0;
 
                 if (Math.sign(car.speed - targetSpeed) === 1) {
-                  car.speed = Math.max(targetSpeed, car.speed - baseBrake * brkMult * 1.65 * dt);
+                  const prevSpd = car.speed;
+                  const nextSpd = Math.max(targetSpeed, prevSpd - baseBrake * brkMult * 2.2 * dt);
+                  car.speed = nextSpd;
+
+                  // 元のループや直線全開パッチが加速させた分の前進距離を打ち消して確実に減速させる
+                  const cancelDist = (prevSpd - nextSpd) * dt * 0.9;
+                  if (Number.isFinite(cancelDist) && Number.isFinite(car.angle)) {
+                    car.x -= Math.cos(car.angle) * cancelDist;
+                    car.y -= Math.sin(car.angle) * cancelDist;
+                  }
                 }
+              }
+
               }
             });
           }
@@ -6118,14 +6129,17 @@
           if (shortcut && shortcut.parentElement) targets.push(shortcut.parentElement);
           if (offtrack && offtrack.parentElement) targets.push(offtrack.parentElement);
 
-          document.querySelectorAll('div').forEach(div => {
+                    document.querySelectorAll('div').forEach(div => {
             if (div === floatBtn || div.contains(floatBtn)) return;
+            // キャンバス（コース）を含む親要素やキャンバス自体は絶対に隠さない
+            if (canvas && (div === canvas || div.contains(canvas))) return;
             if (div.closest('#sidebar') || div.closest('header')) return;
             const txt = div.textContent || '';
             const isGuide = txt.includes('移動：ドラッグ') || txt.includes('挿入：');
             const isLegend = txt.includes('最適ライン') || (txt.includes('低速') && txt.includes('高速'));
             if ((isGuide || isLegend) && div.children.length !== 0) targets.push(div);
           });
+
 
           targets.forEach(el => {
             if (!el) return;
