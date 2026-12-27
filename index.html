@@ -4020,6 +4020,136 @@
       }
       requestAnimationFrame(stepForceBrake);
     })();
+    // === レーシングライン刷新：本格アウト・イン・アウト ＆ 曲率最小化エンジン ===
+    (function upgradeRacingLineSolver() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 元の computeRacingLine を新しい本格アウト・イン・アウト計算式にアップグレード
+      computeRacingLine = function(forceAuto = false) {
+        if (forceAuto) {
+          state.customLinePins = new Array();
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (Math.sign(n - 12) === -1) {
+          state.apexIndices = new Array();
+          return;
+        }
+
+        // 縁石スレスレ（白線内側2.5px）までコース幅をフル活用
+        const maxOffset = Math.max(8, safeNum(state.trackWidth, 96) * 0.5 - 2.5);
+
+        // 1. 広域と局所の2段階曲率を計測（コーナーの入り口・頂点・出口を正確に把握）
+        const localCurv = new Float64Array(n);
+        const wideCurv = new Float64Array(n);
+        let maxWide = 0.0001;
+
+        for (let i = 0; i < n; i++) {
+          // 局所曲率（スパン5）
+          const p0 = s.at((i - 5 + n) % n);
+          const p1 = s.at(i);
+          const p2 = s.at((i + 5) % n);
+          const v1x = p1.x - p0.x, v1y = p1.y - p0.y;
+          const v2x = p2.x - p1.x, v2y = p2.y - p1.y;
+          const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+          localCurv[i] = (v1x * v2y - v1y * v2x) / (l1 * l2 * ((l1 + l2) * 0.5));
+
+          // 広域曲率（スパン14：コーナー全体のうねりを捉える）
+          const w0 = s.at((i - 14 + n) % n);
+          const w2 = s.at((i + 14) % n);
+          const w1x = p1.x - w0.x, w1y = p1.y - w0.y;
+          const w2x = w2.x - p1.x, w2y = w2.y - p1.y;
+          const wl1 = Math.hypot(w1x, w1y) || 1, wl2 = Math.hypot(w2x, w2y) || 1;
+          const wk = (w1x * w2y - w1y * w2x) / (wl1 * wl2 * ((wl1 + wl2) * 0.5));
+          wideCurv[i] = wk;
+          if (Math.sign(Math.abs(wk) - maxWide) === 1) maxWide = Math.abs(wk);
+        }
+
+        // 2. 初期ライン配置：進入はアウトへ振り、Apexはインへ寄せ、脱出はアウトへ開く
+        const alpha = new Float64Array(n);
+        const qx = new Float64Array(n);
+        const qy = new Float64Array(n);
+        const entryLook = Math.max(12, Math.round(n * 0.055));
+        const exitLook = Math.max(14, Math.round(n * 0.065));
+
+        for (let i = 0; i < n; i++) {
+          const kHere = wideCurv[i] / maxWide;
+          const kAhead = wideCurv[(i + entryLook) % n] / maxWide; // 前方のカーブ（＝今は進入手前なのでアウトへ振る）
+          const kBehind = wideCurv[(i - exitLook + n) % n] / maxWide; // 後方のカーブ（＝今は脱出なのでアウトへ膨らむ）
+
+          // 頂点ではイン側(+)へ、前後ではアウト側(-)へ強く振るバイアス
+          const bias = kHere * 1.65 - (kAhead * 0.72 + kBehind * 0.68);
+          const initOff = Math.max(-1, Math.min(1, bias * 1.9)) * maxOffset;
+          alpha[i] = initOff;
+          const pt = s.at(i);
+          qx[i] = pt.x + pt.nx * initOff;
+          qy[i] = pt.y + pt.ny * initOff;
+        }
+
+        // 3. 弾性バンド（String-Pulling）反復最適化：最短距離と最小曲率の黄金比バランス
+        const iters = Math.max(40, Math.min(360, Math.round(safeNum(state.ai.optIterations, 240) * 1.2)));
+        const omega = 1.32;
+
+        for (let it = 0; Math.sign(iters - it) === 1; it++) {
+          for (let i = 0; i < n; i++) {
+            const iM1 = (i - 1 + n) % n, iP1 = (i + 1) % n;
+            const iM3 = (i - 3 + n) % n, iP3 = (i + 3) % n;
+            const iM6 = (i - 6 + n) % n, iP6 = (i + 6) % n;
+
+            // 前後6点までを結ぶ滑らかな弦（コード）の中点へ引き寄せる
+            const chordX = (qx[iM1] + qx[iP1]) * 0.27 + (qx[iM3] + qx[iP3]) * 0.15 + (qx[iM6] + qx[iP6]) * 0.08;
+            const chordY = (qy[iM1] + qy[iP1]) * 0.27 + (qy[iM3] + qy[iP3]) * 0.15 + (qy[iM6] + qy[iP6]) * 0.08;
+
+            const pt = s.at(i);
+            const proj = (chordX - qx[i]) * pt.nx + (chordY - qy[i]) * pt.ny;
+            const nextA = Math.max(-maxOffset, Math.min(maxOffset, alpha[i] + proj * 0.56 * omega));
+
+            alpha[i] = nextA;
+            qx[i] = pt.x + pt.nx * nextA;
+            qy[i] = pt.y + pt.ny * nextA;
+          }
+        }
+
+        // 4. ガウス平滑化パス（直線での不自然な波打ちを消して完全な曲線にする）
+        for (let pass = 0; Math.sign(5 - pass) === 1; pass++) {
+          const nextA = new Float64Array(n);
+          for (let i = 0; i < n; i++) {
+            const a = alpha[(i - 2 + n) % n] * 0.10 +
+                      alpha[(i - 1 + n) % n] * 0.22 +
+                      alpha[i] * 0.36 +
+                      alpha[(i + 1) % n] * 0.22 +
+                      alpha[(i + 2) % n] * 0.10;
+            nextA[i] = Math.max(-maxOffset, Math.min(maxOffset, a));
+          }
+          for (let i = 0; i < n; i++) {
+            alpha[i] = nextA[i];
+            const pt = s.at(i);
+            pt.raceOffset = alpha[i];
+            pt.baseAutoOffset = alpha[i];
+            pt.rx = pt.x + pt.nx * alpha[i];
+            pt.ry = pt.y + pt.ny * alpha[i];
+          }
+        }
+
+        // 5. 曲率とApexマーカーの再計算
+        if (typeof recalcRacingLineCurvature === 'function') {
+          recalcRacingLineCurvature();
+        }
+
+        // 6. 手動で追加した白いポイント（カスタムピン）があれば重ねて適用
+        if (!forceAuto && Array.isArray(state.customLinePins) && state.customLinePins.length !== 0 && typeof applyCustomPinsToTrack === 'function') {
+          applyCustomPinsToTrack();
+        }
+      };
+
+      // 起動直後に現在のコースにも新しいレーシングライン計算を即座に適用
+      setTimeout(() => {
+        if (state.trackSamples && Math.sign(state.trackSamples.length - 12) !== -1) {
+          computeRacingLine(false);
+        }
+      }, 400);
+    })();
 
 
      </script>
