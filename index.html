@@ -4990,6 +4990,136 @@
       }
       requestAnimationFrame(stepStraightFullThrottle);
     })();
+    // === 他車ランダム性能の「振れ幅（0%〜100%）」調整スライダー ＆ 動的再生成 ===
+    (function initRivalVarianceSlider() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+      const randRange = (min, max) => min + Math.random() * (max - min);
+
+      // 初期の振れ幅設定（50% = 標準的な個体差）
+      state.rivalVariancePct = safeNum(state.rivalVariancePct, 50);
+
+      // 振れ幅（0〜100%）に応じたランダム倍率を生成する関数へ上書き
+      window.assignStrongRandomSpecs = function(forceReroll = false) {
+        if (!Array.isArray(state.cars)) return;
+        const vRatio = Math.max(0, Math.min(1.0, safeNum(state.rivalVariancePct, 50) / 100));
+
+        // vRatio=0なら全車100%、vRatio=1なら最高速40%〜200%・その他55%〜160%まで振れる
+        const spdMin = 1.0 - 0.60 * vRatio;
+        const spdMax = 1.0 + 1.00 * vRatio;
+        const otherMin = 1.0 - 0.45 * vRatio;
+        const otherMax = 1.0 + 0.60 * vRatio;
+
+        state.cars.forEach(car => {
+          if (!car) return;
+          const isMain = (car.id === 1 || car.isMain === true);
+          if (isMain || vRatio === 0) {
+            car.randomSpecMult = { maxSpeed: 1.0, accel: 1.0, brake: 1.0, grip: 1.0, _topSpeedBoosted: true };
+            return;
+          }
+          if (forceReroll || !car.randomSpecMult) {
+            car.randomSpecMult = {
+              maxSpeed: Number(randRange(spdMin, spdMax).toFixed(2)),
+              accel:    Number(randRange(otherMin, otherMax).toFixed(2)),
+              brake:    Number(randRange(otherMin, otherMax).toFixed(2)),
+              grip:     Number(randRange(otherMin, otherMax).toFixed(2)),
+              _topSpeedBoosted: true
+            };
+          }
+        });
+
+        if (typeof window.renderRivalSpecBadges === 'function') {
+          window.renderRivalSpecBadges();
+        }
+      };
+
+      // 右パネルの「ライバル個体スペック」のすぐ上に「ランダム性能幅」スライダーを追加
+      function mountVarianceSliderUI() {
+        const roster = document.getElementById('car-roster');
+        if (!roster || !roster.parentElement || document.getElementById('inp-rival-variance')) return;
+
+        const box = document.createElement('div');
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800';
+
+        const topRow = document.createElement('div');
+        topRow.className = 'flex justify-between items-center text-xs mb-1';
+
+        const lbl = document.createElement('span');
+        lbl.className = 'text-purple-200 font-semibold';
+        lbl.textContent = '他車ランダム性能の振れ幅';
+
+        const valSpan = document.createElement('span');
+        valSpan.id = 'val-rival-variance';
+        valSpan.className = 'font-mono-tech text-purple-300 font-bold';
+        valSpan.textContent = `${Math.round(state.rivalVariancePct)}%`;
+
+        topRow.appendChild(lbl);
+        topRow.appendChild(valSpan);
+
+        const inp = document.createElement('input');
+        inp.id = 'inp-rival-variance';
+        inp.type = 'range';
+        inp.min = '0';
+        inp.max = '100';
+        inp.step = '5';
+        inp.value = String(Math.round(state.rivalVariancePct));
+        inp.className = 'w-full';
+
+        const subRow = document.createElement('div');
+        subRow.className = 'flex justify-between text-[10px] text-slate-500 mt-0.5';
+        const s1 = document.createElement('span'); s1.textContent = '0% 均一';
+        const s2 = document.createElement('span'); s2.textContent = '50% 標準';
+        const s3 = document.createElement('span'); s3.textContent = '100% 極端(最大2倍)';
+        subRow.appendChild(s1);
+        subRow.appendChild(s2);
+        subRow.appendChild(s3);
+
+        box.appendChild(topRow);
+        box.appendChild(inp);
+        box.appendChild(subRow);
+
+        const specList = document.getElementById('custom-rival-spec-list');
+        if (specList && specList.parentElement === roster.parentElement) {
+          roster.parentElement.insertBefore(box, specList);
+        } else {
+          roster.parentElement.appendChild(box);
+        }
+
+        inp.addEventListener('input', () => {
+          const v = parseFloat(inp.value) || 0;
+          state.rivalVariancePct = v;
+          valSpan.textContent = `${Math.round(v)}%`;
+          window.assignStrongRandomSpecs(true);
+          if (typeof saveLabData === 'function') saveLabData();
+        });
+      }
+
+      setTimeout(() => {
+        mountVarianceSliderUI();
+        window.assignStrongRandomSpecs(true);
+      }, 500);
+
+      // セーブ・復元処理との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const payload = _origCreate();
+          payload.rivalVariancePct = state.rivalVariancePct;
+          return payload;
+        };
+
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.rivalVariancePct === 'number') {
+            state.rivalVariancePct = data.rivalVariancePct;
+            const inp = document.getElementById('inp-rival-variance');
+            const valSpan = document.getElementById('val-rival-variance');
+            if (inp) inp.value = String(Math.round(state.rivalVariancePct));
+            if (valSpan) valSpan.textContent = `${Math.round(state.rivalVariancePct)}%`;
+          }
+        };
+      }
+    })();
 
      </script>
   </script>
