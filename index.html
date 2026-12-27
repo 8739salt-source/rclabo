@@ -4565,6 +4565,81 @@
         };
       }
     })();
+    // === 他車「最高速」のランダム幅を極大化（55%〜175%）＆ ストレート強制反映 ===
+    (function boostRivalTopSpeedVariance() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+      const randRange = (min, max) => min + Math.random() * (max - min);
+
+      // 最高速の生成ロジックを上書き（55% 〜 175% の極端な個体差を発生させる）
+      const _prevAssign = window.assignStrongRandomSpecs;
+      window.assignStrongRandomSpecs = function(forceReroll = false) {
+        if (typeof _prevAssign === 'function') {
+          _prevAssign(forceReroll);
+        }
+        if (!Array.isArray(state.cars)) return;
+
+        state.cars.forEach(car => {
+          if (!car || car.id === 1 || car.isMain === true) return;
+          if (!car.randomSpecMult) car.randomSpecMult = { maxSpeed: 1, accel: 1, brake: 1, grip: 1 };
+
+          if (forceReroll || !car.randomSpecMult._topSpeedBoosted) {
+            // 55%（約半分）〜 175%（約1.75倍）まで大きく振れるように再生成
+            car.randomSpecMult.maxSpeed = Number(randRange(0.55, 1.75).toFixed(2));
+            car.randomSpecMult._topSpeedBoosted = true;
+          }
+        });
+
+        if (typeof window.renderRivalSpecBadges === 'function') {
+          window.renderRivalSpecBadges();
+        }
+      };
+
+      // 起動直後に現在のライバル車にも新しい最高速幅を即座に適用
+      setTimeout(() => {
+        if (typeof window.assignStrongRandomSpecs === 'function') {
+          window.assignStrongRandomSpecs(true);
+        }
+      }, 450);
+
+      // 元のシミュレーターの最高速リミット（state.carSpec.maxSpeed）を突き抜けて加速・減速させる専用ループ
+      let lastTime = performance.now();
+      function stepExtremeTopSpeed(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && Array.isArray(state.cars)) {
+          const baseMaxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+          const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+          const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+
+          state.cars.forEach(car => {
+            if (!car || car.id === 1 || car.isMain === true || !Number.isFinite(car.speed)) return;
+            const m = car.randomSpecMult;
+            if (!m) return;
+
+            const spdMult = safeNum(m.maxSpeed, 1.0);
+            const accMult = safeNum(m.accel, 1.0);
+            const carTopLimit = baseMaxSpd * spdMult;
+            const throttle = safeNum(car.throttle, 0);
+
+            if (Math.sign(spdMult - 1.0) === 1) {
+              // 100%超えのハイパワー車：元の最高速リミットを突き抜けてストレートで猛烈に伸びる
+              if (Math.sign(throttle - 0.25) === 1 && !car.isBrakingNow && Math.sign(carTopLimit - car.speed) === 1) {
+                const boostAccel = baseAccel * (spdMult - 1.0) * accMult * 1.8 * throttle * dt;
+                car.speed = Math.min(carTopLimit, car.speed + boostAccel);
+              }
+            } else if (Math.sign(1.0 - spdMult) === 1) {
+              // 100%未満の低速車：自分の上限速度（carTopLimit）を超えないよう確実に抑え込む
+              if (Math.sign(car.speed - carTopLimit) === 1) {
+                car.speed = Math.max(carTopLimit, car.speed - baseBrake * 1.2 * dt);
+              }
+            }
+          });
+        }
+        requestAnimationFrame(stepExtremeTopSpeed);
+      }
+      requestAnimationFrame(stepExtremeTopSpeed);
+    })();
 
 
      </script>
