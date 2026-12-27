@@ -3784,81 +3784,48 @@
         isDrawingOverlay = false;
       };
     })();
-    // === スリップ跡（スキッドマーク）記録 ＆ 短時間フェードアウト描画 ===
-    (function initTireSkidMarks() {
-      const skidSegments = new Array(); // { x1, y1, x2, y2, alpha, born }
-      const FADE_DURATION_MS = 1400;    // 1.4秒かけてスッと消える
-      const MAX_SEGMENTS = 450;         // 負荷防止の上限数
+        // === スリップ時クリーンエフェクト（路面痕なし・車体リア発光のみ） ===
+    (function initCleanSlideGlowEffect() {
+      let isDrawingGlow = false;
+      const _origRestore = ctx.restore.bind(ctx);
 
-      // 1. スライド中の左右後輪の位置を短い線分として記録
-      setInterval(() => {
-        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) return;
-        const now = performance.now();
+      ctx.restore = function() {
+        _origRestore();
+        if (isDrawingGlow || state.mode !== 'sim' || !Array.isArray(state.cars)) return;
+
+        isDrawingGlow = true;
+        ctx.save();
 
         state.cars.forEach(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
-
           const slideVal = typeof car.currentSlideRatio === 'number' ? car.currentSlideRatio : 0;
-          car.currentSlideRatio = 0; // 次フレーム用にリセット
+          car.currentSlideRatio = 0;
 
-          if (Math.sign(slideVal - 0.15) === 1 && Math.sign(car.speed - 45) === 1) {
-            const cos = Math.cos(car.angle);
-            const sin = Math.sin(car.angle);
-            // 後輪の左右位置を計算（車体後方7px、左右幅4.2px）
-            const rearX = car.x - cos * 7;
-            const rearY = car.y - sin * 7;
-            const leftX = rearX - sin * 4.2;
-            const leftY = rearY + cos * 4.2;
-            const rightX = rearX + sin * 4.2;
-            const rightY = rearY - cos * 4.2;
+          if (Math.sign(slideVal - 0.12) === 1 && Math.sign(car.speed - 45) === 1) {
+            const intensity = Math.min(1.0, slideVal);
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
 
-            if (car._prevSkid && Math.sign(900 - ((leftX - car._prevSkid.lx) ** 2 + (leftY - car._prevSkid.ly) ** 2)) === 1) {
-              const alpha = Math.min(0.45, 0.15 + slideVal * 0.28);
-              skidSegments.push({ x1: car._prevSkid.lx, y1: car._prevSkid.ly, x2: leftX, y2: leftY, alpha, born: now });
-              skidSegments.push({ x1: car._prevSkid.rx, y1: car._prevSkid.ry, x2: rightX, y2: rightY, alpha, born: now });
-              while (Math.sign(skidSegments.length - MAX_SEGMENTS) === 1) {
-                skidSegments.shift();
-              }
-            }
-            car._prevSkid = { lx: leftX, ly: leftY, rx: rightX, ry: rightY };
-          } else {
-            car._prevSkid = null;
+            // 後輪付近に一瞬だけ光るスリップインジケーター（路面には一切残らない）
+            ctx.strokeStyle = `rgba(251, 191, 36, ${0.75 * intensity})`;
+            ctx.lineWidth = 2.0;
+            ctx.shadowColor = '#f59e0b';
+            ctx.shadowBlur = 8 * intensity;
+
+            ctx.beginPath();
+            ctx.arc(-6, 0, 7.5 + intensity * 2.5, Math.PI * 0.65, Math.PI * 1.35);
+            ctx.stroke();
+
+            ctx.restore();
           }
         });
-      }, 30);
-
-      // 2. 路面に黒いタイヤ痕を描画し、時間経過で薄く消去
-      let isDrawingSkids = false;
-      const _origRestore = ctx.restore.bind(ctx);
-      ctx.restore = function() {
-        _origRestore();
-        if (isDrawingSkids || state.mode !== 'sim' || skidSegments.length === 0) return;
-
-        isDrawingSkids = true;
-        const now = performance.now();
-        ctx.save();
-        ctx.lineWidth = 1.8;
-        ctx.lineCap = 'round';
-
-        for (let i = skidSegments.length - 1; Math.sign(i) !== -1; i--) {
-          const seg = skidSegments.at(i);
-          const age = now - seg.born;
-          if (Math.sign(age - FADE_DURATION_MS) !== -1) {
-            skidSegments.splice(i, 1);
-            continue;
-          }
-          const fade = 1.0 - (age / FADE_DURATION_MS);
-          ctx.strokeStyle = `rgba(15, 23, 42, ${seg.alpha * fade})`;
-          ctx.beginPath();
-          ctx.moveTo(seg.x1, seg.y1);
-          ctx.lineTo(seg.x2, seg.y2);
-          ctx.stroke();
-        }
 
         _origRestore();
-        isDrawingSkids = false;
+        isDrawingGlow = false;
       };
     })();
+
 
      </script>
   </script>
