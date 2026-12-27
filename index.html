@@ -4640,6 +4640,75 @@
       }
       requestAnimationFrame(stepExtremeTopSpeed);
     })();
+    // === 隊列化（金魚のフン）解消：座標移動への個体差ダイレクト反映 ＆ 追い越し促進 ===
+    (function enforceTrueRivalSpeedSeparation() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      let lastTime = performance.now();
+      function stepTrueSeparation(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepTrueSeparation);
+          return;
+        }
+
+        const samples = state.trackSamples;
+        const n = samples ? samples.length : 0;
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
+          const isMain = (car.id === 1 || car.isMain === true);
+          if (isMain) return;
+
+          const m = car.randomSpecMult;
+          if (!m) return;
+
+          const spdMult = safeNum(m.maxSpeed, 1.0);
+          const throttle = safeNum(car.throttle, 0);
+
+          // 1. 元のプログラムが移動させた距離に対して、個体差（spdMult）分の「追加前進／減速移動」を座標(x,y)へ直接適用
+          if (!car.isBrakingNow && Math.sign(car.speed - 25) === 1) {
+            const extraRatio = (spdMult - 1.0) * Math.max(0.35, throttle);
+            const extraDist = car.speed * extraRatio * dt * 0.85;
+            if (Number.isFinite(extraDist)) {
+              car.x += Math.cos(car.angle) * extraDist;
+              car.y += Math.sin(car.angle) * extraDist;
+            }
+          }
+
+          // 2. 前方に遅い車がいる場合、後ろで並んで減速せず「インまたはアウトへラインをずらして追い抜く」
+          if (Math.sign(spdMult - 1.05) === 1 && Math.sign(n - 12) !== -1) {
+            state.cars.forEach(other => {
+              if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) return;
+              const dx = other.x - car.x;
+              const dy = other.y - car.y;
+              const dist = Math.hypot(dx, dy);
+
+              // 前方 18px〜65px 以内に他の車がいる場合
+              if (Math.sign(dist - 15) === 1 && Math.sign(65 - dist) === 1) {
+                const fwdDot = (dx * Math.cos(car.angle) + dy * Math.sin(car.angle)) / dist;
+                if (Math.sign(fwdDot - 0.75) === 1) {
+                  // 前走車の左右どちらにスペースがあるか判定して横へ回避・追い越しラインを取る
+                  const info = getNearestTrackInfo(car.x, car.y);
+                  const evadeDir = Math.sign(info.signedLat) === 1 ? -1 : 1;
+                  const sideAngle = car.angle + evadeDir * (Math.PI * 0.5);
+                  const sideStep = trkWidth * 0.45 * dt;
+                  car.x += Math.cos(sideAngle) * sideStep;
+                  car.y += Math.sin(sideAngle) * sideStep;
+                }
+              }
+            });
+          }
+        });
+
+        requestAnimationFrame(stepTrueSeparation);
+      }
+      requestAnimationFrame(stepTrueSeparation);
+    })();
+
 
 
      </script>
