@@ -7278,79 +7278,16 @@
     // -------------------------------------------------------------------------
     // 【観戦演出（2/2）：シンプル車両固定追従カメラ（全体 ⇔ #1〜#6指定追従）】 ここまで
     // -------------------------------------------------------------------------
-         // -------------------------------------------------------------------------
-    // 【上部エリア（ヘッダー）のボタンはみ出し・ズレ完全修正CSS】 ここから
+       // -------------------------------------------------------------------------
+    // 【反撃ブースト強化 ＆ 統合クリーンUIコントローラー（競合完全解消版）】 ここから
     // -------------------------------------------------------------------------
-    (function fixHeaderButtonOverflow() {
-      const styleId = 'custom-header-overflow-fix';
-      if (document.getElementById(styleId)) return;
-
-      const st = document.createElement('style');
-      st.id = styleId;
-      st.textContent = `
-        /* ヘッダー全体をコンテンツ量に合わせて柔軟に広げ、はみ出しを完全防止 */
-        header {
-          position: relative !important;
-          z-index: 45 !important;
-          height: auto !important;
-          min-height: 48px !important;
-          max-height: none !important;
-          overflow: visible !important;
-          display: flex !important;
-          flex-wrap: wrap !important;
-          align-items: center !important;
-          justify-content: space-between !important;
-          gap: 6px 10px !important;
-          padding: 6px 12px !important;
-        }
-        /* ヘッダー内のボタングループも画面幅に合わせて自然に折り返す */
-        header > div {
-          display: flex !important;
-          flex-wrap: wrap !important;
-          align-items: center !important;
-          gap: 5px !important;
-          max-width: 100% !important;
-        }
-        /* 各ボタンの縦ズレ（ベースラインズレ）をなくし、サイズを均一に整列 */
-        header button {
-          display: inline-flex !important;
-          align-items: center !important;
-          justify-content: center !important;
-          height: 28px !important;
-          line-height: 1 !important;
-          white-space: nowrap !important;
-          vertical-align: middle !important;
-          margin: 0 !important;
-        }
-        /* タイトルロゴ部分は縮みすぎないよう保護 */
-        header h1 {
-          white-space: nowrap !important;
-          flex-shrink: 0 !important;
-        }
-      `;
-      document.head.appendChild(st);
-
-      // ヘッダーの高さが2段になった場合でも、右サイドバーの上端がヘッダーに被らないよう自動追従
-      const header = document.querySelector('header');
-      const sidebar = document.getElementById('sidebar');
-      if (header && sidebar && typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(() => {
-          const h = header.offsetHeight || 50;
-          sidebar.style.setProperty('top', `${h}px`, 'important');
-        });
-        ro.observe(header);
-      }
-    })();
-    // -------------------------------------------------------------------------
-    // 【上部エリア（ヘッダー）のボタンはみ出し・ズレ完全修正CSS】 ここまで
-    // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【反撃ブースト（水色オーラ）の体感パワー強化・速度キャップ突破パッチ】 ここから
-    // -------------------------------------------------------------------------
-    (function boostComebackPowerOverride() {
+    (function initCleanMasterSystem() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      let lastBoostStepTime = performance.now();
+      // =====================================================================
+      // 1. 反撃ブースト（水色オーラ）の体感パワー強化
+      // =====================================================================
+      let lastBoostTime = performance.now();
       const _prevRestore = ctx.restore.bind(ctx);
       let isBoostingNow = false;
 
@@ -7359,9 +7296,9 @@
         if (isBoostingNow || !state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) return;
 
         const now = performance.now();
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastBoostStepTime) / 1000));
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastBoostTime) / 1000));
         if (Math.sign(0.008 - dt) === 1) return;
-        lastBoostStepTime = now;
+        lastBoostTime = now;
 
         const boostPct = Math.max(0, safeNum(state.comebackBoostPct, 15));
         if (boostPct === 0) return;
@@ -7374,17 +7311,14 @@
           if (!car || Math.sign(safeNum(car.comebackBoostTimer, 0)) !== 1) return;
           if (!Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle) || !Number.isFinite(car.speed)) return;
 
-          // ブレーキゾーン等のフルブレーキング中でなければ、他の速度上限を突き抜けてブースト加速！
           if (!car.isBrakingNow && Math.sign(car.speed - 35) === 1) {
             const isMain = (car.id === 1 || car.isMain === true);
             const baseMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
             const trueBoostTop = maxSpd * baseMult * (1.0 + bonusRatio * 1.35);
 
-            // 1. 速度数値そのものをブースト上限まで一気に引き上げ
             car.throttle = 1.0;
             car.speed = Math.min(trueBoostTop, car.speed + (maxSpd * bonusRatio * 2.2) * dt);
 
-            // 2. 他の速度リミッターに頭打ちされても確実に前に出るよう、座標移動にもブースト分を直接加算
             const extraAdvance = car.speed * (bonusRatio * 0.85) * dt;
             if (Number.isFinite(extraAdvance)) {
               car.x += Math.cos(car.angle) * extraAdvance;
@@ -7392,7 +7326,6 @@
             }
           }
 
-          // 3. コーナリング中の旋回グリップ（曲がりやすさ）もブースト％に応じてダイレクト強化
           const steer = safeNum(car.steer, 0);
           if (Math.sign(Math.abs(steer) - 0.04) === 1) {
             car.angle += steer * (bonusRatio * 1.15) * dt;
@@ -7401,16 +7334,11 @@
 
         isBoostingNow = false;
       };
-    })();
-    // -------------------------------------------------------------------------
-    // 【反撃ブースト（水色オーラ）の体感パワー強化・速度キャップ突破パッチ】 ここまで
-    // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【上部バー1行スリム化 ＆ 「?」ヘルプ維持 ＆ 点灯式ボタン化】 ここから
-    // -------------------------------------------------------------------------
-    (function cleanHeaderKeepHelpButtons() {
-      // 1. スタイル定義：上部バーを1行(44px)に固定し、操作ガイドのみ非表示（「?」ヘルプは残す）
-      const styleId = 'custom-clean-slim-header-style';
+
+      // =====================================================================
+      // 2. 統合UIスタイル（CSSクラス制御で他ボタン押下時の勝手な再表示を根絶）
+      // =====================================================================
+      const styleId = 'master-clean-ui-style';
       let st = document.getElementById(styleId);
       if (!st) {
         st = document.createElement('style');
@@ -7428,54 +7356,57 @@
           padding: 0 10px !important;
           gap: 6px !important;
         }
-        header::-webkit-scrollbar {
-          height: 2px;
-        }
-        header > div {
-          flex-wrap: nowrap !important;
-          gap: 4px !important;
-        }
+        header::-webkit-scrollbar { height: 2px; }
+        header > div { flex-wrap: nowrap !important; gap: 4px !important; }
         header button {
           height: 26px !important;
           padding-top: 0 !important;
           padding-bottom: 0 !important;
           font-size: 11px !important;
+          white-space: nowrap !important;
         }
-        #sidebar {
-          top: 44px !important;
+        #sidebar { top: 44px !important; }
+        #live-timing-tower {
+          bottom: auto !important;
+          top: 295px !important;
+          left: 12px !important;
         }
-        /* 画面内の操作ガイド・ショートカット表示のみ非表示（「?」ヘルプは表示） */
+        /* 不要な操作ガイドのみ非表示（「?」ヘルプは残す） */
         #hud-design-hint,
         #badge-shortcut {
           display: none !important;
         }
+        /* 「設定パネル」OFF時は右サイドバーだけを確実に非表示 */
+        body.ui-hide-sidebar #sidebar {
+          display: none !important;
+        }
+        /* 「コースのみ」ON時は全パネル・テレメトリ・順位表を一括非表示 */
+        body.ui-course-only #sidebar,
+        body.ui-course-only #hud-telemetry-wrapper,
+        body.ui-course-only #live-timing-tower {
+          display: none !important;
+        }
       `;
 
-      // 2. 不要な要素（左上のタイトルロゴ・保存読込ボタン・ガイドボタン・操作ヒント）のみを削除
-      function removeUnwantedItemsKeepHelp() {
+      // 3. 不要なヘッダー要素（タイトル・保存読込・ヒントボタン）の整理
+      function cleanTopBarElements() {
         const header = document.querySelector('header');
-        if (header) {
-          const h1 = header.querySelector('h1');
-          if (h1) {
-            const titleWrap = h1.parentElement;
-            if (titleWrap && titleWrap !== header && !titleWrap.querySelector('button')) {
-              titleWrap.remove();
-            } else {
-              h1.remove();
-            }
-          }
+        if (!header) return;
 
-          header.querySelectorAll('button').forEach(btn => {
-            const txt = (btn.textContent || '').trim();
-            const isSaveOrLoad = (txt.includes('保存') || txt.includes('読込')) && !txt.includes('初期化');
-            const isGuideBtn = txt.startsWith('ガイド:');
-            if (isSaveOrLoad || isGuideBtn) {
-              btn.remove();
-            }
-          });
+        const h1 = header.querySelector('h1');
+        if (h1) {
+          const wrap = h1.parentElement;
+          if (wrap && wrap !== header && !wrap.querySelector('button')) wrap.remove();
+          else h1.remove();
         }
 
-        // 画面下部の操作ガイド文字枠のみ削除
+        header.querySelectorAll('button').forEach(btn => {
+          const txt = (btn.textContent || '').trim();
+          const isSaveLoad = (txt.includes('保存') || txt.includes('読込')) && !txt.includes('初期化');
+          const isHintOrGuide = txt.includes('ヒント') || txt.startsWith('ガイド');
+          if (isSaveLoad || isHintOrGuide) btn.remove();
+        });
+
         document.querySelectorAll('div').forEach(div => {
           if (div.closest('#sidebar') || div.closest('header')) return;
           const txt = div.textContent || '';
@@ -7485,258 +7416,109 @@
         });
       }
 
-      // 3. 「ライン編集」と「コースのみ」の :ON / :OFF 表記をなくし、ボタンの点灯で状態表示
-      function bindLitToggleStyle(btnId, labelText, litClassName, unlitClassName) {
-        const btn = document.getElementById(btnId);
-        if (!btn || btn.dataset.litBound === 'true') return;
-        btn.dataset.litBound = 'true';
-
-        const applyVisual = () => {
-          const curTxt = btn.textContent || '';
-          let isLit = curTxt.includes(':ON');
-          if (!curTxt.includes(':ON') && !curTxt.includes(':OFF')) {
-            if (btnId === 'btn-edit-racingline') isLit = Boolean(state.editRacingLineMode);
-            if (btnId === 'btn-course-only-view') isLit = btn.dataset.isLit === 'true';
-          } else {
-            btn.dataset.isLit = isLit ? 'true' : 'false';
-          }
-
-          if (btn.textContent !== labelText) {
-            btn.textContent = labelText;
-          }
-          btn.className = isLit ? litClassName : unlitClassName;
-        };
-
-        applyVisual();
-        }
-        
-      const syncAll = () => {
-        removeUnwantedItemsKeepHelp();
-        if (typeof bindHelpButtons === 'function') bindHelpButtons();
-        bindLitToggleStyle(
-          'btn-edit-racingline',
-          'ライン編集',
-          'px-2.5 rounded-md bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/40 ring-2 ring-cyan-300 transition',
-          'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition'
-        );
-        bindLitToggleStyle(
-          'btn-course-only-view',
-          'コースのみ',
-          'px-2.5 rounded-md bg-indigo-500 text-white font-bold shadow-md shadow-indigo-500/40 ring-2 ring-indigo-300 transition border border-indigo-300',
-          'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700'
-        );
+      // 4. 点灯式ボタン（「ライン編集」「設定パネル」「コースのみ」）の単一管理
+      const uiState = {
+        courseOnly: false,
+        rightPanel: true
       };
 
-      syncAll();
-      setTimeout(syncAll, 250);
-      setTimeout(syncAll, 700);
-      document.addEventListener('click', () => setTimeout(syncAll, 20));
-    })();
-    // -------------------------------------------------------------------------
-    // 【上部バー1行スリム化 ＆ 「?」ヘルプ維持 ＆ 点灯式ボタン化】 ここまで
-    // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【上部「ヒント」ボタン完全削除 ＆ 「ライン編集」点灯式ボタン強制同期】 ここから
-    // -------------------------------------------------------------------------
-    (function fixHintButtonAndLineEditLit() {
-      const syncHeaderFix = () => {
-        const header = document.querySelector('header');
-        if (!header) return;
-
-        header.querySelectorAll('button').forEach(btn => {
-          const txt = (btn.textContent || '').trim();
-
-          // 1. 上部バーの「ヒント」ボタンを削除（項目の「?」ボタンは残す）
-          if (txt.includes('ヒント') || txt.startsWith('ガイド')) {
-            btn.remove();
-            return;
-          }
-
-          // 2. 「ライン編集」ボタンから :ON / :OFF を消して点灯式デザインに統一
-          if (txt.startsWith('ライン編集')) {
-            const isOn = Boolean(state.editRacingLineMode);
-            if (btn.textContent !== 'ライン編集') {
-              btn.textContent = 'ライン編集';
-            }
-            btn.className = isOn
-              ? 'px-2.5 rounded-md bg-cyan-400 text-slate-950 font-bold shadow-md shadow-cyan-400/50 ring-2 ring-cyan-200 transition'
-              : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition';
-          }
-        });
-      };
-
-      syncHeaderFix();
-      setTimeout(syncHeaderFix, 150);
-      setTimeout(syncHeaderFix, 500);
-      setTimeout(syncHeaderFix, 1000);
-      document.addEventListener('click', () => setTimeout(syncHeaderFix, 15));
-    })();
-    // -------------------------------------------------------------------------
-    // 【上部「ヒント」ボタン完全削除 ＆ 「ライン編集」点灯式ボタン強制同期】 ここまで
-    // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【「コースのみ」ボタンの無限ループ（フリーズ）完全解消パッチ】 ここから
-    // -------------------------------------------------------------------------
-    (function fixCourseOnlyFreeze() {
-      const oldBtn = document.getElementById('btn-course-only-view');
-      if (!oldBtn || !oldBtn.parentElement) return;
-
-      // 1. 無限ループの原因になっていた古い MutationObserver 付きボタンを新品に置き換えて監視を完全解除
-      const cleanBtn = document.createElement('button');
-      cleanBtn.id = 'btn-course-only-view';
-      cleanBtn.textContent = 'コースのみ';
-      cleanBtn.title = '設定パネルやHUD表示を隠してコースとマシンだけを表示します（Escキーで解除）';
-      cleanBtn.className = 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
-
-      oldBtn.replaceWith(cleanBtn);
-
-      let isCourseOnlyActive = false;
-
-      function applyCleanView(active) {
-        isCourseOnlyActive = active;
-
-        const sidebar = document.getElementById('sidebar');
-        const hudWrap = document.getElementById('hud-telemetry-wrapper');
-        const tower = document.getElementById('live-timing-tower');
-
-        const toggleTarget = (el, hide) => {
-          if (!el) return;
-          if (hide) {
-            el.style.setProperty('display', 'none', 'important');
-          } else {
-            el.style.removeProperty('display');
-          }
-        };
-
-        toggleTarget(sidebar, active);
-        toggleTarget(hudWrap, active);
-        toggleTarget(tower, active);
-
-        // ボタン自身の点灯デザインを更新（Observerは使わないので無限ループゼロ）
-        if (active) {
-          cleanBtn.className = 'px-2.5 rounded-md bg-indigo-500 text-white font-bold shadow-md shadow-indigo-500/40 ring-2 ring-indigo-300 transition border border-indigo-300';
-        } else {
-          cleanBtn.className = 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+      function refreshAllButtonLights() {
+        // ライン編集ボタンの点灯同期
+        const btnLine = document.getElementById('btn-edit-racingline');
+        if (btnLine) {
+          const isLineOn = Boolean(state.editRacingLineMode);
+          if (btnLine.textContent !== 'ライン編集') btnLine.textContent = 'ライン編集';
+          btnLine.className = isLineOn
+            ? 'px-2.5 rounded-md bg-cyan-400 text-slate-950 font-bold shadow-md shadow-cyan-400/50 ring-2 ring-cyan-200 transition'
+            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition';
         }
+
+        // 設定パネルボタンの点灯同期
+        const btnRight = document.getElementById('btn-toggle-right-win');
+        if (btnRight) {
+          const isLit = uiState.rightPanel && !uiState.courseOnly;
+          btnRight.className = isLit
+            ? 'px-2.5 rounded-md bg-sky-400 text-slate-950 font-bold shadow-md shadow-sky-400/50 ring-2 ring-sky-200 transition'
+            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+        }
+
+        // コースのみボタンの点灯同期
+        const btnClean = document.getElementById('btn-course-only-view');
+        if (btnClean) {
+          btnClean.className = uiState.courseOnly
+            ? 'px-2.5 rounded-md bg-indigo-500 text-white font-bold shadow-md shadow-indigo-500/50 ring-2 ring-indigo-300 transition border border-indigo-300'
+            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+        }
+
+        // bodyのCSSクラスで表示状態をロック（他のボタンが押されても絶対に変わらない）
+        document.body.classList.toggle('ui-course-only', uiState.courseOnly);
+        document.body.classList.toggle('ui-hide-sidebar', !uiState.rightPanel);
       }
 
-      cleanBtn.onclick = (e) => {
-        e.stopPropagation();
-        applyCleanView(!isCourseOnlyActive);
-      };
+      function setupCleanToggleButtons() {
+        cleanTopBarElements();
+
+        // 過去の残留インライン display:none を解除してCSSクラス制御へ一本化
+        ['sidebar', 'hud-telemetry-wrapper', 'live-timing-tower'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.style.removeProperty('display');
+        });
+
+        // 「コースのみ」ボタンをクリーンな新規ボタンに置き換え
+        const oldClean = document.getElementById('btn-course-only-view');
+        if (oldClean && oldClean.parentElement) {
+          const newClean = document.createElement('button');
+          newClean.id = 'btn-course-only-view';
+          newClean.textContent = 'コースのみ';
+          newClean.title = 'すべてのパネルやHUDを隠してコースだけを表示します（Escキーで解除）';
+          oldClean.replaceWith(newClean);
+
+          newClean.onclick = (e) => {
+            e.stopPropagation();
+            uiState.courseOnly = !uiState.courseOnly;
+            refreshAllButtonLights();
+          };
+
+          // 「設定パネル」ボタンをすぐ隣に設置
+          let btnRight = document.getElementById('btn-toggle-right-win');
+          if (!btnRight) {
+            btnRight = document.createElement('button');
+            btnRight.id = 'btn-toggle-right-win';
+            btnRight.textContent = '設定パネル';
+            btnRight.title = '右ウィンドウ（設定パネル）の表示／非表示を切り替えます';
+            newClean.parentElement.insertBefore(btnRight, newClean);
+          }
+          btnRight.onclick = (e) => {
+            e.stopPropagation();
+            if (uiState.courseOnly) {
+              uiState.courseOnly = false;
+              uiState.rightPanel = true;
+            } else {
+              uiState.rightPanel = !uiState.rightPanel;
+            }
+            refreshAllButtonLights();
+          };
+        }
+
+        if (typeof bindHelpButtons === 'function') bindHelpButtons();
+        refreshAllButtonLights();
+      }
+
+      setTimeout(setupCleanToggleButtons, 150);
+      setTimeout(refreshAllButtonLights, 500);
+
+      // 他のボタン（再生・モード切替など）が押されても、点灯状態とCSSクラスを維持
+      document.addEventListener('click', () => setTimeout(refreshAllButtonLights, 10));
 
       window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && isCourseOnlyActive) {
-          applyCleanView(false);
+        if (e.key === 'Escape' && uiState.courseOnly) {
+          uiState.courseOnly = false;
+          refreshAllButtonLights();
         }
       });
     })();
     // -------------------------------------------------------------------------
-    // 【「コースのみ」ボタンの無限ループ（フリーズ）完全解消パッチ】 ここまで
-    // -------------------------------------------------------------------------
-
-    // -------------------------------------------------------------------------
-    // 【右ウィンドウ（設定パネル）単体ON/OFF切替ボタン】 ここから
-    // -------------------------------------------------------------------------
-    (function addRightWindowToggleButton() {
-      const btnClean = document.getElementById('btn-course-only-view');
-      const wrap = btnClean && btnClean.parentElement ? btnClean.parentElement : null;
-      if (!wrap || document.getElementById('btn-toggle-right-win')) return;
-
-      const bRightWin = document.createElement('button');
-      bRightWin.id = 'btn-toggle-right-win';
-      bRightWin.textContent = '設定パネル';
-      bRightWin.title = '右ウィンドウ（設定サイドバー）の表示／非表示を切り替えます';
-
-      let isRightWinVisible = true;
-
-      function updateRightWinState(show) {
-        isRightWinVisible = show;
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) {
-          if (show) {
-            sidebar.style.removeProperty('display');
-          } else {
-            sidebar.style.setProperty('display', 'none', 'important');
-          }
-        }
-
-        // 点灯式デザイン（表示中は点灯、非表示中は消灯）
-        bRightWin.className = show
-          ? 'px-2.5 rounded-md bg-sky-500 text-slate-950 font-bold shadow-md shadow-sky-500/40 ring-2 ring-sky-200 transition'
-          : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
-      }
-
-      bRightWin.onclick = (e) => {
-        e.stopPropagation();
-        updateRightWinState(!isRightWinVisible);
-      };
-
-      // 「コースのみ」ボタンのすぐ隣に配置し、初期状態は点灯（表示中）にする
-      wrap.insertBefore(bRightWin, btnClean);
-      updateRightWinState(true);
-
-      // 「コースのみ」が解除された時も設定パネルの点灯状態を同期
-      btnClean.addEventListener('click', () => {
-        setTimeout(() => {
-          const sidebar = document.getElementById('sidebar');
-          const currentlyVisible = sidebar && sidebar.style.display !== 'none';
-          isRightWinVisible = Boolean(currentlyVisible);
-          bRightWin.className = isRightWinVisible
-            ? 'px-2.5 rounded-md bg-sky-500 text-slate-950 font-bold shadow-md shadow-sky-500/40 ring-2 ring-sky-200 transition'
-            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
-        }, 20);
-      });
-    })();
-    // -------------------------------------------------------------------------
-    // 【右ウィンドウ（設定パネル）単体ON/OFF切替ボタン】 ここまで
-    // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【パネル非表示ロック（他ボタン押下時の勝手な再表示を完全防止）】 ここから
-    // -------------------------------------------------------------------------
-    (function lockPanelVisibilityStates() {
-      const btnClean = document.getElementById('btn-course-only-view');
-      const btnRight = document.getElementById('btn-toggle-right-win');
-      const sidebar = document.getElementById('sidebar');
-      const hudWrap = document.getElementById('hud-telemetry-wrapper');
-      const tower = document.getElementById('live-timing-tower');
-
-      let lockCourseOnly = false;
-      let lockRightHidden = false;
-
-      // 現在のボタン点灯状態から「本来隠すべき状態」を同期して強制維持する
-      function enforceLockedVisibility() {
-        if (btnClean) {
-          lockCourseOnly = btnClean.className.includes('bg-indigo-500');
-        }
-        if (btnRight) {
-          lockRightHidden = !btnRight.className.includes('bg-sky-500');
-        }
-
-        if (lockCourseOnly) {
-          if (sidebar && sidebar.style.display !== 'none') sidebar.style.setProperty('display', 'none', 'important');
-          if (hudWrap && hudWrap.style.display !== 'none') hudWrap.style.setProperty('display', 'none', 'important');
-          if (tower && tower.style.display !== 'none') tower.style.setProperty('display', 'none', 'important');
-        } else {
-          if (lockRightHidden) {
-            if (sidebar && sidebar.style.display !== 'none') sidebar.style.setProperty('display', 'none', 'important');
-          }
-        }
-      }
-
-      // 他のどのボタンをクリックした直後でも、非表示ロックを最優先で再適用する
-      document.addEventListener('click', () => {
-        enforceLockedVisibility();
-        setTimeout(enforceLockedVisibility, 10);
-        setTimeout(enforceLockedVisibility, 40);
-        setTimeout(enforceLockedVisibility, 120);
-      }, true);
-
-      // 定期タイマー（LIVE TIMINGの150ms更新など）による勝手な再表示もブロック
-      setInterval(enforceLockedVisibility, 80);
-    })();
-    // -------------------------------------------------------------------------
-    // 【パネル非表示ロック（他ボタン押下時の勝手な再表示を完全防止）】 ここまで
+    // 【反撃ブースト強化 ＆ 統合クリーンUIコントローラー（競合完全解消版）】 ここまで
     // -------------------------------------------------------------------------
 
   </script>
