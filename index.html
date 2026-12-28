@@ -7576,6 +7576,67 @@
     // -------------------------------------------------------------------------
     // 【上部「ヒント」ボタン完全削除 ＆ 「ライン編集」点灯式ボタン強制同期】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【「コースのみ」ボタンの無限ループ（フリーズ）完全解消パッチ】 ここから
+    // -------------------------------------------------------------------------
+    (function fixCourseOnlyFreeze() {
+      const oldBtn = document.getElementById('btn-course-only-view');
+      if (!oldBtn || !oldBtn.parentElement) return;
+
+      // 1. 無限ループの原因になっていた古い MutationObserver 付きボタンを新品に置き換えて監視を完全解除
+      const cleanBtn = document.createElement('button');
+      cleanBtn.id = 'btn-course-only-view';
+      cleanBtn.textContent = 'コースのみ';
+      cleanBtn.title = '設定パネルやHUD表示を隠してコースとマシンだけを表示します（Escキーで解除）';
+      cleanBtn.className = 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+
+      oldBtn.replaceWith(cleanBtn);
+
+      let isCourseOnlyActive = false;
+
+      function applyCleanView(active) {
+        isCourseOnlyActive = active;
+
+        const sidebar = document.getElementById('sidebar');
+        const hudWrap = document.getElementById('hud-telemetry-wrapper');
+        const tower = document.getElementById('live-timing-tower');
+
+        const toggleTarget = (el, hide) => {
+          if (!el) return;
+          if (hide) {
+            el.style.setProperty('display', 'none', 'important');
+          } else {
+            el.style.removeProperty('display');
+          }
+        };
+
+        toggleTarget(sidebar, active);
+        toggleTarget(hudWrap, active);
+        toggleTarget(tower, active);
+
+        // ボタン自身の点灯デザインを更新（Observerは使わないので無限ループゼロ）
+        if (active) {
+          cleanBtn.className = 'px-2.5 rounded-md bg-indigo-500 text-white font-bold shadow-md shadow-indigo-500/40 ring-2 ring-indigo-300 transition border border-indigo-300';
+        } else {
+          cleanBtn.className = 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+        }
+      }
+
+      cleanBtn.onclick = (e) => {
+        e.stopPropagation();
+        applyCleanView(!isCourseOnlyActive);
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isCourseOnlyActive) {
+          applyCleanView(false);
+        }
+      });
+    })();
+    // -------------------------------------------------------------------------
+    // 【「コースのみ」ボタンの無限ループ（フリーズ）完全解消パッチ】 ここまで
+    // -------------------------------------------------------------------------
+
 
   </script>
 </body>
