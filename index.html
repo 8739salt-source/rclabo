@@ -7605,6 +7605,61 @@
     // -------------------------------------------------------------------------
     // 【LIVE TIMING（ライブ順位表）の「×閉じる」ボタン化 ＆ 上部「順位表」切替ボタン】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【「ライン編集」の :ON / :OFF 文字復活を完全ブロック ＆ 点灯式固定パッチ】 ここから
+    // -------------------------------------------------------------------------
+    (function lockLineEditLitButton() {
+      const LIT_CLS = 'px-2.5 rounded-md bg-cyan-400 text-slate-950 font-bold shadow-md shadow-cyan-400/50 ring-2 ring-cyan-200 transition';
+      const UNLIT_CLS = 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition';
+
+      function bindHardLock(btn) {
+        if (!btn || btn.dataset.hardLockedText === 'true') return;
+        btn.dataset.hardLockedText = 'true';
+
+        const protoDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+        const syncStyle = () => {
+          const isOn = Boolean(state.editRacingLineMode);
+          btn.className = isOn ? LIT_CLS : UNLIT_CLS;
+        };
+
+        // 古いコードが 'ライン編集:ON' 等を書き込もうとしても常に 'ライン編集' に固定して点灯だけ同期
+        Object.defineProperty(btn, 'textContent', {
+          get() {
+            return protoDesc.get.call(this);
+          },
+          set() {
+            protoDesc.set.call(this, 'ライン編集');
+            syncStyle();
+          },
+          configurable: true
+        });
+
+        protoDesc.set.call(btn, 'ライン編集');
+        syncStyle();
+      }
+
+      const applyLock = () => {
+        const btnById = document.getElementById('btn-edit-racingline');
+        if (btnById) bindHardLock(btnById);
+
+        const header = document.querySelector('header');
+        if (header) {
+          header.querySelectorAll('button').forEach(b => {
+            if ((b.textContent || '').trim().startsWith('ライン編集')) {
+              bindHardLock(b);
+            }
+          });
+        }
+      };
+
+      applyLock();
+      setTimeout(applyLock, 200);
+      setTimeout(applyLock, 600);
+      document.addEventListener('click', () => setTimeout(applyLock, 15));
+    })();
+    // -------------------------------------------------------------------------
+    // 【「ライン編集」の :ON / :OFF 文字復活を完全ブロック ＆ 点灯式固定パッチ】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
