@@ -7520,6 +7520,91 @@
     // -------------------------------------------------------------------------
     // 【反撃ブースト強化 ＆ 統合クリーンUIコントローラー（競合完全解消版）】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【LIVE TIMING（ライブ順位表）の「×閉じる」ボタン化 ＆ 上部「順位表」切替ボタン】 ここから
+    // -------------------------------------------------------------------------
+    (function makeLiveTimingClosable() {
+      // 1. CSSクラスで確実に非表示をロックするスタイルを追加
+      const styleId = 'live-timing-close-style';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          body.ui-hide-live-timing #live-timing-tower {
+            display: none !important;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      let isLiveVisible = true;
+
+      function syncLiveTimingUI() {
+        document.body.classList.toggle('ui-hide-live-timing', !isLiveVisible);
+
+        const btnLive = document.getElementById('btn-toggle-live-timing');
+        const isCourseOnly = document.body.classList.contains('ui-course-only');
+        if (btnLive) {
+          const isLit = isLiveVisible && !isCourseOnly;
+          btnLive.className = isLit
+            ? 'px-2.5 rounded-md bg-emerald-400 text-slate-950 font-bold shadow-md shadow-emerald-400/50 ring-2 ring-emerald-200 transition'
+            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+        }
+      }
+
+      function setupCloseAndHeaderToggle() {
+        const tower = document.getElementById('live-timing-tower');
+        if (tower && tower.dataset.closableBound !== 'true') {
+          tower.dataset.closableBound = 'true';
+
+          // 「最小化」ボタンを「×（閉じる）」ボタンに差し替え
+          const oldMinBtn = tower.querySelector('button');
+          if (oldMinBtn) {
+            const closeBtn = document.createElement('button');
+            closeBtn.textContent = '×';
+            closeBtn.title = 'ライブ順位表を閉じます（上部の「順位表」ボタンで再表示）';
+            closeBtn.className = 'text-xs font-bold text-slate-400 hover:text-white px-1.5 py-0.2 rounded hover:bg-rose-600/80 transition leading-none';
+            closeBtn.onclick = (e) => {
+              e.stopPropagation();
+              isLiveVisible = false;
+              syncLiveTimingUI();
+            };
+            oldMinBtn.replaceWith(closeBtn);
+          }
+        }
+
+        // 上部バーの「設定パネル」ボタンの隣に「順位表」点灯ボタンを追加
+        const btnRight = document.getElementById('btn-toggle-right-win');
+        const wrap = btnRight && btnRight.parentElement ? btnRight.parentElement : null;
+        if (wrap && !document.getElementById('btn-toggle-live-timing')) {
+          const btnLive = document.createElement('button');
+          btnLive.id = 'btn-toggle-live-timing';
+          btnLive.textContent = '順位表';
+          btnLive.title = 'ライブ順位表（LIVE TIMING）の表示／非表示を切り替えます';
+          btnLive.onclick = (e) => {
+            e.stopPropagation();
+            if (document.body.classList.contains('ui-course-only')) {
+              const btnClean = document.getElementById('btn-course-only-view');
+              if (btnClean) btnClean.click();
+              isLiveVisible = true;
+            } else {
+              isLiveVisible = !isLiveVisible;
+            }
+            syncLiveTimingUI();
+          };
+          wrap.insertBefore(btnLive, btnRight);
+        }
+
+        syncLiveTimingUI();
+      }
+
+      setTimeout(setupCloseAndHeaderToggle, 200);
+      setTimeout(setupCloseAndHeaderToggle, 600);
+      document.addEventListener('click', () => setTimeout(syncLiveTimingUI, 15));
+    })();
+    // -------------------------------------------------------------------------
+    // 【LIVE TIMING（ライブ順位表）の「×閉じる」ボタン化 ＆ 上部「順位表」切替ボタン】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
