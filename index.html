@@ -7405,6 +7405,138 @@
     // -------------------------------------------------------------------------
     // 【反撃ブースト（水色オーラ）の体感パワー強化・速度キャップ突破パッチ】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【上部バー1行スリム化 ＆ 「?」ヘルプ維持 ＆ 点灯式ボタン化】 ここから
+    // -------------------------------------------------------------------------
+    (function cleanHeaderKeepHelpButtons() {
+      // 1. スタイル定義：上部バーを1行(44px)に固定し、操作ガイドのみ非表示（「?」ヘルプは残す）
+      const styleId = 'custom-clean-slim-header-style';
+      let st = document.getElementById(styleId);
+      if (!st) {
+        st = document.createElement('style');
+        st.id = styleId;
+        document.head.appendChild(st);
+      }
+      st.textContent = `
+        header {
+          height: 44px !important;
+          min-height: 44px !important;
+          max-height: 44px !important;
+          flex-wrap: nowrap !important;
+          overflow-x: auto !important;
+          overflow-y: hidden !important;
+          padding: 0 10px !important;
+          gap: 6px !important;
+        }
+        header::-webkit-scrollbar {
+          height: 2px;
+        }
+        header > div {
+          flex-wrap: nowrap !important;
+          gap: 4px !important;
+        }
+        header button {
+          height: 26px !important;
+          padding-top: 0 !important;
+          padding-bottom: 0 !important;
+          font-size: 11px !important;
+        }
+        #sidebar {
+          top: 44px !important;
+        }
+        /* 画面内の操作ガイド・ショートカット表示のみ非表示（「?」ヘルプは表示） */
+        #hud-design-hint,
+        #badge-shortcut {
+          display: none !important;
+        }
+      `;
+
+      // 2. 不要な要素（左上のタイトルロゴ・保存読込ボタン・ガイドボタン・操作ヒント）のみを削除
+      function removeUnwantedItemsKeepHelp() {
+        const header = document.querySelector('header');
+        if (header) {
+          const h1 = header.querySelector('h1');
+          if (h1) {
+            const titleWrap = h1.parentElement;
+            if (titleWrap && titleWrap !== header && !titleWrap.querySelector('button')) {
+              titleWrap.remove();
+            } else {
+              h1.remove();
+            }
+          }
+
+          header.querySelectorAll('button').forEach(btn => {
+            const txt = (btn.textContent || '').trim();
+            const isSaveOrLoad = (txt.includes('保存') || txt.includes('読込')) && !txt.includes('初期化');
+            const isGuideBtn = txt.startsWith('ガイド:');
+            if (isSaveOrLoad || isGuideBtn) {
+              btn.remove();
+            }
+          });
+        }
+
+        // 画面下部の操作ガイド文字枠のみ削除
+        document.querySelectorAll('div').forEach(div => {
+          if (div.closest('#sidebar') || div.closest('header')) return;
+          const txt = div.textContent || '';
+          if ((txt.includes('移動：ドラッグ') || txt.includes('挿入：')) && div.children.length !== 0) {
+            div.remove();
+          }
+        });
+      }
+
+      // 3. 「ライン編集」と「コースのみ」の :ON / :OFF 表記をなくし、ボタンの点灯で状態表示
+      function bindLitToggleStyle(btnId, labelText, litClassName, unlitClassName) {
+        const btn = document.getElementById(btnId);
+        if (!btn || btn.dataset.litBound === 'true') return;
+        btn.dataset.litBound = 'true';
+
+        const applyVisual = () => {
+          const curTxt = btn.textContent || '';
+          let isLit = curTxt.includes(':ON');
+          if (!curTxt.includes(':ON') && !curTxt.includes(':OFF')) {
+            if (btnId === 'btn-edit-racingline') isLit = Boolean(state.editRacingLineMode);
+            if (btnId === 'btn-course-only-view') isLit = btn.dataset.isLit === 'true';
+          } else {
+            btn.dataset.isLit = isLit ? 'true' : 'false';
+          }
+
+          if (btn.textContent !== labelText) {
+            btn.textContent = labelText;
+          }
+          btn.className = isLit ? litClassName : unlitClassName;
+        };
+
+        applyVisual();
+        const obs = new MutationObserver(() => applyVisual());
+        obs.observe(btn, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      }
+
+      const syncAll = () => {
+        removeUnwantedItemsKeepHelp();
+        if (typeof bindHelpButtons === 'function') bindHelpButtons();
+        bindLitToggleStyle(
+          'btn-edit-racingline',
+          'ライン編集',
+          'px-2.5 rounded-md bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/40 ring-2 ring-cyan-300 transition',
+          'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition'
+        );
+        bindLitToggleStyle(
+          'btn-course-only-view',
+          'コースのみ',
+          'px-2.5 rounded-md bg-indigo-500 text-white font-bold shadow-md shadow-indigo-500/40 ring-2 ring-indigo-300 transition border border-indigo-300',
+          'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700'
+        );
+      };
+
+      syncAll();
+      setTimeout(syncAll, 250);
+      setTimeout(syncAll, 700);
+      document.addEventListener('click', () => setTimeout(syncAll, 20));
+    })();
+    // -------------------------------------------------------------------------
+    // 【上部バー1行スリム化 ＆ 「?」ヘルプ維持 ＆ 点灯式ボタン化】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
