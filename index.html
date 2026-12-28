@@ -7537,6 +7537,45 @@
     // -------------------------------------------------------------------------
     // 【上部バー1行スリム化 ＆ 「?」ヘルプ維持 ＆ 点灯式ボタン化】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【上部「ヒント」ボタン完全削除 ＆ 「ライン編集」点灯式ボタン強制同期】 ここから
+    // -------------------------------------------------------------------------
+    (function fixHintButtonAndLineEditLit() {
+      const syncHeaderFix = () => {
+        const header = document.querySelector('header');
+        if (!header) return;
+
+        header.querySelectorAll('button').forEach(btn => {
+          const txt = (btn.textContent || '').trim();
+
+          // 1. 上部バーの「ヒント」ボタンを削除（項目の「?」ボタンは残す）
+          if (txt.includes('ヒント') || txt.startsWith('ガイド')) {
+            btn.remove();
+            return;
+          }
+
+          // 2. 「ライン編集」ボタンから :ON / :OFF を消して点灯式デザインに統一
+          if (txt.startsWith('ライン編集')) {
+            const isOn = Boolean(state.editRacingLineMode);
+            if (btn.textContent !== 'ライン編集') {
+              btn.textContent = 'ライン編集';
+            }
+            btn.className = isOn
+              ? 'px-2.5 rounded-md bg-cyan-400 text-slate-950 font-bold shadow-md shadow-cyan-400/50 ring-2 ring-cyan-200 transition'
+              : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition';
+          }
+        });
+      };
+
+      syncHeaderFix();
+      setTimeout(syncHeaderFix, 150);
+      setTimeout(syncHeaderFix, 500);
+      setTimeout(syncHeaderFix, 1000);
+      document.addEventListener('click', () => setTimeout(syncHeaderFix, 15));
+    })();
+    // -------------------------------------------------------------------------
+    // 【上部「ヒント」ボタン完全削除 ＆ 「ライン編集」点灯式ボタン強制同期】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
