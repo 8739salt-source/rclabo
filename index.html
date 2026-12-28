@@ -7509,9 +7509,7 @@
 
         applyVisual();
         const obs = new MutationObserver(() => applyVisual());
-        obs.observe(btn, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-      }
-
+        
       const syncAll = () => {
         removeUnwantedItemsKeepHelp();
         if (typeof bindHelpButtons === 'function') bindHelpButtons();
