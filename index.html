@@ -6455,6 +6455,71 @@
     // -------------------------------------------------------------------------
     // 【強制ブレーキングゾーンの完全廃止・UI削除パッチ】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（サイドバー）の半透明シースルー化 ＆ 背景コース透過】 ここから
+    // -------------------------------------------------------------------------
+    (function makeRightSidebarTransparent() {
+      const styleId = 'custom-transparent-sidebar-style';
+      if (document.getElementById(styleId)) return;
+
+      const styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      styleEl.textContent = `
+        /* キャンバス（コース）を画面右端まで広げ、サイドバーをその上に半透明で重ねる */
+        main, #app, body > div {
+          position: relative;
+        }
+        #sidebar {
+          position: fixed !important;
+          top: 56px !important;
+          right: 0 !important;
+          bottom: 0 !important;
+          z-index: 35 !important;
+          background-color: rgba(15, 23, 42, 0.38) !important;
+          backdrop-filter: blur(4px) !important;
+          -webkit-backdrop-filter: blur(4px) !important;
+          border-left: 1px solid rgba(148, 163, 184, 0.25) !important;
+          transition: background-color 0.2s ease, opacity 0.2s ease !important;
+        }
+        /* マウスを乗せた時だけ文字やスライダーが見やすいよう少し濃くする */
+        #sidebar:hover {
+          background-color: rgba(15, 23, 42, 0.72) !important;
+        }
+        /* サイドバー内部の濃い背景ボックスも半透明化 */
+        #sidebar .bg-slate-900,
+        #sidebar .bg-slate-950,
+        #sidebar .bg-slate-800\\/50 {
+          background-color: rgba(15, 23, 42, 0.42) !important;
+        }
+        /* テキストが透けて読みにくくなるのを防ぐ薄い縁取り影 */
+        #sidebar span,
+        #sidebar label,
+        #sidebar h2,
+        #sidebar h3,
+        #sidebar button {
+          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+        }
+      `;
+      document.head.appendChild(styleEl);
+
+      // サイドバーが浮いた分、コース描画キャンバスを横幅いっぱいに広げる（コース形状は維持）
+      setTimeout(() => {
+        if (typeof resizeCanvas === 'function') {
+          const savedWp = Array.isArray(state.waypoints) ? state.waypoints.map(p => ({ x: p.x, y: p.y })) : null;
+          const savedSamples = Array.isArray(state.trackSamples) ? state.trackSamples.map(pt => Object.assign({}, pt)) : null;
+          const savedPins = Array.isArray(state.customLinePins) ? state.customLinePins.map(pin => Object.assign({}, pin)) : null;
+
+          resizeCanvas();
+
+          if (savedWp) state.waypoints = savedWp;
+          if (savedSamples && savedSamples.length !== 0) state.trackSamples = savedSamples;
+          if (savedPins) state.customLinePins = savedPins;
+        }
+      }, 150);
+    })();
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（サイドバー）の半透明シースルー化 ＆ 背景コース透過】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
