@@ -7278,152 +7278,207 @@
     // -------------------------------------------------------------------------
     // 【観戦演出（2/2）：シンプル車両固定追従カメラ（全体 ⇔ #1〜#6指定追従）】 ここまで
     // -------------------------------------------------------------------------
+        // -------------------------------------------------------------------------
+    // 【UIデザイン一新・案2（1/2）：左右2コラム・半透明コックピット統合】 ここから
     // -------------------------------------------------------------------------
-    // 【UIデザイン一新（1/2）：下部フローティング・ドック ＆ モード別自動出し分け】 ここから
-    // -------------------------------------------------------------------------
-    (function initUnifiedBottomDockUI() {
-      if (document.getElementById('custom-bottom-dock')) return;
+    (function initCockpitTwoColumnUI() {
+      if (document.getElementById('cockpit-left-column')) return;
 
-      // 1. 下部中央にフローティング・ドック（ガラス調カプセルバー）を生成
-      const dock = document.createElement('div');
-      dock.id = 'custom-bottom-dock';
-      dock.className = 'fixed bottom-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-950/85 border border-slate-700/80 shadow-2xl backdrop-blur-md transition-all duration-200 select-none';
-      document.body.appendChild(dock);
+      // 1. 画面左側に「観戦・計測統合コラム（テレメトリ＋カメラ操作＋LIVE TIMING）」を作成
+      const leftCol = document.createElement('div');
+      leftCol.id = 'cockpit-left-column';
+      leftCol.className = 'fixed top-14 left-3 z-30 flex flex-col gap-2 w-[235px] max-h-[calc(100vh-4.5rem)] overflow-y-auto pointer-events-none select-none';
+      document.body.appendChild(leftCol);
 
-      // デザインモード専用グループ と 走行シミュモード専用グループ と 共通グループ
-      const designGroup = document.createElement('div');
-      designGroup.className = 'flex items-center gap-1.5';
+      // カメラ＆レース観戦用のコンパクト操作カード（左コラム中央に配置）
+      const watchCard = document.createElement('div');
+      watchCard.id = 'cockpit-watch-card';
+      watchCard.className = 'glass-panel rounded-lg p-2 border border-slate-700/80 shadow-lg pointer-events-auto flex flex-col gap-1.5';
+      watchCard.style.backgroundColor = 'rgba(15, 23, 42, 0.65)';
 
-      const simGroup = document.createElement('div');
-      simGroup.className = 'flex items-center gap-1.5';
+      const watchTitle = document.createElement('div');
+      watchTitle.className = 'text-[10px] font-bold text-sky-300 uppercase tracking-wider flex items-center justify-between';
+      watchTitle.textContent = 'BROADCAST & RACE CONTROL';
+      watchCard.appendChild(watchTitle);
 
-      const commonGroup = document.createElement('div');
-      commonGroup.className = 'flex items-center gap-1.5 pl-1.5 border-l border-slate-800';
+      const watchBtnGrid = document.createElement('div');
+      watchBtnGrid.className = 'grid grid-cols-2 gap-1.5';
+      watchCard.appendChild(watchBtnGrid);
 
-      dock.appendChild(designGroup);
-      dock.appendChild(simGroup);
-      dock.appendChild(commonGroup);
+      // 2. 右サイドバー上部に「コース＆ライン編集 クイックツール」カードを配置
+      const sidebar = document.getElementById('sidebar');
+      const rightToolCard = document.createElement('div');
+      rightToolCard.id = 'cockpit-right-tools';
+      rightToolCard.className = 'p-2.5 mb-2 rounded-lg bg-slate-900/70 border border-slate-700/70 space-y-1.5';
 
-      // 2. 上部バーに散らばっている追加ボタンを回収してドックの適切なグループへ移動する
-      function collectAndOrganizeButtons() {
-        const header = document.querySelector('header');
-        if (!header) return;
+      const rightToolTitle = document.createElement('div');
+      rightToolTitle.className = 'text-[10px] font-bold text-cyan-300 uppercase tracking-wider';
+      rightToolTitle.textContent = 'コース ＆ ライン クイック操作';
+      rightToolCard.appendChild(rightToolTitle);
 
-        // デザインモード用ボタンの回収（ライン編集グループ、周回方向、操作ガイド）
-        const btnEditLine = document.getElementById('btn-edit-racingline');
-        if (btnEditLine && btnEditLine.parentElement && btnEditLine.parentElement.parentElement === header.querySelector('.flex.items-center.gap-2')) {
-          designGroup.appendChild(btnEditLine.parentElement);
-        } else if (btnEditLine && !dock.contains(btnEditLine)) {
-          designGroup.appendChild(btnEditLine.parentElement || btnEditLine);
+      const rightToolGrid = document.createElement('div');
+      rightToolGrid.className = 'grid grid-cols-2 gap-1.5';
+      rightToolCard.appendChild(rightToolGrid);
+
+      if (sidebar) {
+        sidebar.insertBefore(rightToolCard, sidebar.firstChild);
+      }
+
+      // 3. 上部バーに散らばっていた要素を左コラム・右ツールカードへ綺麗に収納
+      function organizeIntoCockpit() {
+        // 左上のテレメトリHUDを左コラムの一番上へ移動
+        const hudWrap = document.getElementById('hud-telemetry-wrapper');
+        if (hudWrap && hudWrap.parentElement !== leftCol) {
+          hudWrap.style.position = 'static';
+          hudWrap.style.width = '100%';
+          hudWrap.classList.add('pointer-events-auto');
+          leftCol.appendChild(hudWrap);
         }
 
-        const btnDir = document.getElementById('btn-toggle-direction');
-        if (btnDir && !dock.contains(btnDir)) {
-          designGroup.appendChild(btnDir);
+        // 観戦用カード（カメラ追従・他車再抽選）を左コラムの中央へ配置
+        if (watchCard.parentElement !== leftCol) {
+          leftCol.appendChild(watchCard);
         }
 
-        // 「ガイド:ON/OFF」ボタンを探してデザイングループへ移動
-        header.querySelectorAll('button').forEach(b => {
-          const txt = (b.textContent || '').trim();
-          if (txt.startsWith('ガイド:') && !dock.contains(b)) {
-            designGroup.appendChild(b);
-          }
-        });
-
-        // 走行シミュモード用ボタンの回収（カメラ追従、他車性能再抽選）
         const btnCam = document.getElementById('btn-broadcast-cam');
-        if (btnCam && !dock.contains(btnCam)) {
-          simGroup.appendChild(btnCam);
+        if (btnCam && btnCam.parentElement !== watchBtnGrid) {
+          btnCam.className = 'w-full px-2 py-1.5 rounded bg-slate-800/90 hover:bg-sky-700 text-sky-300 hover:text-white text-[11px] font-semibold transition border border-slate-700 truncate';
+          watchBtnGrid.appendChild(btnCam);
         }
 
         const btnReroll = document.getElementById('btn-reroll-rivals');
-        if (btnReroll && !dock.contains(btnReroll)) {
-          simGroup.appendChild(btnReroll);
+        if (btnReroll && btnReroll.parentElement !== watchBtnGrid) {
+          btnReroll.className = 'w-full px-2 py-1.5 rounded bg-purple-950/90 hover:bg-purple-700 text-purple-200 hover:text-white text-[11px] font-semibold transition border border-purple-700/70 truncate';
+          watchBtnGrid.appendChild(btnReroll);
         }
 
-        // 共通ボタンの回収（コースのみ:ON/OFF）
-        const btnClean = document.getElementById('btn-course-only-view');
-        if (btnClean && !dock.contains(btnClean)) {
-          commonGroup.appendChild(btnClean);
+        // 左下のLIVE TIMINGボードを左コラムの一番下へ綺麗に連結
+        const tower = document.getElementById('live-timing-tower');
+        if (tower && tower.parentElement !== leftCol) {
+          tower.style.position = 'static';
+          tower.style.width = '100%';
+          tower.style.minWidth = '0';
+          tower.classList.add('pointer-events-auto');
+          leftCol.appendChild(tower);
         }
-      }
 
-      // 3. 現在のモード（design / sim）と「コースのみ」状態に応じてドックの中身を自動出し分け
-      function syncDockModeVisibility() {
-        const isDesign = (state.mode === 'design');
+        // 右ツールカードへ「ライン編集」「自動最適化」「周回方向」「ガイド」「コースのみ」を収納
+        const btnEditLine = document.getElementById('btn-edit-racingline');
+        if (btnEditLine && btnEditLine.parentElement) {
+          const lineWrap = btnEditLine.parentElement;
+          lineWrap.className = 'col-span-2 grid grid-cols-2 gap-1.5';
+          lineWrap.querySelectorAll('button').forEach(b => {
+            b.classList.add('w-full', 'justify-center', 'text-[11px]', 'py-1.5');
+          });
+          if (lineWrap.parentElement !== rightToolGrid) {
+            rightToolGrid.appendChild(lineWrap);
+          }
+        }
+
+        const btnDir = document.getElementById('btn-toggle-direction');
+        if (btnDir && btnDir.parentElement !== rightToolGrid) {
+          btnDir.className = 'w-full px-2 py-1.5 rounded bg-slate-800/90 hover:bg-slate-700 text-amber-300 text-[11px] font-semibold transition border border-slate-700';
+          rightToolGrid.appendChild(btnDir);
+        }
+
+        const header = document.querySelector('header');
+        if (header) {
+          header.querySelectorAll('button').forEach(b => {
+            const txt = (b.textContent || '').trim();
+            if (txt.startsWith('ガイド:') && b.parentElement !== rightToolGrid) {
+              b.className = 'w-full px-2 py-1.5 rounded bg-slate-800/90 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold transition border border-slate-700';
+              rightToolGrid.appendChild(b);
+            }
+          });
+        }
+
         const btnClean = document.getElementById('btn-course-only-view');
-        const isCourseOnly = btnClean && btnClean.textContent.includes('ON');
-
-        if (isCourseOnly) {
-          // コースのみ表示中は「コースのみ:ON」ボタンだけ残して他をすべて隠す
-          designGroup.style.display = 'none';
-          simGroup.style.display = 'none';
-          commonGroup.style.borderLeft = 'none';
-          commonGroup.style.paddingLeft = '0';
-          dock.style.opacity = '0.65';
-        } else {
-          designGroup.style.display = isDesign ? 'flex' : 'none';
-          simGroup.style.display = isDesign ? 'none' : 'flex';
-          commonGroup.style.borderLeft = '';
-          commonGroup.style.paddingLeft = '';
-          dock.style.opacity = '1';
+        if (btnClean && btnClean.parentElement !== rightToolGrid) {
+          btnClean.className = 'col-span-2 w-full px-2 py-1.5 rounded bg-indigo-950/90 hover:bg-indigo-700 text-indigo-200 hover:text-white text-[11px] font-semibold transition border border-indigo-700/70';
+          rightToolGrid.appendChild(btnClean);
         }
       }
       // ---------------------------------------------------------------------
-      // 【UIデザイン一新（2/2）：ヘッダー整理 ＆ HUD配置最適化】 ここから
+      // 【UIデザイン一新・案2（2/2）：スタイル調整 ＆ モード連動】 ここから
       // ---------------------------------------------------------------------
-      // 左下のLIVE TIMINGと凡例が下部ドックと重ならないよう位置を美しく整列
-      const styleId = 'custom-unified-layout-style';
+      const styleId = 'cockpit-two-col-style';
       if (!document.getElementById(styleId)) {
         const st = document.createElement('style');
         st.id = styleId;
         st.textContent = `
-          /* 上部ヘッダーをスリム化し、要素が折り返して崩れるのを防止 */
+          /* 上部ヘッダーを1行のスリムバーに固定 */
           header {
-            height: 52px !important;
+            height: 50px !important;
             padding-top: 0 !important;
             padding-bottom: 0 !important;
           }
-          /* サイドバーの上端をヘッダー高さに合わせる */
           #sidebar {
-            top: 52px !important;
+            top: 50px !important;
           }
-          /* LIVE TIMINGボードを左上のテレメトリHUDのすぐ下（左側縦一列）に整列 */
-          #live-timing-tower {
-            bottom: auto !important;
-            top: 295px !important;
-            left: 12px !important;
-            min-width: 210px !important;
+          /* 左コラムのスクロールバーを極細に */
+          #cockpit-left-column::-webkit-scrollbar {
+            width: 3px;
           }
-          /* 下部ドックにホバーした時はコースのみ中でもクッキリ表示 */
-          #custom-bottom-dock:hover {
-            opacity: 1 !important;
+          #cockpit-left-column::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.3);
+            border-radius: 3px;
+          }
+          /* 左コラム内のパネル背景をシースルー統一 */
+          #cockpit-left-column .glass-panel {
+            background-color: rgba(15, 23, 42, 0.62) !important;
+            backdrop-filter: blur(6px) !important;
           }
         `;
         document.head.appendChild(st);
       }
 
-      // 起動時・ボタン生成後・モード切替時にドック整理と出し分けを実行
-      const runSync = () => {
-        collectAndOrganizeButtons();
-        syncDockModeVisibility();
+      // モードと「コースのみ」状態に合わせて左コラムの表示を同期
+      function syncCockpitState() {
+        const isSim = (state.mode === 'sim');
+        const btnClean = document.getElementById('btn-course-only-view');
+        const isClean = btnClean && btnClean.textContent.includes('ON');
+
+        if (isClean) {
+          leftCol.style.display = 'none';
+          // コースのみ解除用の小さな復帰ボタンを左上に用意
+          let restoreFloat = document.getElementById('cockpit-restore-clean');
+          if (!restoreFloat) {
+            restoreFloat = document.createElement('button');
+            restoreFloat.id = 'cockpit-restore-clean';
+            restoreFloat.textContent = 'パネル復帰 (Esc)';
+            restoreFloat.className = 'fixed top-14 left-3 z-50 px-3 py-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 text-white text-xs font-bold shadow-lg border border-indigo-400';
+            restoreFloat.onclick = () => { if (btnClean) btnClean.click(); };
+            document.body.appendChild(restoreFloat);
+          }
+          restoreFloat.style.display = 'block';
+        } else {
+          leftCol.style.display = 'flex';
+          const restoreFloat = document.getElementById('cockpit-restore-clean');
+          if (restoreFloat) restoreFloat.style.display = 'none';
+          watchCard.style.display = isSim ? 'flex' : 'none';
+        }
+      }
+
+      const runInit = () => {
+        organizeIntoCockpit();
+        syncCockpitState();
       };
 
-      setTimeout(runSync, 200);
-      setTimeout(runSync, 600);
-      setTimeout(runSync, 1200);
+      setTimeout(runInit, 200);
+      setTimeout(runInit, 650);
+      setTimeout(runInit, 1200);
 
       const mBtn = document.getElementById('btn-mode-design');
       const sBtn = document.getElementById('btn-mode-sim');
       [mBtn, sBtn].forEach(b => {
-        if (b) b.addEventListener('click', () => setTimeout(runSync, 20));
+        if (b) b.addEventListener('click', () => setTimeout(runInit, 20));
       });
-
-      document.addEventListener('click', () => setTimeout(syncDockModeVisibility, 30));
+      document.addEventListener('click', () => setTimeout(syncCockpitState, 30));
     })();
     // -------------------------------------------------------------------------
-    // 【UIデザイン一新：下部フローティング・ドック ＆ モード別自動出し分け】 ここまで
+    // 【UIデザイン一新・案2：左右2コラム・半透明コックピット統合】 ここまで
     // -------------------------------------------------------------------------
+
 
   </script>
 </body>
