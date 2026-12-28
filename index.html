@@ -8176,13 +8176,12 @@
     // =========================================================================
     // 【ピットレーン固定長コンパクト化パッチ】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【ピットレーン自然統合：マシン手前被り解消 ＆ スマートアスファルト描画】
     // =========================================================================
-    // 【ピットレーン統合刷新：コース内側（イン側）平行 ＆ 出入口シームレス統合パッチ】
-    // =========================================================================
-    (function upgradeInsideSeamlessPitLane() {
+    (function refineNaturalPitLane() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
-      // コースの周回向き（右回り/左回り）から「コースの内側」を表す符号（+1 / -1）を自動判定
       function getInsideNormalSign(samples) {
         let area2 = 0;
         const n = samples.length;
@@ -8194,20 +8193,20 @@
         return area2 < 0 ? 1 : -1;
       }
 
-      function buildInsideSeamlessPit() {
+      function buildNaturalInsidePit() {
         const s = state.trackSamples;
         if (!s || s.length < 30) { state.pitPath = []; return; }
         const n = s.length;
         const stepDist = Math.max(3, safeNum(state.trackLength, n * 10) / n);
         const insideSign = getInsideNormalSign(s);
 
-        // スタートライン（index 0）を中心に前後約85px（全長約170px）
-        const halfSteps = Math.max(6, Math.min(Math.floor(n * 0.14), Math.round(85 / stepDist)));
+        // スタートライン前後 約75px（全長 約150px）
+        const halfSteps = Math.max(5, Math.min(Math.floor(n * 0.12), Math.round(75 / stepDist)));
         const entryIdx = (n - halfSteps + n) % n;
         const exitIdx = halfSteps % n;
 
-        // 本コースの内側へ平行に張り出す距離
-        const pitOffset = (state.trackWidth * 0.5 + 14) * insideSign;
+        // 本コースの白線のすぐ内側（重なりすぎず離れすぎない絶妙な距離）
+        const pitOffset = (state.trackWidth * 0.5 + 11) * insideSign;
         const path = [];
         const span = (exitIdx - entryIdx + n) % n;
 
@@ -8216,21 +8215,19 @@
           const pt = s[idx];
           const t = step / Math.max(1, span);
 
-          // 入口と出口は滑らかなS字カーブで本コースと合流、中央は完全平行
+          // 出入口は本コース中央寄り(0.35)から滑らかに分岐・合流
           let blend = 1.0;
           if (t < 0.28) {
             const u = t / 0.28;
-            blend = u * u * (3 - 2 * u);
+            blend = 0.35 + 0.65 * (u * u * (3 - 2 * u));
           } else if (t > 0.72) {
             const u = (1 - t) / 0.28;
-            blend = u * u * (3 - 2 * u);
+            blend = 0.35 + 0.65 * (u * u * (3 - 2 * u));
           }
 
           path.push({
             x: pt.x + pt.nx * (pitOffset * blend),
             y: pt.y + pt.ny * (pitOffset * blend),
-            nx: pt.nx,
-            ny: pt.ny,
             tx: pt.tx,
             ty: pt.ty,
             sampleIdx: idx,
@@ -8240,95 +8237,87 @@
         state.pitPath = path;
       }
 
-      // 起動時・コース再構築時・リセット時に常にイン側ピットを再生成
-      buildInsideSeamlessPit();
-      setTimeout(buildInsideSeamlessPit, 250);
-      setTimeout(buildInsideSeamlessPit, 900);
-
-      if (typeof rebuildTrackSamples === 'function') {
-        const _origRebuild = rebuildTrackSamples;
-        rebuildTrackSamples = function() {
-          _origRebuild.apply(this, arguments);
-          buildInsideSeamlessPit();
-        };
-      }
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          _origReset.apply(this, arguments);
-          buildInsideSeamlessPit();
-        };
-      }
-
-      // 本コースと一体化した出入口境界のないピット路面＆PITボックスを描画
-      let isDrawingCleanPit = false;
-      const _prevRestore = ctx.restore.bind(ctx);
-      ctx.restore = function() {
-        _prevRestore();
-        if (isDrawingCleanPit) return;
+      function renderNaturalPitSurface() {
         const path = state.pitPath;
         if (!Array.isArray(path) || path.length < 4) return;
 
-        isDrawingCleanPit = true;
         ctx.save();
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
 
-        const tracePit = () => {
+        const trace = () => {
           ctx.beginPath();
           ctx.moveTo(path[0].x, path[0].y);
           for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y);
         };
 
-        // 1. 外周縁石（紅白）
-        tracePit();
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 30;
+        // 1. 薄い外枠（ピットウォール）
+        trace();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 23;
         ctx.stroke();
 
-        tracePit();
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 30;
-        ctx.setLineDash([10, 10]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // 2. 本コースと同じアスファルト色で塗りつぶし、出入口の境界線を消去して一体化
-        tracePit();
+        // 2. 本コースと完全に同じアスファルト色で繋ぐ（縁石なし・出入口シームレス）
+        trace();
         ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 24;
+        ctx.lineWidth = 20;
         ctx.stroke();
 
-        tracePit();
+        trace();
         ctx.strokeStyle = '#263348';
-        ctx.lineWidth = 18;
+        ctx.lineWidth = 15;
         ctx.stroke();
 
-        // 3. ピット作業ボックス（停止位置）のオレンジ枠と「PIT」表記
+        // 3. 中央のピット停止枠と控えめな「PIT」表示
         const mid = path[Math.floor(path.length * 0.5)];
         if (mid) {
           ctx.save();
           ctx.translate(mid.x, mid.y);
           ctx.rotate(Math.atan2(mid.ty, mid.tx));
-          ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(-14, -7, 28, 14);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(-12, -6, 24, 12);
 
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
           ctx.font = 'bold 8px JetBrains Mono';
           ctx.textAlign = 'center';
-          ctx.fillText('PIT', 0, 16);
+          ctx.fillText('PIT', 0, 14);
           ctx.restore();
         }
-
         ctx.restore();
-        isDrawingCleanPit = false;
-      };
+      }
+
+      // drawTrack の直後に差し込むことで、必ず「路面レイヤー（マシンの下）」に描画させる
+      if (typeof drawTrack === 'function') {
+        const _origDrawTrack = drawTrack;
+        drawTrack = function() {
+          _origDrawTrack.apply(this, arguments);
+          renderNaturalPitSurface();
+        };
+      }
+
+      buildNaturalInsidePit();
+      setTimeout(buildNaturalInsidePit, 300);
+      setTimeout(buildNaturalInsidePit, 1000);
+
+      if (typeof rebuildTrackSamples === 'function') {
+        const _prevRebuild = rebuildTrackSamples;
+        rebuildTrackSamples = function() {
+          _prevRebuild.apply(this, arguments);
+          buildNaturalInsidePit();
+        };
+      }
+      if (typeof resetCars === 'function') {
+        const _prevReset = resetCars;
+        resetCars = function() {
+          _prevReset.apply(this, arguments);
+          buildNaturalInsidePit();
+        };
+      }
     })();
     // =========================================================================
-    // 【ピットレーン統合刷新：コース内側平行 ＆ シームレス統合パッチ】 ここまで
+    // 【ピットレーン自然統合パッチ】 ここまで
     // =========================================================================
-
 
   </script>
 </body>
