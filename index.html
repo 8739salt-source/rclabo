@@ -8106,21 +8106,24 @@
     // =========================================================================
     // 【レース3大機能】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【ピットレーン固定長コンパクト化（全長約130px）＆ 上書き防止パッチ】
     // =========================================================================
-    // 【ピットレーン短縮 ＆ LIVE TIMING 周回数・タイヤ残量表示パッチ】
-    // =========================================================================
-    (function upgradePitAndLiveTiming() {
+    (function forceCompactPitLaneFixedPx() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
-      // 1. ピットレーンをコンパクト（従来の約3分の1〜半分）に短縮再構築
-      function buildCompactPitLane() {
+      function generateFixedShortPit() {
         const s = state.trackSamples;
         if (!s || s.length < 30) { state.pitPath = []; return; }
         const n = s.length;
-        // ホームストレート前後 5.5% ずつのコンパクトな長さに設定
-        const entryIdx = (n - Math.max(8, Math.floor(n * 0.055)) + n) % n;
-        const exitIdx = Math.max(8, Math.floor(n * 0.055)) % n;
-        const pitOffset = state.trackWidth * 0.5 + 22;
+        const stepDist = Math.max(3, safeNum(state.trackLength, n * 10) / n);
+
+        // ピットレーン全長を「約130px（前後65pxずつ）」に固定
+        const halfSteps = Math.max(5, Math.min(Math.floor(n * 0.12), Math.round(65 / stepDist)));
+        const entryIdx = (n - halfSteps + n) % n;
+        const exitIdx = halfSteps % n;
+        const pitOffset = state.trackWidth * 0.5 + 20;
+
         const path = [];
         const span = (exitIdx - entryIdx + n) % n;
 
@@ -8128,81 +8131,52 @@
           const idx = (entryIdx + step) % n;
           const pt = s[idx];
           const t = step / Math.max(1, span);
+
           let blend = 1.0;
           if (t < 0.25) blend = 0.5 * (1 - Math.cos(Math.PI * (t / 0.25)));
           else if (t > 0.75) blend = 0.5 * (1 - Math.cos(Math.PI * ((1 - t) / 0.25)));
+
           path.push({
             x: pt.x + pt.nx * (pitOffset * blend),
             y: pt.y + pt.ny * (pitOffset * blend),
             sampleIdx: idx,
-            isBoxZone: t > 0.36 && t < 0.64
+            isBoxZone: t >= 0.42 && t <= 0.58
           });
         }
         state.pitPath = path;
       }
 
-      // 起動時およびコース変更時に短縮版ピットレーンを即座に適用
-      setTimeout(buildCompactPitLane, 600);
+      // どのタイミングで再計算が走っても常に固定長の短いピットレーンを維持
+      generateFixedShortPit();
+      setTimeout(generateFixedShortPit, 200);
+      setTimeout(generateFixedShortPit, 800);
+
       if (typeof rebuildTrackSamples === 'function') {
-        const _prevRebuild = rebuildTrackSamples;
+        const _origRebuild = rebuildTrackSamples;
         rebuildTrackSamples = function() {
-          _prevRebuild.apply(this, arguments);
-          buildCompactPitLane();
+          _origRebuild.apply(this, arguments);
+          generateFixedShortPit();
+        };
+      }
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          generateFixedShortPit();
         };
       }
 
-      // 2. LIVE TIMING に「現在周回数」と各車の「タイヤ残量(%)」「PIT状態」を表示
+      // 万が一長いピットレーンに書き換わっていたら即座に短縮版へ戻すガード
       setInterval(() => {
-        if (state.mode !== 'sim') return;
-        const tower = document.getElementById('live-timing-tower');
-        if (!tower || !Array.isArray(state.cars) || state.cars.length === 0) return;
-
-        // タイトル横に現在のトップ周回数を表示
-        const titleSpan = tower.querySelector('span');
-        if (titleSpan) {
-          const maxLap = state.cars.reduce((mx, c) => Math.max(mx, safeNum(c.raceLaps, 0) + 1), 1);
-          const dispLap = state.raceMode ? Math.min(state.raceTotalLaps, maxLap) : maxLap;
-          const lapText = state.raceMode ? `LAP ${dispLap}/${state.raceTotalLaps}` : `LAP ${dispLap}`;
-          titleSpan.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>LIVE TIMING <span class="ml-1.5 text-cyan-300 font-mono-tech">${lapText}</span>`;
+        if (Array.isArray(state.pitPath) && state.pitPath.length > 26) {
+          generateFixedShortPit();
         }
-
-        // 各車行の右側にタイヤ残量(%)とPIT状態を追加・更新
-        const rows = tower.querySelectorAll('div > div');
-        rows.forEach(row => {
-          const txt = row.textContent || '';
-          const match = txt.match(/#(\d+)/);
-          if (!match) return;
-          const carId = parseInt(match[1], 10);
-          const car = state.cars.find(c => c && c.id === carId);
-          if (!car) return;
-
-          let tireBadge = row.querySelector('.custom-tire-badge');
-          if (!tireBadge) {
-            tireBadge = document.createElement('span');
-            tireBadge.className = 'custom-tire-badge font-mono-tech text-[10px] font-bold ml-1';
-            // 右端（タイム差表示）の直前に挿入
-            if (row.lastElementChild) {
-              row.insertBefore(tireBadge, row.lastElementChild);
-            } else {
-              row.appendChild(tireBadge);
-            }
-          }
-
-          if (car.pitState && car.pitState !== 'none') {
-            tireBadge.textContent = 'PIT';
-            tireBadge.className = 'custom-tire-badge font-mono-tech text-[10px] font-bold px-1 rounded bg-amber-500/30 text-amber-300 animate-pulse';
-          } else {
-            const life = Math.max(0, Math.min(100, Math.round(safeNum(car.tireLife, 100))));
-            const colorCls = life > 55 ? 'text-emerald-400' : (life > 30 ? 'text-amber-300' : 'text-rose-400');
-            tireBadge.textContent = `T:${life}%`;
-            tireBadge.className = `custom-tire-badge font-mono-tech text-[10px] font-bold ${colorCls}`;
-          }
-        });
-      }, 150);
+      }, 300);
     })();
     // =========================================================================
-    // 【ピットレーン短縮 ＆ LIVE TIMING 表示パッチ】 ここまで
+    // 【ピットレーン固定長コンパクト化パッチ】 ここまで
     // =========================================================================
+
 
   </script>
 </body>
