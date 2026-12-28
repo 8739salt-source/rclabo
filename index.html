@@ -7278,6 +7278,152 @@
     // -------------------------------------------------------------------------
     // 【観戦演出（2/2）：シンプル車両固定追従カメラ（全体 ⇔ #1〜#6指定追従）】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【UIデザイン一新（1/2）：下部フローティング・ドック ＆ モード別自動出し分け】 ここから
+    // -------------------------------------------------------------------------
+    (function initUnifiedBottomDockUI() {
+      if (document.getElementById('custom-bottom-dock')) return;
+
+      // 1. 下部中央にフローティング・ドック（ガラス調カプセルバー）を生成
+      const dock = document.createElement('div');
+      dock.id = 'custom-bottom-dock';
+      dock.className = 'fixed bottom-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-950/85 border border-slate-700/80 shadow-2xl backdrop-blur-md transition-all duration-200 select-none';
+      document.body.appendChild(dock);
+
+      // デザインモード専用グループ と 走行シミュモード専用グループ と 共通グループ
+      const designGroup = document.createElement('div');
+      designGroup.className = 'flex items-center gap-1.5';
+
+      const simGroup = document.createElement('div');
+      simGroup.className = 'flex items-center gap-1.5';
+
+      const commonGroup = document.createElement('div');
+      commonGroup.className = 'flex items-center gap-1.5 pl-1.5 border-l border-slate-800';
+
+      dock.appendChild(designGroup);
+      dock.appendChild(simGroup);
+      dock.appendChild(commonGroup);
+
+      // 2. 上部バーに散らばっている追加ボタンを回収してドックの適切なグループへ移動する
+      function collectAndOrganizeButtons() {
+        const header = document.querySelector('header');
+        if (!header) return;
+
+        // デザインモード用ボタンの回収（ライン編集グループ、周回方向、操作ガイド）
+        const btnEditLine = document.getElementById('btn-edit-racingline');
+        if (btnEditLine && btnEditLine.parentElement && btnEditLine.parentElement.parentElement === header.querySelector('.flex.items-center.gap-2')) {
+          designGroup.appendChild(btnEditLine.parentElement);
+        } else if (btnEditLine && !dock.contains(btnEditLine)) {
+          designGroup.appendChild(btnEditLine.parentElement || btnEditLine);
+        }
+
+        const btnDir = document.getElementById('btn-toggle-direction');
+        if (btnDir && !dock.contains(btnDir)) {
+          designGroup.appendChild(btnDir);
+        }
+
+        // 「ガイド:ON/OFF」ボタンを探してデザイングループへ移動
+        header.querySelectorAll('button').forEach(b => {
+          const txt = (b.textContent || '').trim();
+          if (txt.startsWith('ガイド:') && !dock.contains(b)) {
+            designGroup.appendChild(b);
+          }
+        });
+
+        // 走行シミュモード用ボタンの回収（カメラ追従、他車性能再抽選）
+        const btnCam = document.getElementById('btn-broadcast-cam');
+        if (btnCam && !dock.contains(btnCam)) {
+          simGroup.appendChild(btnCam);
+        }
+
+        const btnReroll = document.getElementById('btn-reroll-rivals');
+        if (btnReroll && !dock.contains(btnReroll)) {
+          simGroup.appendChild(btnReroll);
+        }
+
+        // 共通ボタンの回収（コースのみ:ON/OFF）
+        const btnClean = document.getElementById('btn-course-only-view');
+        if (btnClean && !dock.contains(btnClean)) {
+          commonGroup.appendChild(btnClean);
+        }
+      }
+
+      // 3. 現在のモード（design / sim）と「コースのみ」状態に応じてドックの中身を自動出し分け
+      function syncDockModeVisibility() {
+        const isDesign = (state.mode === 'design');
+        const btnClean = document.getElementById('btn-course-only-view');
+        const isCourseOnly = btnClean && btnClean.textContent.includes('ON');
+
+        if (isCourseOnly) {
+          // コースのみ表示中は「コースのみ:ON」ボタンだけ残して他をすべて隠す
+          designGroup.style.display = 'none';
+          simGroup.style.display = 'none';
+          commonGroup.style.borderLeft = 'none';
+          commonGroup.style.paddingLeft = '0';
+          dock.style.opacity = '0.65';
+        } else {
+          designGroup.style.display = isDesign ? 'flex' : 'none';
+          simGroup.style.display = isDesign ? 'none' : 'flex';
+          commonGroup.style.borderLeft = '';
+          commonGroup.style.paddingLeft = '';
+          dock.style.opacity = '1';
+        }
+      }
+      // ---------------------------------------------------------------------
+      // 【UIデザイン一新（2/2）：ヘッダー整理 ＆ HUD配置最適化】 ここから
+      // ---------------------------------------------------------------------
+      // 左下のLIVE TIMINGと凡例が下部ドックと重ならないよう位置を美しく整列
+      const styleId = 'custom-unified-layout-style';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          /* 上部ヘッダーをスリム化し、要素が折り返して崩れるのを防止 */
+          header {
+            height: 52px !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+          }
+          /* サイドバーの上端をヘッダー高さに合わせる */
+          #sidebar {
+            top: 52px !important;
+          }
+          /* LIVE TIMINGボードを左上のテレメトリHUDのすぐ下（左側縦一列）に整列 */
+          #live-timing-tower {
+            bottom: auto !important;
+            top: 295px !important;
+            left: 12px !important;
+            min-width: 210px !important;
+          }
+          /* 下部ドックにホバーした時はコースのみ中でもクッキリ表示 */
+          #custom-bottom-dock:hover {
+            opacity: 1 !important;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 起動時・ボタン生成後・モード切替時にドック整理と出し分けを実行
+      const runSync = () => {
+        collectAndOrganizeButtons();
+        syncDockModeVisibility();
+      };
+
+      setTimeout(runSync, 200);
+      setTimeout(runSync, 600);
+      setTimeout(runSync, 1200);
+
+      const mBtn = document.getElementById('btn-mode-design');
+      const sBtn = document.getElementById('btn-mode-sim');
+      [mBtn, sBtn].forEach(b => {
+        if (b) b.addEventListener('click', () => setTimeout(runSync, 20));
+      });
+
+      document.addEventListener('click', () => setTimeout(syncDockModeVisibility, 30));
+    })();
+    // -------------------------------------------------------------------------
+    // 【UIデザイン一新：下部フローティング・ドック ＆ モード別自動出し分け】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
