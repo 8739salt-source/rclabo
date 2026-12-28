@@ -7635,6 +7635,62 @@
     // 【「コースのみ」ボタンの無限ループ（フリーズ）完全解消パッチ】 ここまで
     // -------------------------------------------------------------------------
 
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（設定パネル）単体ON/OFF切替ボタン】 ここから
+    // -------------------------------------------------------------------------
+    (function addRightWindowToggleButton() {
+      const btnClean = document.getElementById('btn-course-only-view');
+      const wrap = btnClean && btnClean.parentElement ? btnClean.parentElement : null;
+      if (!wrap || document.getElementById('btn-toggle-right-win')) return;
+
+      const bRightWin = document.createElement('button');
+      bRightWin.id = 'btn-toggle-right-win';
+      bRightWin.textContent = '設定パネル';
+      bRightWin.title = '右ウィンドウ（設定サイドバー）の表示／非表示を切り替えます';
+
+      let isRightWinVisible = true;
+
+      function updateRightWinState(show) {
+        isRightWinVisible = show;
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+          if (show) {
+            sidebar.style.removeProperty('display');
+          } else {
+            sidebar.style.setProperty('display', 'none', 'important');
+          }
+        }
+
+        // 点灯式デザイン（表示中は点灯、非表示中は消灯）
+        bRightWin.className = show
+          ? 'px-2.5 rounded-md bg-sky-500 text-slate-950 font-bold shadow-md shadow-sky-500/40 ring-2 ring-sky-200 transition'
+          : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+      }
+
+      bRightWin.onclick = (e) => {
+        e.stopPropagation();
+        updateRightWinState(!isRightWinVisible);
+      };
+
+      // 「コースのみ」ボタンのすぐ隣に配置し、初期状態は点灯（表示中）にする
+      wrap.insertBefore(bRightWin, btnClean);
+      updateRightWinState(true);
+
+      // 「コースのみ」が解除された時も設定パネルの点灯状態を同期
+      btnClean.addEventListener('click', () => {
+        setTimeout(() => {
+          const sidebar = document.getElementById('sidebar');
+          const currentlyVisible = sidebar && sidebar.style.display !== 'none';
+          isRightWinVisible = Boolean(currentlyVisible);
+          bRightWin.className = isRightWinVisible
+            ? 'px-2.5 rounded-md bg-sky-500 text-slate-950 font-bold shadow-md shadow-sky-500/40 ring-2 ring-sky-200 transition'
+            : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition border border-slate-700';
+        }, 20);
+      });
+    })();
+    // -------------------------------------------------------------------------
+    // 【右ウィンドウ（設定パネル）単体ON/OFF切替ボタン】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
