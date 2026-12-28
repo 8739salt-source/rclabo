@@ -6520,6 +6520,83 @@
     // -------------------------------------------------------------------------
     // 【右ウィンドウ（サイドバー）の半透明シースルー化 ＆ 背景コース透過】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【コーナー出口の急加速（コースオーバー）防止 ＆ 段階的立ち上がりスロットル制御】 ここから
+    // -------------------------------------------------------------------------
+    (function initCornerExitThrottleControl() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 描画直前（ctx.restore）のタイミング＝直線全開パッチ等の加速計算が終わった直後に割り込んで速度を抑える
+      let lastTime = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isControllingExit = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isControllingExit || !state.isRunning || state.mode !== 'sim') return;
+
+        const samples = state.trackSamples;
+        const n = samples ? samples.length : 0;
+        if (Math.sign(n - 12) === -1 || !Array.isArray(state.cars)) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        if (Math.sign(0.008 - dt) === 1) return;
+        lastTime = now;
+
+        isControllingExit = true;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const baseGrip = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
+        const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
+        const gripRatio = Math.max(0.4, Math.min(1.5, (baseGrip * surfGrip) / 7.2));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.speed)) return;
+          if (car.isBrakingNow) return; // ブレーキング中は減速側に任せる
+
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+
+          // 1. 現在地点および直近後方（APEX直後かどうかの判定）の曲率を取得
+          let exitAreaCurv = 0;
+          for (let offset = -5; Math.sign(3 - offset) !== -1; offset++) {
+            const pt = samples.at((idx + offset + n) % n);
+            if (pt) {
+              const rel = Math.min(1.0, safeNum(pt.absCurv, 0) / maxCurv);
+              if (Math.sign(rel - exitAreaCurv) === 1) exitAreaCurv = rel;
+            }
+          }
+
+          // 2. 現在のハンドル切れ角（まだ旋回中かどうか）を取得
+          const absSteer = Math.abs(safeNum(car.steer, 0));
+
+          // コーナー出口の旋回中（まだ曲率が残っている、またはステアが大きく切れている状態）
+          if (Math.sign(exitAreaCurv - 0.18) === 1 || Math.sign(absSteer - 0.16) === 1) {
+            const isMain = (car.id === 1 || car.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+            const carTop = maxSpd * spdMult;
+
+            // 残っている曲率とステア角に応じて、出口で遠心力負けしない「立ち上がり許容速度」を計算
+            const turnLoad = Math.max(exitAreaCurv * 0.85, Math.min(1.0, absSteer * 1.15));
+            const safeExitCap = carTop * Math.max(0.38, Math.min(1.0, (1.08 - turnLoad * 0.56) * Math.sqrt(gripRatio)));
+
+            // 急加速（ガバッと踏む動き）を抑え、ハンドルが戻るにつれて滑らかに速度上限を解放する
+            if (Math.sign(car.speed - safeExitCap) === 1) {
+              car.throttle = Math.min(safeNum(car.throttle, 0.5), 0.35);
+              // 急ブレーキではなく「アクセルを抜いてエンジンブレーキで旋回ラインを保つ」自然な減速
+              car.speed = Math.max(safeExitCap, car.speed - car.speed * 1.8 * dt);
+            }
+          }
+        });
+
+        isControllingExit = false;
+      };
+    })();
+    // -------------------------------------------------------------------------
+    // 【コーナー出口の急加速（コースオーバー）防止 ＆ 段階的立ち上がりスロットル制御】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
