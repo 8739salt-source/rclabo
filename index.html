@@ -7691,6 +7691,53 @@
     // -------------------------------------------------------------------------
     // 【右ウィンドウ（設定パネル）単体ON/OFF切替ボタン】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【パネル非表示ロック（他ボタン押下時の勝手な再表示を完全防止）】 ここから
+    // -------------------------------------------------------------------------
+    (function lockPanelVisibilityStates() {
+      const btnClean = document.getElementById('btn-course-only-view');
+      const btnRight = document.getElementById('btn-toggle-right-win');
+      const sidebar = document.getElementById('sidebar');
+      const hudWrap = document.getElementById('hud-telemetry-wrapper');
+      const tower = document.getElementById('live-timing-tower');
+
+      let lockCourseOnly = false;
+      let lockRightHidden = false;
+
+      // 現在のボタン点灯状態から「本来隠すべき状態」を同期して強制維持する
+      function enforceLockedVisibility() {
+        if (btnClean) {
+          lockCourseOnly = btnClean.className.includes('bg-indigo-500');
+        }
+        if (btnRight) {
+          lockRightHidden = !btnRight.className.includes('bg-sky-500');
+        }
+
+        if (lockCourseOnly) {
+          if (sidebar && sidebar.style.display !== 'none') sidebar.style.setProperty('display', 'none', 'important');
+          if (hudWrap && hudWrap.style.display !== 'none') hudWrap.style.setProperty('display', 'none', 'important');
+          if (tower && tower.style.display !== 'none') tower.style.setProperty('display', 'none', 'important');
+        } else {
+          if (lockRightHidden) {
+            if (sidebar && sidebar.style.display !== 'none') sidebar.style.setProperty('display', 'none', 'important');
+          }
+        }
+      }
+
+      // 他のどのボタンをクリックした直後でも、非表示ロックを最優先で再適用する
+      document.addEventListener('click', () => {
+        enforceLockedVisibility();
+        setTimeout(enforceLockedVisibility, 10);
+        setTimeout(enforceLockedVisibility, 40);
+        setTimeout(enforceLockedVisibility, 120);
+      }, true);
+
+      // 定期タイマー（LIVE TIMINGの150ms更新など）による勝手な再表示もブロック
+      setInterval(enforceLockedVisibility, 80);
+    })();
+    // -------------------------------------------------------------------------
+    // 【パネル非表示ロック（他ボタン押下時の勝手な再表示を完全防止）】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
