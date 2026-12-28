@@ -7152,55 +7152,130 @@
     // -------------------------------------------------------------------------
     // 【観戦演出（1/2）：F1中継風ライブ順位表 ＆ タイム差ギャップボード】 ここまで
     // -------------------------------------------------------------------------
-    // -------------------------------------------------------------------------
-    // 【観戦演出（2/2）：注目マシン追従 ＆ バトルフォーカス中継カメラ】 ここから
+       // -------------------------------------------------------------------------
+    // 【観戦演出（2/2）：ロックオン安定化 ＆ 複数バトル手動スイッチャー付き中継カメラ】 ここから
     // -------------------------------------------------------------------------
     (function initBroadcastFollowCamera() {
       const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
 
-      // カメラモード: 'off'(全体俯瞰) | 'main'(#1自車追従) | 'battle'(一番熱いバトルへ自動ズーム)
+      // カメラモード: 'off'(全体俯瞰) | 'main'(#1自車追従) | 'battle'(バトル中継)
       let camMode = 'off';
       let camX = 0;
       let camY = 0;
       let camZoom = 1.0;
 
-      // 上部ツールバーに「カメラ:全体 / #1追従 / バトル中継」切替ボタンを追加
+      // バトルロックオン管理用変数（目まぐるしい自動切替を防止）
+      let lockedPairIds = null; // [idA, idB]
+      let lockHoldTimer = 0;    // 最低ロック維持時間（秒）
+      let lastCamTime = performance.now();
+
+      // コース上の全車両ペアを「接近度（バトル熱度）順」にリストアップする関数
+      function getRankedBattlePairs() {
+        const pairs = new Array();
+        if (!Array.isArray(state.cars)) return pairs;
+
+        for (let i = 0; i < state.cars.length; i++) {
+          const cA = state.cars.at(i);
+          if (!cA || !Number.isFinite(cA.x) || !Number.isFinite(cA.y)) continue;
+          for (let j = i + 1; j < state.cars.length; j++) {
+            const cB = state.cars.at(j);
+            if (!cB || !Number.isFinite(cB.x) || !Number.isFinite(cB.y)) continue;
+            const d = Math.hypot(cB.x - cA.x, cB.y - cA.y);
+            pairs.push({ carA: cA, carB: cB, dist: d });
+          }
+        }
+        pairs.sort((a, b) => a.dist - b.dist);
+        return pairs;
+      }
+
+      // 上部ツールバーに「カメラ切替」＋「次のバトルへ ▶」スイッチャーを配置
       const mBtn = document.getElementById('btn-mode-design');
       const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      let battleInfoSpan = null;
+      let battleControlsBox = null;
+
       if (wrap && !document.getElementById('btn-broadcast-cam')) {
+        const camGroup = document.createElement('div');
+        camGroup.className = 'flex items-center bg-slate-950 p-1 rounded-lg border border-slate-800 gap-1.5';
+
         const bCam = document.createElement('button');
         bCam.id = 'btn-broadcast-cam';
         bCam.textContent = 'カメラ:全体';
-        bCam.title = 'TV中継カメラモードを切り替えます（全体俯瞰 → #1自車追従 → バトル自動ズーム）';
-        bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition border border-slate-700';
+        bCam.title = 'TV中継カメラモードを切り替えます（全体俯瞰 → #1自車追従 → バトル中継）';
+        bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition';
+
+        battleControlsBox = document.createElement('div');
+        battleControlsBox.className = 'hidden items-center gap-1.5 pl-1.5 border-l border-slate-800';
+
+        battleInfoSpan = document.createElement('span');
+        battleInfoSpan.className = 'text-[11px] font-mono-tech font-bold text-amber-300 whitespace-nowrap';
+        battleInfoSpan.textContent = '探索中...';
+
+        const bNextBattle = document.createElement('button');
+        bNextBattle.textContent = '次のバトル ▶';
+        bNextBattle.title = '別の接近バトルへカメラを切り替えます';
+        bNextBattle.className = 'px-2 py-1 rounded bg-slate-800 hover:bg-amber-600 text-slate-200 hover:text-white text-[11px] font-semibold transition whitespace-nowrap';
+
+        bNextBattle.onclick = () => {
+          const pairs = getRankedBattlePairs();
+          if (pairs.length === 0) return;
+
+          // 現在ロック中のペアの「次の順位のペア」を探して切り替え
+          let nextIdx = 0;
+          if (lockedPairIds) {
+            const curIdx = pairs.findIndex(p =>
+              (p.carA.id === lockedPairIds.at(0) && p.carB.id === lockedPairIds.at(1)) ||
+              (p.carA.id === lockedPairIds.at(1) && p.carB.id === lockedPairIds.at(0))
+            );
+            if (curIdx !== -1) {
+              nextIdx = (curIdx + 1) % pairs.length;
+            }
+          }
+          const chosen = pairs.at(nextIdx);
+          lockedPairIds = new Array(chosen.carA.id, chosen.carB.id);
+          lockHoldTimer = 6.0; // 手動で切り替えた後は最低6秒間そのバトルにしっかりロックオン
+          if (battleInfoSpan) {
+            battleInfoSpan.textContent = `#${chosen.carA.id} vs #${chosen.carB.id}`;
+          }
+        };
+
+        battleControlsBox.appendChild(battleInfoSpan);
+        battleControlsBox.appendChild(bNextBattle);
 
         bCam.onclick = () => {
           if (camMode === 'off') {
             camMode = 'main';
             bCam.textContent = 'カメラ:#1追従';
             bCam.className = 'px-2.5 py-1.5 rounded-md bg-sky-600 text-white text-xs font-semibold transition shadow';
-            if (typeof showToast === 'function') showToast('中継カメラ：#1（自車）をズーム追従します');
+            battleControlsBox.classList.add('hidden');
+            battleControlsBox.classList.remove('flex');
           } else if (camMode === 'main') {
             camMode = 'battle';
+            lockedPairIds = null;
+            lockHoldTimer = 0;
             bCam.textContent = 'カメラ:バトル中継';
             bCam.className = 'px-2.5 py-1.5 rounded-md bg-amber-600 text-white text-xs font-semibold transition shadow';
-            if (typeof showToast === 'function') showToast('中継カメラ：最も接近しているバトル集団を自動ズーム追従します');
+            battleControlsBox.classList.remove('hidden');
+            battleControlsBox.classList.add('flex');
           } else {
             camMode = 'off';
             bCam.textContent = 'カメラ:全体';
-            bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition border border-slate-700';
-            if (typeof showToast === 'function') showToast('中継カメラ：全体俯瞰モードに戻りました');
+            bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition';
+            battleControlsBox.classList.add('hidden');
+            battleControlsBox.classList.remove('flex');
           }
         };
-        wrap.appendChild(bCam);
+
+        camGroup.appendChild(bCam);
+        camGroup.appendChild(battleControlsBox);
+        wrap.appendChild(camGroup);
       }
 
-      // 描画フレームごとにカメラの目標座標とズーム倍率を滑らかに計算し、Canvas全体へ適用
+      // 描画フレームごとのカメラ追従処理
       const _origClearRect = ctx.clearRect.bind(ctx);
       let isCameraTransformed = false;
 
       ctx.clearRect = function(x, y, w, h) {
-        // 前フレームのカメラ変換が残っていればリセット
         if (isCameraTransformed) {
           ctx.restore();
           isCameraTransformed = false;
@@ -7208,7 +7283,10 @@
 
         _origClearRect(x, y, w, h);
 
-        // デザインモード中または「全体俯瞰」時は変換しない
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastCamTime) / 1000));
+        lastCamTime = now;
+
         if (state.mode !== 'sim' || camMode === 'off' || !Array.isArray(state.cars) || state.cars.length === 0) {
           camZoom = 1.0;
           return;
@@ -7228,45 +7306,55 @@
             targetZoom = 1.75;
           }
         } else if (camMode === 'battle') {
-          // 最も車間距離が近い2台（最も激しいバトルペア）を自動検出
-          let minPairDist = Infinity;
-          let focusX = targetX;
-          let focusY = targetY;
+          if (Math.sign(lockHoldTimer) === 1) {
+            lockHoldTimer = Math.max(0, lockHoldTimer - dt);
+          }
 
-          for (let i = 0; i < state.cars.length; i++) {
-            const cA = state.cars.at(i);
-            if (!cA || !Number.isFinite(cA.x)) continue;
-            for (let j = i + 1; j < state.cars.length; j++) {
-              const cB = state.cars.at(j);
-              if (!cB || !Number.isFinite(cB.x)) continue;
-              const d = Math.hypot(cB.x - cA.x, cB.y - cA.y);
-              if (Math.sign(minPairDist - d) === 1) {
-                minPairDist = d;
-                focusX = (cA.x + cB.x) * 0.5;
-                focusY = (cA.y + cB.y) * 0.5;
-              }
+          let activeCarA = null;
+          let activeCarB = null;
+          let pairDist = Infinity;
+
+          // 現在ロック中のペアが有効かチェック
+          if (lockedPairIds) {
+            activeCarA = state.cars.find(c => c && c.id === lockedPairIds.at(0));
+            activeCarB = state.cars.find(c => c && c.id === lockedPairIds.at(1));
+            if (activeCarA && activeCarB) {
+              pairDist = Math.hypot(activeCarB.x - activeCarA.x, activeCarB.y - activeCarA.y);
             }
           }
 
-          if (Number.isFinite(minPairDist) && Math.sign(260 - minPairDist) === 1) {
-            targetX = focusX;
-            targetY = focusY;
-            // 2台が近いほどズームインし、少し離れるとワイドに引く
-            targetZoom = Math.max(1.35, Math.min(1.95, 2.05 - (minPairDist / 260)));
-          } else {
-            const leader = state.cars.at(0);
-            if (leader) { targetX = leader.x; targetY = leader.y; targetZoom = 1.45; }
+          // ロック時間が切れて、かつ2台が離れすぎた(280px超)場合のみ、最も近いバトルへ自動更新
+          if (!activeCarA || !activeCarB || (lockHoldTimer === 0 && Math.sign(pairDist - 280) === 1)) {
+            const pairs = getRankedBattlePairs();
+            if (pairs.length !== 0) {
+              const topPair = pairs.at(0);
+              activeCarA = topPair.carA;
+              activeCarB = topPair.carB;
+              pairDist = topPair.dist;
+              lockedPairIds = new Array(activeCarA.id, activeCarB.id);
+              lockHoldTimer = 4.5; // 一度映したら最低4.5秒は同じペアを落ち着いて映す
+            }
+          }
+
+          if (activeCarA && activeCarB) {
+            targetX = (activeCarA.x + activeCarB.x) * 0.5;
+            targetY = (activeCarA.y + activeCarB.y) * 0.5;
+            // 2台が画面内に余裕を持って収まるようズーム倍率を滑らかに調整
+            targetZoom = Math.max(1.25, Math.min(1.85, 2.0 - (pairDist / 320)));
+            if (battleInfoSpan) {
+              battleInfoSpan.textContent = `#${activeCarA.id} vs #${activeCarB.id}`;
+            }
           }
         }
 
-        // カメラ移動とズームに映画のような滑らかなダンピング（慣性追従）を適用
         if (camX === 0 && camY === 0) {
           camX = targetX;
           camY = targetY;
         }
-        camX += (targetX - camX) * 0.08;
-        camY += (targetY - camY) * 0.08;
-        camZoom += (targetZoom - camZoom) * 0.06;
+        // カメラのパン速度をマイルドにして酔いにくく滑らかに追従
+        camX += (targetX - camX) * 0.055;
+        camY += (targetY - camY) * 0.055;
+        camZoom += (targetZoom - camZoom) * 0.045;
 
         ctx.save();
         ctx.translate(cw * 0.5, ch * 0.5);
@@ -7276,7 +7364,7 @@
       };
     })();
     // -------------------------------------------------------------------------
-    // 【観戦演出（2/2）：注目マシン追従 ＆ バトルフォーカス中継カメラ】 ここまで
+    // 【観戦演出（2/2）：ロックオン安定化 ＆ 複数バトル手動スイッチャー付き中継カメラ】 ここまで
     // -------------------------------------------------------------------------
 
   </script>
