@@ -7278,7 +7278,73 @@
     // -------------------------------------------------------------------------
     // 【観戦演出（2/2）：シンプル車両固定追従カメラ（全体 ⇔ #1〜#6指定追従）】 ここまで
     // -------------------------------------------------------------------------
-     
+         // -------------------------------------------------------------------------
+    // 【上部エリア（ヘッダー）のボタンはみ出し・ズレ完全修正CSS】 ここから
+    // -------------------------------------------------------------------------
+    (function fixHeaderButtonOverflow() {
+      const styleId = 'custom-header-overflow-fix';
+      if (document.getElementById(styleId)) return;
+
+      const st = document.createElement('style');
+      st.id = styleId;
+      st.textContent = `
+        /* ヘッダー全体をコンテンツ量に合わせて柔軟に広げ、はみ出しを完全防止 */
+        header {
+          position: relative !important;
+          z-index: 45 !important;
+          height: auto !important;
+          min-height: 48px !important;
+          max-height: none !important;
+          overflow: visible !important;
+          display: flex !important;
+          flex-wrap: wrap !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          gap: 6px 10px !important;
+          padding: 6px 12px !important;
+        }
+        /* ヘッダー内のボタングループも画面幅に合わせて自然に折り返す */
+        header > div {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          align-items: center !important;
+          gap: 5px !important;
+          max-width: 100% !important;
+        }
+        /* 各ボタンの縦ズレ（ベースラインズレ）をなくし、サイズを均一に整列 */
+        header button {
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          height: 28px !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          vertical-align: middle !important;
+          margin: 0 !important;
+        }
+        /* タイトルロゴ部分は縮みすぎないよう保護 */
+        header h1 {
+          white-space: nowrap !important;
+          flex-shrink: 0 !important;
+        }
+      `;
+      document.head.appendChild(st);
+
+      // ヘッダーの高さが2段になった場合でも、右サイドバーの上端がヘッダーに被らないよう自動追従
+      const header = document.querySelector('header');
+      const sidebar = document.getElementById('sidebar');
+      if (header && sidebar && typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => {
+          const h = header.offsetHeight || 50;
+          sidebar.style.setProperty('top', `${h}px`, 'important');
+        });
+        ro.observe(header);
+      }
+    })();
+    // -------------------------------------------------------------------------
+    // 【上部エリア（ヘッダー）のボタンはみ出し・ズレ完全修正CSS】 ここまで
+    // -------------------------------------------------------------------------
+
   </script>
 </body>
 </html>
