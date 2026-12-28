@@ -6986,6 +6986,298 @@
     // -------------------------------------------------------------------------
     // 【反撃ブーストの誤発動防止（対向車除外・並走経由の厳密追い越し判定）】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【観戦演出（1/2）：F1中継風ライブ順位表 ＆ タイム差ギャップボード】 ここから
+    // -------------------------------------------------------------------------
+    (function initLiveTimingTower() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      if (document.getElementById('live-timing-tower')) return;
+
+      // 画面左下にコンパクトなF1中継風タイミングモニターを配置
+      const tower = document.createElement('div');
+      tower.id = 'live-timing-tower';
+      tower.className = 'fixed bottom-12 left-3 z-30 glass-panel rounded-lg p-2.5 text-xs shadow-xl border border-slate-700/80 min-w-[215px] select-none transition-opacity';
+      tower.style.backgroundColor = 'rgba(15, 23, 42, 0.72)';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'flex items-center justify-between border-b border-slate-700/80 pb-1.5 mb-1.5';
+      const titleTxt = document.createElement('span');
+      titleTxt.className = 'font-bold text-[11px] tracking-wider text-slate-200 flex items-center gap-1.5';
+      titleTxt.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>LIVE TIMING';
+
+      const toggleBtn = document.createElement('button');
+      toggleBtn.textContent = '最小化';
+      toggleBtn.className = 'text-[10px] text-slate-400 hover:text-white px-1.5 py-0.5 rounded bg-slate-800/80';
+      titleRow.appendChild(titleTxt);
+      titleRow.appendChild(toggleBtn);
+
+      const listContainer = document.createElement('div');
+      listContainer.className = 'space-y-1';
+
+      tower.appendChild(titleRow);
+      tower.appendChild(listContainer);
+      document.body.appendChild(tower);
+
+      let isMinimized = false;
+      toggleBtn.onclick = () => {
+        isMinimized = !isMinimized;
+        listContainer.style.display = isMinimized ? 'none' : 'block';
+        toggleBtn.textContent = isMinimized ? '展開' : '最小化';
+      };
+
+      // 各車両の累積周回進行度（ラップ数 + コース進行率）を追跡
+      const carProgressMap = new Map();
+
+      function resetProgressTracking() {
+        carProgressMap.clear();
+      }
+      if (el.btnRestart) el.btnRestart.addEventListener('click', resetProgressTracking);
+
+      // 順位とギャップを定期更新（150ms間隔で軽量動作）
+      setInterval(() => {
+        // デザインモード中、または「コースのみ:ON」中は自動で隠す
+        const bClean = document.getElementById('btn-course-only-view');
+        const isClean = bClean && bClean.textContent.includes('ON');
+        if (state.mode !== 'sim' || isClean) {
+          tower.style.display = 'none';
+          return;
+        }
+        tower.style.display = 'block';
+
+        const samples = state.trackSamples;
+        const n = samples ? samples.length : 0;
+        if (Math.sign(n - 12) === -1 || !Array.isArray(state.cars) || state.cars.length === 0) return;
+
+        const trackLen = Math.max(100, safeNum(state.trackLength, n * 12));
+        const rankedList = new Array();
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const ratio = idx / n;
+
+          let prog = carProgressMap.get(car.id);
+          if (!prog) {
+            prog = { laps: 0, lastRatio: ratio };
+            carProgressMap.set(car.id, prog);
+          } else {
+            // スタートライン通過判定（0.85以上から0.15未満へ跨いだら+1周、逆走跨ぎは-1周）
+            if (Math.sign(prog.lastRatio - 0.80) === 1 && Math.sign(0.20 - ratio) === 1) {
+              prog.laps += 1;
+            } else if (Math.sign(0.20 - prog.lastRatio) === 1 && Math.sign(ratio - 0.80) === 1) {
+              prog.laps -= 1;
+            }
+            prog.lastRatio = ratio;
+          }
+
+          const totalDist = (prog.laps + ratio) * trackLen;
+          rankedList.push({ car, totalDist, laps: prog.laps });
+        });
+
+        // 走行距離の長い順にソート（1位〜最下位）
+        rankedList.sort((a, b) => b.totalDist - a.totalDist);
+        if (rankedList.length === 0) return;
+
+        const leaderDist = rankedList.at(0).totalDist;
+        listContainer.textContent = '';
+
+        rankedList.forEach((item, rankIdx) => {
+          const c = item.car;
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between px-1.5 py-0.5 rounded bg-slate-900/75 font-mono-tech text-[11px]';
+
+          // 左側：順位 + カラーバー + 車番/名前
+          const left = document.createElement('div');
+          left.className = 'flex items-center gap-1.5';
+
+          const posSpan = document.createElement('span');
+          posSpan.className = rankIdx === 0 ? 'font-bold text-amber-400 w-3.5' : 'text-slate-400 w-3.5';
+          posSpan.textContent = String(rankIdx + 1);
+
+          const colorBar = document.createElement('span');
+          colorBar.className = 'w-1 h-3 rounded-full';
+          colorBar.style.backgroundColor = c.color || '#38bdf8';
+
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'font-bold text-slate-100';
+          nameSpan.textContent = `#${c.id}`;
+
+          left.appendChild(posSpan);
+          left.appendChild(colorBar);
+          left.appendChild(nameSpan);
+
+          // 中央：状態バッジ（BOOST / DRIFT / BRAKE）
+          const badgeSpan = document.createElement('span');
+          if (Math.sign(safeNum(c.comebackBoostTimer, 0)) === 1) {
+            badgeSpan.className = 'px-1 rounded bg-cyan-500/30 text-cyan-300 text-[9px] font-bold';
+            badgeSpan.textContent = 'BOOST';
+          } else if (Math.sign(safeNum(c.smoothDriftLevel, 0) - 0.25) === 1) {
+            badgeSpan.className = 'px-1 rounded bg-amber-500/30 text-amber-300 text-[9px] font-bold';
+            badgeSpan.textContent = 'DRIFT';
+          } else if (c.isBrakingNow) {
+            badgeSpan.className = 'px-1 rounded bg-rose-500/30 text-rose-300 text-[9px] font-bold';
+            badgeSpan.textContent = 'BRAKE';
+          }
+
+          // 右側：1位とのタイム差（ギャップ秒数）
+          const gapSpan = document.createElement('span');
+          if (rankIdx === 0) {
+            gapSpan.className = 'text-emerald-400 font-bold';
+            gapSpan.textContent = 'LEADER';
+          } else {
+            const distGap = Math.max(0, leaderDist - item.totalDist);
+            const lapDiff = Math.floor(distGap / trackLen);
+            if (Math.sign(lapDiff) === 1) {
+              gapSpan.className = 'text-rose-400 font-semibold';
+              gapSpan.textContent = `+${lapDiff} LAP`;
+            } else {
+              const estSpeed = Math.max(80, safeNum(c.speed, 220));
+              const secGap = distGap / estSpeed;
+              gapSpan.className = 'text-slate-300';
+              gapSpan.textContent = `+${secGap.toFixed(2)}s`;
+            }
+          }
+
+          row.appendChild(left);
+          row.appendChild(badgeSpan);
+          row.appendChild(gapSpan);
+          listContainer.appendChild(row);
+        });
+      }, 150);
+    })();
+    // -------------------------------------------------------------------------
+    // 【観戦演出（1/2）：F1中継風ライブ順位表 ＆ タイム差ギャップボード】 ここまで
+    // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【観戦演出（2/2）：注目マシン追従 ＆ バトルフォーカス中継カメラ】 ここから
+    // -------------------------------------------------------------------------
+    (function initBroadcastFollowCamera() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // カメラモード: 'off'(全体俯瞰) | 'main'(#1自車追従) | 'battle'(一番熱いバトルへ自動ズーム)
+      let camMode = 'off';
+      let camX = 0;
+      let camY = 0;
+      let camZoom = 1.0;
+
+      // 上部ツールバーに「カメラ:全体 / #1追従 / バトル中継」切替ボタンを追加
+      const mBtn = document.getElementById('btn-mode-design');
+      const wrap = mBtn && mBtn.parentElement ? mBtn.parentElement.parentElement : null;
+      if (wrap && !document.getElementById('btn-broadcast-cam')) {
+        const bCam = document.createElement('button');
+        bCam.id = 'btn-broadcast-cam';
+        bCam.textContent = 'カメラ:全体';
+        bCam.title = 'TV中継カメラモードを切り替えます（全体俯瞰 → #1自車追従 → バトル自動ズーム）';
+        bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition border border-slate-700';
+
+        bCam.onclick = () => {
+          if (camMode === 'off') {
+            camMode = 'main';
+            bCam.textContent = 'カメラ:#1追従';
+            bCam.className = 'px-2.5 py-1.5 rounded-md bg-sky-600 text-white text-xs font-semibold transition shadow';
+            if (typeof showToast === 'function') showToast('中継カメラ：#1（自車）をズーム追従します');
+          } else if (camMode === 'main') {
+            camMode = 'battle';
+            bCam.textContent = 'カメラ:バトル中継';
+            bCam.className = 'px-2.5 py-1.5 rounded-md bg-amber-600 text-white text-xs font-semibold transition shadow';
+            if (typeof showToast === 'function') showToast('中継カメラ：最も接近しているバトル集団を自動ズーム追従します');
+          } else {
+            camMode = 'off';
+            bCam.textContent = 'カメラ:全体';
+            bCam.className = 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition border border-slate-700';
+            if (typeof showToast === 'function') showToast('中継カメラ：全体俯瞰モードに戻りました');
+          }
+        };
+        wrap.appendChild(bCam);
+      }
+
+      // 描画フレームごとにカメラの目標座標とズーム倍率を滑らかに計算し、Canvas全体へ適用
+      const _origClearRect = ctx.clearRect.bind(ctx);
+      let isCameraTransformed = false;
+
+      ctx.clearRect = function(x, y, w, h) {
+        // 前フレームのカメラ変換が残っていればリセット
+        if (isCameraTransformed) {
+          ctx.restore();
+          isCameraTransformed = false;
+        }
+
+        _origClearRect(x, y, w, h);
+
+        // デザインモード中または「全体俯瞰」時は変換しない
+        if (state.mode !== 'sim' || camMode === 'off' || !Array.isArray(state.cars) || state.cars.length === 0) {
+          camZoom = 1.0;
+          return;
+        }
+
+        const cw = canvas.width || 800;
+        const ch = canvas.height || 600;
+        let targetX = cw * 0.5;
+        let targetY = ch * 0.5;
+        let targetZoom = 1.65;
+
+        if (camMode === 'main') {
+          const mainCar = state.cars.at(0);
+          if (mainCar && Number.isFinite(mainCar.x) && Number.isFinite(mainCar.y)) {
+            targetX = mainCar.x;
+            targetY = mainCar.y;
+            targetZoom = 1.75;
+          }
+        } else if (camMode === 'battle') {
+          // 最も車間距離が近い2台（最も激しいバトルペア）を自動検出
+          let minPairDist = Infinity;
+          let focusX = targetX;
+          let focusY = targetY;
+
+          for (let i = 0; i < state.cars.length; i++) {
+            const cA = state.cars.at(i);
+            if (!cA || !Number.isFinite(cA.x)) continue;
+            for (let j = i + 1; j < state.cars.length; j++) {
+              const cB = state.cars.at(j);
+              if (!cB || !Number.isFinite(cB.x)) continue;
+              const d = Math.hypot(cB.x - cA.x, cB.y - cA.y);
+              if (Math.sign(minPairDist - d) === 1) {
+                minPairDist = d;
+                focusX = (cA.x + cB.x) * 0.5;
+                focusY = (cA.y + cB.y) * 0.5;
+              }
+            }
+          }
+
+          if (Number.isFinite(minPairDist) && Math.sign(260 - minPairDist) === 1) {
+            targetX = focusX;
+            targetY = focusY;
+            // 2台が近いほどズームインし、少し離れるとワイドに引く
+            targetZoom = Math.max(1.35, Math.min(1.95, 2.05 - (minPairDist / 260)));
+          } else {
+            const leader = state.cars.at(0);
+            if (leader) { targetX = leader.x; targetY = leader.y; targetZoom = 1.45; }
+          }
+        }
+
+        // カメラ移動とズームに映画のような滑らかなダンピング（慣性追従）を適用
+        if (camX === 0 && camY === 0) {
+          camX = targetX;
+          camY = targetY;
+        }
+        camX += (targetX - camX) * 0.08;
+        camY += (targetY - camY) * 0.08;
+        camZoom += (targetZoom - camZoom) * 0.06;
+
+        ctx.save();
+        ctx.translate(cw * 0.5, ch * 0.5);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-camX, -camY);
+        isCameraTransformed = true;
+      };
+    })();
+    // -------------------------------------------------------------------------
+    // 【観戦演出（2/2）：注目マシン追従 ＆ バトルフォーカス中継カメラ】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
