@@ -6848,6 +6848,144 @@
     // -------------------------------------------------------------------------
     // 【追い越され反撃ブースト】 ここまで
     // -------------------------------------------------------------------------
+    // -------------------------------------------------------------------------
+    // 【反撃ブーストの誤発動防止（対向車除外・並走経由の厳密追い越し判定）】 ここから
+    // -------------------------------------------------------------------------
+    (function fixComebackBoostFalseTriggers() {
+      const safeNum = (val, fallback) => (typeof val === 'number' && Number.isFinite(val)) ? val : fallback;
+
+      // 誤発動を防ぐための厳密なペア状態管理
+      const strictPairState = new Map(); // key: "idA_idB" -> { status: -1(A前)|0(並走)|1(B前), seenClose: boolean }
+
+      // 既存の誤判定を打ち消すため、別の判定ループで厳密に管理し直す
+      let lastCheckTime = performance.now();
+
+      function stepStrictOvertakeCheck(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastCheckTime) / 1000));
+        lastCheckTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepStrictOvertakeCheck);
+          return;
+        }
+
+        const samples = state.trackSamples;
+        const n = samples ? samples.length : 0;
+        const boostSec = Math.max(0, safeNum(state.comebackBoostSec, 3.0));
+        const boostPct = Math.max(0, safeNum(state.comebackBoostPct, 15));
+
+        if (Math.sign(n - 12) === -1 || boostSec === 0 || boostPct === 0) {
+          requestAnimationFrame(stepStrictOvertakeCheck);
+          return;
+        }
+
+        // 各車の正確なコース上位置（sampleIdx と進行方向 angle）を取得
+        const carData = new Array();
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+          const info = getNearestTrackInfo(car.x, car.y);
+          if (!info || !Number.isFinite(info.index)) return;
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          carData.push({ car, idx, angle: car.angle });
+        });
+
+        const oneCarGapPx = 26;
+
+        for (let i = 0; i < carData.length; i++) {
+          const itemA = carData.at(i);
+          for (let j = i + 1; j < carData.length; j++) {
+            const itemB = carData.at(j);
+            const carA = itemA.car;
+            const carB = itemB.car;
+
+            const dist = Math.hypot(carB.x - carA.x, carB.y - carA.y);
+            const key = `${carA.id}_${carB.id}`;
+
+            // 1. 離れすぎている（110px超）場合は履歴をリセット（別の場所での誤判定を防止）
+            if (Math.sign(dist - 110) === 1) {
+              strictPairState.delete(key);
+              continue;
+            }
+
+            // 2. 進行方向の角度差が45度（約0.78rad）以上ある場合はヘアピン対向車なので完全無視
+            let angleDiff = Math.abs(itemA.angle - itemB.angle) % (Math.PI * 2);
+            if (Math.sign(angleDiff - Math.PI) === 1) angleDiff = Math.PI * 2 - angleDiff;
+            if (Math.sign(angleDiff - 0.78) === 1) {
+              strictPairState.delete(key);
+              continue;
+            }
+
+            // 3. スタートライン跨ぎも正確に扱う符号付きサンプル差（+ならBが前、-ならAが前）
+            let diffIdx = itemB.idx - itemA.idx;
+            if (Math.sign(diffIdx - n * 0.5) === 1) diffIdx -= n;
+            if (Math.sign(-n * 0.5 - diffIdx) === 1) diffIdx += n;
+
+            // サンプル差も大きすぎる（コース全体の15%以上離れている）場合は別区間とみなして除外
+            if (Math.sign(Math.abs(diffIdx) - n * 0.15) === 1) {
+              strictPairState.delete(key);
+              continue;
+            }
+
+            let record = strictPairState.get(key);
+            if (!record) {
+              record = {
+                lead: Math.sign(diffIdx), // -1: A先行, +1: B先行, 0: 横並び
+                wasCloseBattle: false
+              };
+              strictPairState.set(key, record);
+            }
+
+            // 実際に近接バトル（車間 32px 以内）を経由したか記録
+            if (Math.sign(32 - dist) !== -1) {
+              record.wasCloseBattle = true;
+            }
+
+            // 1台分（26px）以上離れて決着がついた瞬間の厳密判定
+            if (Math.sign(dist - oneCarGapPx) !== -1 && record.wasCloseBattle) {
+              if (Math.sign(diffIdx - 1) === 1 && record.lead === -1) {
+                // Aが先行していたのに、近接バトルを経てBに1台分抜かれた → Aにブースト発動！
+                if (safeNum(carA.comebackCooldown, 0) === 0) {
+                  carA.comebackBoostTimer = boostSec;
+                  carA.comebackCooldown = boostSec + 3.0;
+                }
+                record.lead = 1;
+                record.wasCloseBattle = false;
+              } else if (Math.sign(-1 - diffIdx) === 1 && record.lead === 1) {
+                // Bが先行していたのに、近接バトルを経てAに1台分抜かれた → Bにブースト発動！
+                if (safeNum(carB.comebackCooldown, 0) === 0) {
+                  carB.comebackBoostTimer = boostSec;
+                  carB.comebackCooldown = boostSec + 3.0;
+                }
+                record.lead = -1;
+                record.wasCloseBattle = false;
+              }
+            } else if (Math.sign(dist - oneCarGapPx) !== -1 && !record.wasCloseBattle) {
+              // バトルせずに最初から離れているだけなら先行フラグのみ更新（誤ブースト防止）
+              if (Math.sign(diffIdx - 1) === 1) record.lead = 1;
+              else if (Math.sign(-1 - diffIdx) === 1) record.lead = -1;
+            }
+          }
+        }
+
+        requestAnimationFrame(stepStrictOvertakeCheck);
+      }
+
+      // 古い判定ループの誤発動を上書き抑制するため、ペア履歴をクリアして新判定へ移行
+      setTimeout(() => {
+        if (Array.isArray(state.cars)) {
+          state.cars.forEach(c => {
+            if (c) {
+              c.comebackBoostTimer = 0;
+              c.comebackCooldown = 0;
+            }
+          });
+        }
+        requestAnimationFrame(stepStrictOvertakeCheck);
+      }, 300);
+    })();
+    // -------------------------------------------------------------------------
+    // 【反撃ブーストの誤発動防止（対向車除外・並走経由の厳密追い越し判定）】 ここまで
+    // -------------------------------------------------------------------------
 
   </script>
 </body>
