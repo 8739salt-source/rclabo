@@ -8595,6 +8595,136 @@
     // =========================================================================
     // 【スリップストリーム気流線（青い点線）表示ON/OFF切替パッチ（v14.3）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【オーバーテイク完了後の即座ブロック（カバーリング）パッチ（v14.4）】
+    // =========================================================================
+    (function initPostOvertakeBlock() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      const CLEAR_PASS_DIST = ONE_CAR_LEN * 1.22; // 1.22台分(約29px)前に出たらブロック開始
+
+      // 1. ヘッダーのバージョン表記を v14.4 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.4';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // ペアごとの前後関係履歴（-1: Aが前, +1: Bが前）
+      const passHistory = new Map();
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          passHistory.clear();
+          _origReset.apply(this, arguments);
+          if (Array.isArray(state.cars)) {
+            state.cars.forEach(c => {
+              if (!c) return;
+              c.blockTargetId = null;
+              c.blockTimer = 0;
+            });
+          }
+        };
+      }
+
+      let lastTime = performance.now();
+      function stepPostOvertakeBlock(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepPostOvertakeBlock);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepPostOvertakeBlock); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const maxSafeLat = trkWidth * 0.40;
+
+        // 全車のコース上位置を取得
+        const carList = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          if (typeof car.blockTimer !== 'number') { car.blockTimer = 0; car.blockTargetId = null; }
+          if (car.blockTimer > 0) {
+            car.blockTimer = Math.max(0, car.blockTimer - dt);
+            if (car.blockTimer === 0) car.blockTargetId = null;
+          }
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        // 1. 追い越し完了の検出（安全に1.22台分前に出た瞬間にブロックタイマー発動）
+        for (let i = 0; i < carList.length; i++) {
+          for (let j = i + 1; j < carList.length; j++) {
+            const A = carList[i], B = carList[j];
+            const dx = B.car.x - A.car.x, dy = B.car.y - A.car.y;
+            const dist = Math.hypot(dx, dy);
+            const key = `${A.car.id}_${B.car.id}`;
+
+            if (dist > 120) { passHistory.delete(key); continue; }
+
+            let angDiff = Math.abs(A.car.angle - B.car.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.70) { passHistory.delete(key); continue; }
+
+            // Aから見たBの前後位置（+ならBが前、-ならAが前）
+            const fwdB = dx * Math.cos(A.car.angle) + dy * Math.sin(A.car.angle);
+            const prevSign = passHistory.get(key) || 0;
+
+            if (fwdB <= -CLEAR_PASS_DIST) {
+              // AがBを完全に抜き切った！
+              if (prevSign === 1) {
+                A.car.blockTargetId = B.car.id;
+                A.car.blockTimer = 2.2; // 2.2秒間、抜いた相手の前に出てブロック
+              }
+              passHistory.set(key, -1);
+            } else if (fwdB >= CLEAR_PASS_DIST) {
+              // BがAを完全に抜き切った！
+              if (prevSign === -1) {
+                B.car.blockTargetId = A.car.id;
+                B.car.blockTimer = 2.2;
+              }
+              passHistory.set(key, 1);
+            } else if (prevSign === 0 && Math.abs(fwdB) > 15) {
+              passHistory.set(key, Math.sign(fwdB));
+            }
+          }
+        }
+
+        // 2. ブロック実行中の車両を「抜いた相手の横位置(signedLat)」の真前へスムーズに誘導
+        carList.forEach(({ car, info }) => {
+          if (car.blockTimer <= 0 || car.blockTargetId === null || car.isBrakingNow) return;
+          // 別の車を追い越し中の場合はブロックより追い越しを優先
+          if (car.passingTargetId !== null && car.passingTargetId !== undefined) return;
+
+          const targetObj = carList.find(item => item.car.id === car.blockTargetId);
+          if (!targetObj) { car.blockTimer = 0; return; }
+
+          const behindCar = targetObj.car;
+          const dx = behindCar.x - car.x, dy = behindCar.y - car.y;
+          const fwdBehind = dx * Math.cos(car.angle) + dy * Math.sin(car.angle);
+
+          // 相手が後方 26px〜110px にいる間だけ進路を塞ぐ（接触距離26px未満なら安全のため無理に被せない）
+          if (fwdBehind < -26 && fwdBehind > -110) {
+            const desiredBlockLat = Math.max(-maxSafeLat, Math.min(maxSafeLat, targetObj.info.signedLat));
+            const latDiff = desiredBlockLat - info.signedLat;
+            const blockSteer = Math.max(-0.36, Math.min(0.36, latDiff / Math.max(15, trkWidth * 0.30)));
+            car.angle += blockSteer * dt * 3.8;
+          }
+        });
+
+        requestAnimationFrame(stepPostOvertakeBlock);
+      }
+      requestAnimationFrame(stepPostOvertakeBlock);
+    })();
+    // =========================================================================
+    // 【オーバーテイク完了後の即座ブロック（カバーリング）パッチ（v14.4）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
