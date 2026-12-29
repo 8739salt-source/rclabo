@@ -8725,6 +8725,140 @@
     // =========================================================================
     // 【オーバーテイク完了後の即座ブロック（カバーリング）パッチ（v14.4）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【被スリップストリーム時の前走車減速 ＆ 調整スライダーパッチ（v14.5）】
+    // =========================================================================
+    (function initSlipstreamLeadDragSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 前走車の速度低下率（%: 0〜15、デフォルト4%）
+      state.slipLeadDragPct = safeNum(state.slipLeadDragPct, 4);
+
+      // 1. ヘッダーのバージョン表記を v14.5 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.5';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. スリップに入られている前走車の検出と速度低下処理
+      let lastTime = performance.now();
+      function stepLeadCarDrag(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepLeadCarDrag);
+          return;
+        }
+
+        const dragPct = Math.max(0, safeNum(state.slipLeadDragPct, 4));
+        if (dragPct === 0 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepLeadCarDrag);
+          return;
+        }
+
+        const slipMaxDist = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+        const slipWidth = Math.max(10, safeNum(state.slipHalfWidth, 38));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const dragRatio = dragPct / 100;
+
+        // 全車について「後ろの車が自分のスリップエリアに入っているか」をチェック
+        state.cars.forEach(leadCar => {
+          if (!leadCar || !Number.isFinite(leadCar.x) || !Number.isFinite(leadCar.y) || !Number.isFinite(leadCar.angle)) return;
+          if (leadCar.isBrakingNow || leadCar.speed < 60) return;
+
+          const fx = Math.cos(leadCar.angle), fy = Math.sin(leadCar.angle);
+          const rx = -fy, ry = fx;
+          let maxCloseFactor = 0;
+
+          state.cars.forEach(chaser => {
+            if (!chaser || chaser === leadCar || !chaser.slipstreamActive) return;
+            if (!Number.isFinite(chaser.x) || !Number.isFinite(chaser.y)) return;
+
+            const dx = chaser.x - leadCar.x;
+            const dy = chaser.y - leadCar.y;
+            const fwd = dx * fx + dy * fy; // 後続車はマイナスになる
+            const lat = dx * rx + dy * ry;
+
+            if (fwd < -14 && fwd >= -slipMaxDist && Math.abs(lat) <= slipWidth) {
+              const proximity = 1.0 - (Math.abs(fwd) / slipMaxDist); // 近いほど1.0に近づく
+              const factor = 0.5 + 0.5 * proximity;
+              if (factor > maxCloseFactor) maxCloseFactor = factor;
+            }
+          });
+
+          // スリップに入られている場合、前走車の最高速と現在速度をわずかに引き下げる
+          if (maxCloseFactor > 0) {
+            const isMain = (leadCar.id === 1 || leadCar.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(leadCar.randomSpecMult && leadCar.randomSpecMult.maxSpeed, 1.0);
+            const penalizedTop = maxSpd * spdMult * (1.0 - dragRatio * maxCloseFactor);
+
+            if (leadCar.speed > penalizedTop) {
+              leadCar.speed = Math.max(penalizedTop, leadCar.speed - (maxSpd * dragRatio * 1.6) * dt);
+            }
+          }
+        });
+
+        requestAnimationFrame(stepLeadCarDrag);
+      }
+      requestAnimationFrame(stepLeadCarDrag);
+
+      // 3. 右サイドバーの「スリップストリームエリア調整」内に「被スリップ減速」スライダーを追加
+      function mountLeadDragSlider() {
+        const slipBox = document.getElementById('slipstream-settings-box');
+        if (!slipBox || document.getElementById('inp-slip-leaddrag')) return;
+
+        const row = document.createElement('div');
+        row.innerHTML = `
+          <div class="flex justify-between text-xs mb-0.5">
+            <span class="text-slate-300">被スリップ減速（前走車）</span>
+            <span id="val-slip-leaddrag" class="font-mono-tech text-rose-300 font-bold">-${Math.round(state.slipLeadDragPct)}%</span>
+          </div>
+          <input id="inp-slip-leaddrag" type="range" min="0" max="15" step="1" value="${state.slipLeadDragPct}" class="w-full" />
+        `;
+        slipBox.appendChild(row);
+
+        const inp = document.getElementById('inp-slip-leaddrag');
+        const val = document.getElementById('val-slip-leaddrag');
+        inp.oninput = () => {
+          state.slipLeadDragPct = parseFloat(inp.value) || 0;
+          val.textContent = `-${Math.round(state.slipLeadDragPct)}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      setTimeout(mountLeadDragSlider, 550);
+      document.addEventListener('click', () => setTimeout(mountLeadDragSlider, 45));
+
+      // 4. セーブ・復元・スロット保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.slipLeadDragPct = state.slipLeadDragPct;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.slipLeadDragPct === 'number') {
+            state.slipLeadDragPct = data.slipLeadDragPct;
+          }
+          mountLeadDragSlider();
+          const inp = document.getElementById('inp-slip-leaddrag');
+          const val = document.getElementById('val-slip-leaddrag');
+          if (inp) inp.value = String(state.slipLeadDragPct);
+          if (val) val.textContent = `-${Math.round(state.slipLeadDragPct)}%`;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【被スリップストリーム時の前走車減速 ＆ 調整スライダーパッチ（v14.5）】 ここまで
+    // =========================================================================
+
     // =========================================================================
     // 【スリップストリーム関連スライダー調整幅の大幅拡張パッチ（v14.6）】
     // =========================================================================
