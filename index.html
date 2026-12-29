@@ -9198,6 +9198,81 @@
     // =========================================================================
     // 【集団戦＆エフェクト軽量化・FPS安定化パッチ（v14.9）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【追い越され反撃ブースト 青いオーラエフェクト表示ON/OFF切替パッチ（v14.10）】
+    // =========================================================================
+    (function addBoostAuraToggle() {
+      state.showBoostAura = state.showBoostAura !== false; // デフォルトON
+
+      // 1. ヘッダーのバージョン表記を v14.10 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.10';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. 反撃ブースト特有の「水色(34, 211, 238) ＋ 楕円(ellipse)」の描画を ON/OFF 制御
+      const _origEllipse = ctx.ellipse.bind(ctx);
+      ctx.ellipse = function(x, y, rx, ry, rot, startAngle, endAngle, ccw) {
+        if (!state.showBoostAura && state.mode === 'sim') {
+          const styleStr = String(ctx.strokeStyle || '');
+          // 反撃ブーストの青い楕円オーラ描画をスキップ
+          if (styleStr.includes('34, 211, 238') || styleStr === '#22d3ee') {
+            return;
+          }
+        }
+        return _origEllipse(x, y, rx, ry, rot, startAngle, endAngle, ccw);
+      };
+
+      // 3. 右サイドバーの「追い越され反撃ブースト」見出し横に「オーラ表示」チェックボックスを追加
+      function mountBoostAuraCheckbox() {
+        const secInp = document.getElementById('inp-comeback-sec');
+        if (!secInp || document.getElementById('chk-show-boostaura')) return;
+
+        const box = secInp.closest('.border-t') || secInp.parentElement?.parentElement;
+        const headerDiv = box ? box.firstElementChild : null;
+        if (!headerDiv) return;
+
+        headerDiv.className = 'flex items-center justify-between';
+        const lbl = document.createElement('label');
+        lbl.className = 'flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer shrink-0 ml-2';
+        lbl.innerHTML = `<input id="chk-show-boostaura" type="checkbox" ${state.showBoostAura ? 'checked' : ''} class="accent-cyan-400" /><span>オーラ表示</span>`;
+        headerDiv.appendChild(lbl);
+
+        const chk = document.getElementById('chk-show-boostaura');
+        chk.onchange = (e) => {
+          state.showBoostAura = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      setTimeout(mountBoostAuraCheckbox, 550);
+      document.addEventListener('click', () => setTimeout(mountBoostAuraCheckbox, 45));
+
+      // 4. セーブ・復元・スロット保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.showBoostAura = state.showBoostAura;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.showBoostAura === 'boolean') {
+            state.showBoostAura = data.showBoostAura;
+          }
+          mountBoostAuraCheckbox();
+          const chk = document.getElementById('chk-show-boostaura');
+          if (chk) chk.checked = state.showBoostAura;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【追い越され反撃ブースト 青いオーラエフェクト表示ON/OFF切替パッチ（v14.10）】 ここまで
+    // =========================================================================
 
 
   </script>
