@@ -9477,156 +9477,102 @@
     // =========================================================================
     // 【AIブレーキング思考改善：コーナー途中ブレーキ禁止（緊急回避は許可）v14.12】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【オーバースピード時の外への膨らみ（実速度域対応・シビアさ強化版）v14.14】
+       // =========================================================================
+    // 【実車挙動：前後荷重移動（トレイルブレーキング＆立ち上がりアンダーステア）v14.13】
     // =========================================================================
-    (function initOverspeedUndersteerSystem() {
+    (function initWeightTransferPhysics() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
-      // シビアさ（0%〜100%、デフォルト45%）
-      state.cornerSeverityPct = safeNum(state.cornerSeverityPct, 45);
-
-      // 1. ヘッダーのバージョン表記を v14.14 に更新
+      // 1. ヘッダーのバージョン表記を v14.13 に更新
       const updateVerBadge = () => {
         const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.14';
+        if (badge) badge.textContent = 'v14.13';
       };
       updateVerBadge();
       setTimeout(updateVerBadge, 300);
 
-      // 2. 実速度域（150〜380）に最適化した旋回限界＆アンダーステア押し出し
+      // 2. 各車両の前後荷重バランス（frontLoad: -1.0[リア荷重/加速] 〜 +1.0[フロント荷重/減速]）を計算
       let lastTime = performance.now();
-      function stepOverspeedPushOut(now) {
+      function stepWeightTransfer(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
         if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepOverspeedPushOut);
-          return;
-        }
-
-        const severity = Math.max(0, safeNum(state.cornerSeverityPct, 45)) / 100;
-        if (severity === 0 || safeNum(state.launchHoldTimer, 0) > 0.5) {
-          requestAnimationFrame(stepOverspeedPushOut);
+          requestAnimationFrame(stepWeightTransfer);
           return;
         }
 
         const s = state.trackSamples;
         const n = s ? s.length : 0;
-        if (n < 12) { requestAnimationFrame(stepOverspeedPushOut); return; }
+        if (n < 12) { requestAnimationFrame(stepWeightTransfer); return; }
 
-        const maxCurv = Math.max(0.002, safeNum(state.maxRaceCurv, 0.015));
-        const baseGrip = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
-        const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
 
         state.cars.forEach(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+          if (typeof car.frontLoad !== 'number') car.frontLoad = 0;
 
-          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
-          if (curSpd < 55) return;
+          const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (spd < 35) {
+            car.frontLoad *= 0.85;
+            return;
+          }
 
-          const info = getNearestTrackInfo(car.x, car.y);
-          const pt = s[info.index];
-          if (!pt) return;
+          const steer = safeNum(car.steer, 0);
+          const absSteer = Math.abs(steer);
+          const brakeVal = car.isBrakingNow ? Math.max(0.3, safeNum(car.brakeIntensity, 0.5)) : safeNum(car.brake, 0);
+          const throttleVal = safeNum(car.throttle, 0);
 
-          const curv = safeNum(pt.curvature, 0);
-          const relCurv = Math.abs(curv) / maxCurv; // 0.0(直線) 〜 1.0(コース最急コーナー)
-          if (relCurv < 0.18) return;
+          // ブレーキで前荷重(+)、アクセルで後荷重(-)へサスペンションがピッチング移動（慣性あり）
+          const targetLoad = Math.max(-1.0, Math.min(1.0, brakeVal * 1.15 - throttleVal * 0.75));
+          car.frontLoad += (targetLoad - car.frontLoad) * Math.min(1.0, dt * 7.5);
 
-          // グリップ係数（基準7.2 × 路面1.0 ＝ 1.0）
-          const isMain = (car.id === 1 || car.isMain === true);
-          const gripMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.grip, 1.0);
-          const gripFactor = Math.sqrt((baseGrip * gripMult * surfGrip) / 7.2);
+          // 【A】トレイルブレーキング効果（適度な前荷重 0.12〜0.75 でステアリングを切るとノーズがインに入る）
+          if (car.frontLoad > 0.12 && absSteer > 0.08) {
+            const optimalTrail = 1.0 - Math.abs(car.frontLoad - 0.55) * 0.8;
+            const turnInBonus = Math.max(0, optimalTrail) * absSteer * Math.sign(steer);
+            const extraYaw = turnInBonus * 0.65 * dt;
 
-          // コースの相対曲率に応じた現実的な旋回限界速度（最急コーナーで基準約145、緩いカーブで約280）
-          const baseLimit = 310 - relCurv * 165;
-          const cornerLimitSpd = Math.max(65, baseLimit * gripFactor);
-
-          // 限界速度を超過している場合、超過分とシビアさに応じて物理的にアウト側へ押し出す
-          if (curSpd > cornerLimitSpd) {
-            const excessRatio = (curSpd - cornerLimitSpd) / Math.max(35, cornerLimitSpd);
-            // シビアさ100%・大幅超過時は強烈に外へ膨らむ
-            const pushIntensity = Math.min(3.5, excessRatio * severity * 5.2);
-
-            const outSign = curv > 0 ? -1 : 1;
-            const outNx = pt.nx * outSign;
-            const outNy = pt.ny * outSign;
-
-            // 1. フロントタイヤが逃げてノーズがインを向ききらない（アンダーステア）
-            const understeerYaw = -Math.sign(curv) * pushIntensity * 1.45 * dt;
-            car.angle += understeerYaw;
-
-            // 2. 車体位置と速度ベクトルを遠心力方向（アウト側）へダイレクトに押し流す
-            const outSlideSpeed = curSpd * pushIntensity * 0.72;
-            car.x += outNx * outSlideSpeed * dt;
-            car.y += outNy * outSlideSpeed * dt;
-
+            car.angle += extraYaw;
             if (Number.isFinite(car.vx) && Number.isFinite(car.vy)) {
-              car.vx += outNx * outSlideSpeed * 2.4 * dt;
-              car.vy += outNy * outSlideSpeed * 2.4 * dt;
+              const cosE = Math.cos(extraYaw * 0.75), sinE = Math.sin(extraYaw * 0.75);
+              const nvx = car.vx * cosE - car.vy * sinE;
+              const nvy = car.vx * sinE + car.vy * cosE;
+              car.vx = nvx;
+              car.vy = nvy;
+            }
+          }
+
+          // 【B】立ち上がり加速時のリア荷重（フロント浮きによるアンダーステア＆パーシャルスロットル制御）
+          const info = getNearestTrackInfo(car.x, car.y);
+          const curPt = s[info.index];
+          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+
+          if (car.frontLoad < -0.25 && absSteer > 0.15 && curRelCurv > 0.25) {
+            const understeerPush = Math.abs(car.frontLoad) * absSteer * curRelCurv;
+            const pushOutYaw = -Math.sign(steer) * understeerPush * 0.52 * dt;
+            car.angle += pushOutYaw;
+
+            if (throttleVal > 0.75) {
+              car.throttle = Math.max(0.55, throttleVal - understeerPush * 0.6);
+              const curV = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0));
+              if (curV > maxSpd * 0.55) {
+                const trim = 1.0 - (0.12 * understeerPush * dt);
+                if (Number.isFinite(car.vx)) car.vx *= trim;
+                if (Number.isFinite(car.vy)) car.vy *= trim;
+                car.speed = curV * trim;
+              }
             }
           }
         });
 
-        requestAnimationFrame(stepOverspeedPushOut);
+        requestAnimationFrame(stepWeightTransfer);
       }
-      requestAnimationFrame(stepOverspeedPushOut);
-
-      // 3. 右サイドバー「車両/台数」タブに「オーバースピード膨らみ（シビアさ）」スライダーを追加
-      function mountSeveritySlider() {
-        const gripInp = document.getElementById('inp-car-grip');
-        if (!gripInp || document.getElementById('inp-corner-severity')) return;
-
-        const targetBlock = gripInp.parentElement;
-        if (!targetBlock || !targetBlock.parentElement) return;
-
-        const row = document.createElement('div');
-        row.className = 'pt-1';
-        row.innerHTML = `
-          <div class="flex justify-between text-xs mb-1">
-            <span class="text-amber-300 font-semibold">オーバースピード膨らみ(シビアさ)</span>
-            <span id="val-corner-severity" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.cornerSeverityPct)}%</span>
-          </div>
-          <input id="inp-corner-severity" type="range" min="0" max="100" step="5" value="${state.cornerSeverityPct}" class="w-full" />
-        `;
-        targetBlock.parentElement.insertBefore(row, targetBlock.nextSibling);
-
-        const inp = document.getElementById('inp-corner-severity');
-        const val = document.getElementById('val-corner-severity');
-        inp.oninput = () => {
-          state.cornerSeverityPct = parseFloat(inp.value) || 0;
-          val.textContent = `${Math.round(state.cornerSeverityPct)}%`;
-          if (typeof saveLabData === 'function') saveLabData();
-        };
-      }
-
-      setTimeout(mountSeveritySlider, 550);
-      document.addEventListener('click', () => setTimeout(mountSeveritySlider, 45));
-
-      // 4. セーブ・復元・スロット保存との連携
-      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
-        const _origCreate = createSavePayload;
-        createSavePayload = function() {
-          const p = _origCreate();
-          p.cornerSeverityPct = state.cornerSeverityPct;
-          return p;
-        };
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          if (data && typeof data.cornerSeverityPct === 'number') {
-            state.cornerSeverityPct = data.cornerSeverityPct;
-          }
-          mountSeveritySlider();
-          const inp = document.getElementById('inp-corner-severity');
-          const val = document.getElementById('val-corner-severity');
-          if (inp) inp.value = String(state.cornerSeverityPct);
-          if (val) val.textContent = `${Math.round(state.cornerSeverityPct)}%`;
-        };
-      }
+      requestAnimationFrame(stepWeightTransfer);
     })();
     // =========================================================================
-    // 【オーバースピード時の外への膨らみ（実速度域対応・シビアさ強化版）v14.14】 ここまで
+    // 【実車挙動：前後荷重移動（トレイルブレーキング＆立ち上がりアンダーステア）v14.13】 ここまで
     // =========================================================================
 
   </script>
