@@ -8058,301 +8058,196 @@
     // =========================================================================
     // 【コース＆全設定 複数スロット保存・切替システム】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【積極的スリップストリーム（2周目以降・実測最高速70%以上の高速域限定）】
     // =========================================================================
-    // 【規定周回数レースモード（設定可能＆チェッカーリザルト表示）】（1/2）
-    // =========================================================================
-    (function initLapRaceModeSystem() {
+    (function initActiveSlipstreamSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      const SLIP_MAX_DIST = ONE_CAR_LEN * 3.5;  // 約3台分後方（84px）まで有効エリア
+      const SLIP_SEEK_DIST = ONE_CAR_LEN * 6.0; // 約6台分先（144px）から積極的に後ろへ潜り込む
 
-      state.raceMode = Boolean(state.raceMode);
-      state.raceTotalLaps = safeNum(state.raceTotalLaps, 5);
-      state.raceResults = [];
-      state.raceElapsed = 0;
-      let finishGraceTimer = 0;
+      let observedSessionTopSpeed = 0; // スタートからの周回で記録された実測最高速
+      let lastTime = performance.now();
+      const activeSlipPairs = [];
 
-      function resetRaceStandings() {
-        state.raceResults = [];
-        state.raceElapsed = 0;
-        finishGraceTimer = 0;
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-
-        if (Array.isArray(state.cars)) {
-          state.cars.forEach(car => {
-            if (!car) return;
-            car.raceCompletedLaps = 0;
-            car.racePassedHalf = false;
-            car.raceFinished = false;
-            car.raceFinishTime = 0;
-            car.raceBestLap = null;
-            car.raceCurrentLapStart = 0;
-            car.racePrevRatio = n > 0 ? (getNearestTrackInfo(car.x, car.y).index / n) : 0;
-          });
-        }
-        hideResultModal();
-      }
-
+      // リセット時に実測最高速と周回カウントを初期化
       if (typeof resetCars === 'function') {
         const _origResetCars = resetCars;
         resetCars = function() {
+          observedSessionTopSpeed = 0;
           _origResetCars.apply(this, arguments);
-          resetRaceStandings();
+          if (Array.isArray(state.cars)) {
+            state.cars.forEach(c => {
+              if (!c) return;
+              c.slipLapCount = 0;
+              c.slipPassedHalf = false;
+              c.slipPrevRatio = 0;
+            });
+          }
         };
       }
 
-      function showResultModal() {
-        let modal = document.getElementById('race-result-modal');
-        if (!modal) {
-          modal = document.createElement('div');
-          modal.id = 'race-result-modal';
-          modal.className = 'fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs pointer-events-auto';
-          document.body.appendChild(modal);
+      function stepActiveSlipstream(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+        activeSlipPairs.length = 0;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepActiveSlipstream);
+          return;
         }
 
-        const leaderTime = state.raceResults.length > 0 ? state.raceResults[0].time : 0;
-        const fmtSec = (t) => {
-          if (t === null || !Number.isFinite(t)) return '--:--.--';
-          const m = Math.floor(t / 60);
-          const s = Math.floor(t % 60);
-          const ms = Math.floor((t % 1) * 100);
-          return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(2, '0')}`;
-        };
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepActiveSlipstream); return; }
 
-        const rowsHtml = state.raceResults.map((r, idx) => {
-          const rankColor = idx === 0 ? 'text-amber-400 font-bold' : (idx === 1 ? 'text-slate-200 font-bold' : (idx === 2 ? 'text-amber-600 font-bold' : 'text-slate-400'));
-          const gapText = idx === 0 ? fmtSec(r.time) : `+${(r.time - leaderTime).toFixed(2)}s`;
-          return `
-            <div class="flex items-center justify-between px-3 py-1.5 rounded bg-slate-900/90 border border-slate-800 font-mono-tech text-xs">
-              <div class="flex items-center gap-2">
-                <span class="${rankColor} w-6">${r.rank}位</span>
-                <span class="w-2.5 h-2.5 rounded-full" style="background:${r.color}"></span>
-                <span class="font-bold text-white">#${r.id}</span>
-                <span class="text-slate-400 text-[11px]">${r.name}</span>
-              </div>
-              <div class="flex items-center gap-3">
-                <span class="text-[10px] text-purple-300">BEST ${fmtSec(r.bestLap)}</span>
-                <span class="text-emerald-300 font-bold w-20 text-right">${gapText}</span>
-              </div>
-            </div>
-          `;
-        }).join('');
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
 
-        modal.innerHTML = `
-          <div class="glass-panel bg-slate-900/95 border-2 border-amber-400/80 rounded-2xl p-5 w-[92%] max-w-md shadow-2xl space-y-3">
-            <div class="flex items-center justify-between border-b border-slate-700 pb-2.5">
-              <div class="flex items-center gap-2">
-                <i class="fa-solid fa-flag-checkered text-amber-400 text-lg"></i>
-                <h2 class="text-sm font-bold tracking-wider text-white">RACE RESULTS <span class="text-amber-300 font-mono-tech">(${state.raceTotalLaps} LAPS)</span></h2>
-              </div>
-              <button id="btn-close-result-modal" class="text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800 text-xs font-bold">×</button>
-            </div>
-            <div class="space-y-1.5">${rowsHtml}</div>
-            <div class="pt-2 flex justify-end gap-2">
-              <button id="btn-replay-race" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow transition flex items-center justify-center gap-1.5">
-                <i class="fa-solid fa-rotate-left"></i> もう一度レーススタート
-              </button>
-            </div>
-          </div>
-        `;
-        modal.classList.remove('hidden');
+        // 1. 全車の周回進行と「スタートからの実測最高速度」を計測
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          if (typeof car.slipLapCount !== 'number') {
+            car.slipLapCount = 0;
+            car.slipPassedHalf = false;
+            car.slipPrevRatio = 0;
+          }
 
-        document.getElementById('btn-close-result-modal').onclick = hideResultModal;
-        document.getElementById('btn-replay-race').onclick = () => {
-          hideResultModal();
-          if (typeof resetCars === 'function') resetCars(false);
-        };
-      }
+          // 実測最高速の更新（ブースト分を除いた素の最高到達速度を記録）
+          if (Number.isFinite(car.speed) && car.speed > observedSessionTopSpeed) {
+            observedSessionTopSpeed = car.speed;
+          }
 
-      function hideResultModal() {
-        const modal = document.getElementById('race-result-modal');
-        if (modal) modal.classList.add('hidden');
-      }
-      // 毎フレームのレース進行＆ゴール判定
-      let lastTick = performance.now();
-      function stepRaceMode(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
-        lastTick = now;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const ratio = info.index / n;
 
-        if (state.mode === 'sim' && state.isRunning && !state.countdownActive && Array.isArray(state.cars)) {
-          const s = state.trackSamples;
-          const n = s ? s.length : 0;
-          if (n >= 12) {
-            state.raceElapsed += dt;
+          if (ratio > 0.42 && ratio < 0.65) car.slipPassedHalf = true;
+          if (car.slipPassedHalf && car.slipPrevRatio > 0.80 && ratio < 0.20) {
+            car.slipPassedHalf = false;
+            car.slipLapCount += 1; // 1周完了 → 2周目(slipLapCount >= 1)へ突入
+          }
+          car.slipPrevRatio = ratio;
 
-            state.cars.forEach(car => {
-              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
-              if (typeof car.raceCompletedLaps !== 'number') resetRaceStandings();
+          return { car, info };
+        }).filter(Boolean);
 
-              const idx = getNearestTrackInfo(car.x, car.y).index;
-              const ratio = idx / n;
+        // 発動に必要な最低速度（記録された実測最高速の70%以上）
+        const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.70);
 
-              if (ratio > 0.42 && ratio < 0.65) car.racePassedHalf = true;
+        // 2. 2周目以降（slipLapCount >= 1）かつ高速域に達している車両のみスリップ実行
+        carInfos.forEach(({ car, info }) => {
+          if (car.slipLapCount < 1) return; // 1周目は発生しない
+          if (car.isBrakingNow || car.speed < activeSpeedThreshold) return; // 相対的な高速域未満は発生しない
+          if (safeNum(state.launchHoldTimer, 0) > 0.5) return;
 
-              // スタートライン通過検出
-              if (car.racePassedHalf && car.racePrevRatio > 0.80 && ratio < 0.20) {
-                car.racePassedHalf = false;
-                car.raceCompletedLaps++;
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
 
-                const lapDur = state.raceElapsed - car.raceCurrentLapStart;
-                car.raceCurrentLapStart = state.raceElapsed;
-                if (lapDur > 1.0 && (car.raceBestLap === null || lapDur < car.raceBestLap)) {
-                  car.raceBestLap = lapDur;
-                }
+          let bestTarget = null;
+          let bestFwd = Infinity;
 
-                // レースモードの規定周回到達判定
-                if (state.raceMode && !car.raceFinished && car.raceCompletedLaps >= state.raceTotalLaps) {
-                  car.raceFinished = true;
-                  car.raceFinishTime = state.raceElapsed;
-                  state.raceResults.push({
-                    rank: state.raceResults.length + 1,
-                    id: car.id,
-                    name: car.name,
-                    color: car.color,
-                    time: car.raceFinishTime,
-                    bestLap: car.raceBestLap
-                  });
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x;
+            const dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
 
-                  if (state.raceResults.length === 1 && typeof showToast === 'function') {
-                    showToast(`🏁 チェッカーフラッグ！ #${car.id} が優勝！`);
-                  }
-                }
-              }
-              car.racePrevRatio = ratio;
-
-              // ゴール済み車両はクールダウン走行（速度控えめ）
-              if (state.raceMode && car.raceFinished) {
-                const coolCap = Math.max(80, safeNum(state.carSpec.maxSpeed, 340) * 0.45);
-                if (car.speed > coolCap) {
-                  car.speed = Math.max(coolCap, car.speed - 250 * dt);
-                }
-              }
-            });
-
-            // 全車ゴール、またはトップゴールから10秒経過でリザルト表示
-            if (state.raceMode && state.raceResults.length > 0) {
-              const allFinished = state.raceResults.length >= state.cars.length;
-              if (!allFinished) finishGraceTimer += dt;
-              if (allFinished || finishGraceTimer >= 10.0) {
-                if (!allFinished) {
-                  state.cars.forEach(c => {
-                    if (!c.raceFinished) {
-                      c.raceFinished = true;
-                      state.raceResults.push({
-                        rank: state.raceResults.length + 1,
-                        id: c.id,
-                        name: c.name,
-                        color: c.color,
-                        time: state.raceElapsed,
-                        bestLap: c.raceBestLap
-                      });
-                    }
-                  });
-                }
-                const modal = document.getElementById('race-result-modal');
-                if (!modal || modal.classList.contains('hidden')) {
-                  showResultModal();
-                }
+            if (fwd > 14 && fwd < SLIP_SEEK_DIST && Math.abs(lat) < trkWidth * 0.65) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.70 && fwd < bestFwd) {
+                bestFwd = fwd;
+                bestTarget = { other, oInfo, fwd, lat };
               }
             }
+          });
+
+          if (!bestTarget) return;
+
+          const { other, oInfo, fwd, lat } = bestTarget;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const myTop = maxSpd * spdMult;
+
+          // 前車の後ろへ積極的に潜り込む誘導（1.6台分以内まで近づいたら追い越しラインへ）
+          if (fwd > ONE_CAR_LEN * 1.6) {
+            const latGap = oInfo.signedLat - info.signedLat;
+            const alignSteer = Math.max(-0.34, Math.min(0.34, latGap / Math.max(18, trkWidth * 0.35)));
+            car.angle += alignSteer * dt * 3.2;
+          } else {
+            const passSide = oInfo.signedLat >= 0 ? -1 : 1;
+            const targetPassLat = passSide * (trkWidth * 0.30);
+            const passSteer = Math.max(-0.38, Math.min(0.38, (targetPassLat - info.signedLat) / Math.max(18, trkWidth * 0.35)));
+            car.angle += passSteer * dt * 3.5;
           }
+
+          // 3台分後方(SLIP_MAX_DIST)以内 かつ 横ズレ±18px以内でスリップストリーム発動
+          if (fwd <= SLIP_MAX_DIST && Math.abs(lat) <= 18) {
+            car.slipstreamActive = true;
+            // 高速域であるほど強い空気抵抗軽減効果が得られる
+            const speedIntensity = Math.min(1.2, car.speed / Math.max(100, observedSessionTopSpeed));
+            const proximity = 1.0 - (fwd / SLIP_MAX_DIST);
+            const slipTop = myTop * (1.04 + 0.05 * proximity * speedIntensity);
+
+            if (car.speed < slipTop) {
+              car.throttle = 1.0;
+              car.speed = Math.min(slipTop, car.speed + baseAccel * accMult * (0.45 + 0.35 * proximity) * speedIntensity * dt);
+            }
+
+            activeSlipPairs.push({ from: other, to: car, strength: (0.4 + 0.6 * proximity) * speedIntensity });
+          }
+        });
+
+        requestAnimationFrame(stepActiveSlipstream);
+      }
+      requestAnimationFrame(stepActiveSlipstream);
+
+      // スリップストリーム中の気流エフェクト描画
+      let drawnSlipThisFrame = false;
+      const _origClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        _origClearRect.apply(this, arguments);
+        drawnSlipThisFrame = false;
+      };
+
+      const _prevRestore = ctx.restore.bind(ctx);
+      ctx.restore = function() {
+        _prevRestore();
+        if (drawnSlipThisFrame || state.mode !== 'sim' || activeSlipPairs.length === 0) return;
+
+        if (ctx.getTransform().a <= (window.devicePixelRatio || 2)) {
+          drawnSlipThisFrame = true;
+          const phase = (performance.now() * 0.08) % 16;
+
+          ctx.save();
+          activeSlipPairs.forEach(pair => {
+            const { from, to, strength } = pair;
+            const dx = to.x - from.x, dy = to.y - from.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = -dy / len, ny = dx / len;
+
+            [-5.5, 5.5].forEach(offset => {
+              ctx.beginPath();
+              ctx.moveTo(from.x + nx * offset, from.y + ny * offset);
+              ctx.lineTo(to.x + nx * offset, to.y + ny * offset);
+              ctx.strokeStyle = `rgba(56, 189, 248, ${(0.45 * strength).toFixed(2)})`;
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([8, 8]);
+              ctx.lineDashOffset = -phase;
+              ctx.stroke();
+            });
+          });
+          ctx.setLineDash([]);
+          ctx.restore();
         }
-
-        // LIVE TIMING ヘッダーに現在周回数を表示
-        const tower = document.getElementById('live-timing-tower');
-        if (tower && state.mode === 'sim' && Array.isArray(state.cars) && state.cars.length > 0) {
-          const titleSpan = tower.querySelector('span');
-          if (titleSpan) {
-            const topLap = state.cars.reduce((mx, c) => Math.max(mx, safeNum(c.raceCompletedLaps, 0) + 1), 1);
-            const dispLap = state.raceMode ? Math.min(state.raceTotalLaps, topLap) : topLap;
-            const lapLabel = state.raceMode ? `LAP ${dispLap}/${state.raceTotalLaps}` : `LAP ${dispLap}`;
-            titleSpan.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>LIVE TIMING <span class="ml-1.5 text-amber-300 font-mono-tech">${lapLabel}</span>`;
-          }
-        }
-
-        requestAnimationFrame(stepRaceMode);
-      }
-      requestAnimationFrame(stepRaceMode);
-
-      // 右サイドバー「車両/台数」タブにレースモード設定UIを追加
-      function mountRaceModeUI() {
-        const roster = document.getElementById('car-roster');
-        if (!roster || !roster.parentElement || document.getElementById('race-laps-panel')) return;
-
-        const panel = document.createElement('div');
-        panel.id = 'race-laps-panel';
-        panel.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-2';
-        panel.innerHTML = `
-          <div class="flex items-center justify-between">
-            <span class="text-[10px] font-bold text-amber-300 uppercase tracking-wider"><i class="fa-solid fa-flag-checkered mr-1"></i>周回数レースモード</span>
-            <button id="btn-toggle-race-mode" class="px-2.5 py-0.5 rounded text-[10px] font-bold transition"></button>
-          </div>
-          <div>
-            <div class="flex justify-between text-xs mb-0.5">
-              <span class="text-slate-300">規定周回数</span>
-              <span id="val-race-laps" class="font-mono-tech text-amber-300 font-bold">${state.raceTotalLaps}周</span>
-            </div>
-            <input id="inp-race-laps" type="range" min="1" max="50" step="1" value="${state.raceTotalLaps}" class="w-full" />
-          </div>
-        `;
-        roster.parentElement.insertBefore(panel, roster.nextSibling);
-
-        const btnMode = document.getElementById('btn-toggle-race-mode');
-        const syncBtn = () => {
-          btnMode.textContent = state.raceMode ? 'レースON' : 'フリー走行';
-          btnMode.className = state.raceMode
-            ? 'px-2.5 py-0.5 rounded text-[10px] font-bold bg-amber-400 text-slate-950 shadow shadow-amber-400/40 transition'
-            : 'px-2.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 transition';
-        };
-        syncBtn();
-
-        btnMode.onclick = () => {
-          state.raceMode = !state.raceMode;
-          syncBtn();
-          if (typeof resetCars === 'function') resetCars(false);
-          if (typeof saveLabData === 'function') saveLabData();
-          if (typeof showToast === 'function') {
-            showToast(state.raceMode ? `レースモードON（規定 ${state.raceTotalLaps}周）` : 'フリー走行モードに切り替えました');
-          }
-        };
-
-        const inpLaps = document.getElementById('inp-race-laps');
-        const valLaps = document.getElementById('val-race-laps');
-        inpLaps.oninput = () => {
-          state.raceTotalLaps = parseInt(inpLaps.value, 10) || 5;
-          valLaps.textContent = `${state.raceTotalLaps}周`;
-          if (typeof saveLabData === 'function') saveLabData();
-        };
-      }
-
-      setTimeout(() => { mountRaceModeUI(); resetRaceStandings(); }, 450);
-      document.addEventListener('click', () => setTimeout(mountRaceModeUI, 40));
-
-      // セーブ・復元・スロット保存連携
-      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
-        const _origCreate = createSavePayload;
-        createSavePayload = function() {
-          const p = _origCreate();
-          p.raceMode = state.raceMode;
-          p.raceTotalLaps = state.raceTotalLaps;
-          return p;
-        };
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          if (data) {
-            if (typeof data.raceMode === 'boolean') state.raceMode = data.raceMode;
-            if (typeof data.raceTotalLaps === 'number') state.raceTotalLaps = data.raceTotalLaps;
-          }
-          mountRaceModeUI();
-          const inpLaps = document.getElementById('inp-race-laps');
-          const valLaps = document.getElementById('val-race-laps');
-          if (inpLaps) inpLaps.value = String(state.raceTotalLaps);
-          if (valLaps) valLaps.textContent = `${state.raceTotalLaps}周`;
-        };
-      }
+      };
     })();
     // =========================================================================
-    // 【規定周回数レースモード】 ここまで
+    // 【積極的スリップストリーム（2周目以降・実測最高速70%以上の高速域限定）】 ここまで
     // =========================================================================
 
   </script>
