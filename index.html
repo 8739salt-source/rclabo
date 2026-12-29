@@ -9574,43 +9574,37 @@
     // =========================================================================
     // 【実車挙動：前後荷重移動（トレイルブレーキング＆立ち上がりアンダーステア）v14.13】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【統合版：理想ライン色塗り＆「減速ポイント」独立ボタン（v14.15）】（1/2）
     // =========================================================================
-    // 【理想ライン上の直接カラーペイント＆速度ゾーン指定パッチ（v14.14）】（1/2）
-    // =========================================================================
-    (function initDirectLineColorPaintSystem() {
+    (function initUnifiedSpeedZoneEditor() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
-      // 速度ゾーン定義（0:自動, 1:緑[全開], 2:水色[高速], 3:オレンジ[中速], 4:赤[低速ブレーキ]）
       const ZONE_DEFS = {
-        1: { name: '緑(全開)',   color: '#10b981', speedRatio: 1.00 },
-        2: { name: '水色(高速)', color: '#06b6d4', speedRatio: 0.80 },
-        3: { name: '橙(中速)',   color: '#f59e0b', speedRatio: 0.60 },
-        4: { name: '赤(減速)',   color: '#f43f5e', speedRatio: 0.42 }
+        1: { color: '#10b981', speedRatio: 1.00 }, // 緑: 全開
+        2: { color: '#06b6d4', speedRatio: 0.80 }, // 水色: 高速
+        3: { color: '#f59e0b', speedRatio: 0.60 }, // 橙: 中速
+        4: { color: '#f43f5e', speedRatio: 0.42 }  // 赤: 減速
       };
 
-      // カスタム塗りの保存データ: [{ ratio: 0.0〜1.0, zone: 1〜4 }]
       state.customLineZones = Array.isArray(state.customLineZones) ? state.customLineZones : [];
-      state.activePaintZone = safeNum(state.activePaintZone, 0); // 0=ピン操作のみ, 1〜4=カラーペイント, -1=消しゴム
+      state.editSpeedZoneMode = false;
+      let currentBrush = 4; // 初期ブラシ: 🔴減速
 
-      const updateVerBadge = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.14';
-      };
-      updateVerBadge();
-      setTimeout(updateVerBadge, 300);
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v14.15';
 
-      // trackSamples に塗られたゾーン色を反映する
-      function applyCustomZonesToSamples() {
+      // サンプルへ手動ゾーンを反映
+      function applyZonesToSamples() {
         const s = state.trackSamples;
         if (!Array.isArray(s) || s.length === 0) return;
         const n = s.length;
         for (let i = 0; i < n; i++) s[i].manualZone = 0;
-
-        if (!Array.isArray(state.customLineZones) || state.customLineZones.length === 0) return;
         state.customLineZones.forEach(item => {
-          if (!item || !ZONE_DEFS[item.zone]) return;
-          const idx = ((Math.round(item.ratio * n) % n) + n) % n;
-          s[idx].manualZone = item.zone;
+          if (item && ZONE_DEFS[item.zone]) {
+            const idx = ((Math.round(item.ratio * n) % n) + n) % n;
+            s[idx].manualZone = item.zone;
+          }
         });
       }
 
@@ -9618,24 +9612,11 @@
         const _origRebuild = rebuildTrackSamples;
         rebuildTrackSamples = function() {
           _origRebuild.apply(this, arguments);
-          applyCustomZonesToSamples();
+          applyZonesToSamples();
         };
       }
 
-      // ライン上の現在色を取得（手動ペイントがあれば優先、なければ曲率ベース）
-      function getSampleLineColor(pt, maxCurv) {
-        if (pt && pt.manualZone && ZONE_DEFS[pt.manualZone]) {
-          return ZONE_DEFS[pt.manualZone].color;
-        }
-        const norm = Math.min(1, safeNum(pt?.absCurv, 0) / Math.max(0.0001, maxCurv));
-        if (typeof getSpeedColor === 'function') return getSpeedColor(norm);
-        if (norm < 0.25) return '#10b981';
-        if (norm < 0.45) return '#06b6d4';
-        if (norm < 0.70) return '#f59e0b';
-        return '#f43f5e';
-      }
-
-      // 塗られた色オーバーレイを理想ライン上に描画（1フレーム1回だけ実行）
+      // 塗られた色を理想ライン上に描画（1フレーム1回）
       let drawnZoneOverlay = false;
       const _origClearRect = ctx.clearRect.bind(ctx);
       ctx.clearRect = function() {
@@ -9648,7 +9629,7 @@
         _prevRestore();
         if (drawnZoneOverlay || !state.showRacingLine) return;
         const s = state.trackSamples;
-        if (!Array.isArray(s) || s.length < 3 || !Array.isArray(state.customLineZones) || state.customLineZones.length === 0) return;
+        if (!Array.isArray(s) || s.length < 3 || state.customLineZones.length === 0) return;
 
         if (ctx.getTransform().a <= (window.devicePixelRatio || 2)) {
           drawnZoneOverlay = true;
@@ -9662,14 +9643,9 @@
             const p1 = s[i];
             if (!p1 || !p1.manualZone || !ZONE_DEFS[p1.manualZone]) continue;
             const p2 = s[(i + 1) % n];
-            const x1 = p1.x + p1.nx * (p1.raceOffset * agg);
-            const y1 = p1.y + p1.ny * (p1.raceOffset * agg);
-            const x2 = p2.x + p2.nx * (p2.raceOffset * agg);
-            const y2 = p2.y + p2.ny * (p2.raceOffset * agg);
-
             ctx.beginPath();
-            ctx.moveTo(x1, y1);
-            ctx.lineTo(x2, y2);
+            ctx.moveTo(p1.x + p1.nx * (p1.raceOffset * agg), p1.y + p1.ny * (p1.raceOffset * agg));
+            ctx.lineTo(p2.x + p2.nx * (p2.raceOffset * agg), p2.y + p2.ny * (p2.raceOffset * agg));
             ctx.strokeStyle = ZONE_DEFS[p1.manualZone].color;
             ctx.stroke();
           }
@@ -9677,65 +9653,61 @@
         }
       };
 
-      // ポインター操作（カラーブラシ選択中は理想ライン上をドラッグして直接ペイント）
-      let isPaintingLine = false;
-      function paintAtPointer(e) {
+      // ポインター操作（減速ポイント編集モード中のみペイント）
+      let isPainting = false;
+      function paintAt(e) {
         const s = state.trackSamples;
         if (!Array.isArray(s) || s.length < 12) return;
         const rect = canvas.getBoundingClientRect();
         const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
         const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
-
         const info = getNearestTrackInfo(cx, cy);
         if (info.dist > Math.max(45, state.trackWidth * 0.9)) return;
 
         const n = s.length;
-        const brushRadius = 2; // 筆の太さ（前後2サンプルずつ）
-        const zoneVal = state.activePaintZone;
-
-        for (let offset = -brushRadius; offset <= brushRadius; offset++) {
+        for (let offset = -2; offset <= 2; offset++) {
           const idx = (info.index + offset + n) % n;
           const ratio = Number((idx / n).toFixed(4));
-          // 既存の同位置データを除去
           state.customLineZones = state.customLineZones.filter(z => Math.abs(z.ratio - ratio) > (0.5 / n));
-          if (zoneVal >= 1 && zoneVal <= 4) {
-            state.customLineZones.push({ ratio, zone: zoneVal });
+          if (currentBrush >= 1 && currentBrush <= 4) {
+            state.customLineZones.push({ ratio, zone: currentBrush });
           }
+          if (s[idx]) s[idx].manualZone = (currentBrush >= 1 && currentBrush <= 4) ? currentBrush : 0;
         }
-        applyCustomZonesToSamples();
       }
 
       canvas.addEventListener('pointerdown', (e) => {
-        if (state.mode === 'design' && state.editRacingLineMode && state.activePaintZone !== 0 && e.button !== 2) {
+        if (state.mode === 'design' && state.editSpeedZoneMode && e.button !== 2) {
           e.stopImmediatePropagation();
-          isPaintingLine = true;
-          paintAtPointer(e);
+          isPainting = true;
+          paintAt(e);
         }
       }, true);
 
       canvas.addEventListener('pointermove', (e) => {
-        if (isPaintingLine && state.mode === 'design' && state.editRacingLineMode && state.activePaintZone !== 0) {
+        if (isPainting && state.mode === 'design' && state.editSpeedZoneMode) {
           e.stopImmediatePropagation();
-          paintAtPointer(e);
+          paintAt(e);
         }
       }, true);
 
       window.addEventListener('pointerup', () => {
-        if (isPaintingLine) {
-          isPaintingLine = false;
+        if (isPainting) {
+          isPainting = false;
           if (typeof saveLabData === 'function') saveLabData();
         }
       });
-      // 3. AI走行制御への連動（塗ったゾーンの色に合わせて手前からブレーキング＆速度調整）
+
+      // AI走行制御への連動（塗られた色に合わせて手前からブレーキング＆速度調整）
       let lastTick = performance.now();
-      function stepCustomZoneAIDrive(now) {
+      function stepSpeedZoneAI(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
         lastTick = now;
 
         if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
           const s = state.trackSamples;
           const n = s ? s.length : 0;
-          if (n >= 12 && Array.isArray(state.customLineZones) && state.customLineZones.length > 0) {
+          if (n >= 12 && state.customLineZones.length > 0) {
             const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
             const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
             const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
@@ -9750,11 +9722,8 @@
               const info = getNearestTrackInfo(car.x, car.y);
               const idx = ((Math.round(info.index) % n) + n) % n;
               const curZone = s[idx] ? s[idx].manualZone : 0;
+              const targetCap = curZone && ZONE_DEFS[curZone] ? (myTop * ZONE_DEFS[curZone].speedRatio) : null;
 
-              // 現在地点の目標上限速度
-              let targetCap = curZone && ZONE_DEFS[curZone] ? (myTop * ZONE_DEFS[curZone].speedRatio) : null;
-
-              // 前方40サンプル先まで先読みし、赤・橙などの減速ゾーンがあれば逆算ブレーキング
               let needPreBrake = false;
               let minFutureCap = Infinity;
               for (let k = 2; k <= 42; k += 2) {
@@ -9762,11 +9731,9 @@
                 if (!fPt || !fPt.manualZone || !ZONE_DEFS[fPt.manualZone]) continue;
                 const fCap = myTop * ZONE_DEFS[fPt.manualZone].speedRatio;
                 if (fCap < minFutureCap) minFutureCap = fCap;
-
                 if (car.speed > fCap) {
                   const dist = Math.max(4, (k - 1) * stepDist);
-                  const reqDecel = (car.speed * car.speed - fCap * fCap) / (2.0 * dist);
-                  if (reqDecel >= baseBrake * 0.48) {
+                  if ((car.speed * car.speed - fCap * fCap) / (2.0 * dist) >= baseBrake * 0.48) {
                     needPreBrake = true;
                   }
                 }
@@ -9787,7 +9754,6 @@
                     car.throttle = 0;
                   }
                 } else if (curZone === 1 && !car.isBrakingNow && car.speed < activeLimit) {
-                  // 緑（全開指定）ゾーンでは積極的に加速
                   const nextSpd = Math.min(activeLimit, car.speed + baseAccel * 0.45 * dt);
                   const scale = nextSpd / Math.max(1, car.speed);
                   if (Number.isFinite(car.vx)) car.vx *= scale;
@@ -9799,63 +9765,105 @@
             });
           }
         }
-        requestAnimationFrame(stepCustomZoneAIDrive);
+        requestAnimationFrame(stepSpeedZoneAI);
       }
-      requestAnimationFrame(stepCustomZoneAIDrive);
+      requestAnimationFrame(stepSpeedZoneAI);
 
-      // 4. ライン編集モード時に画面上部へ「4色速度ブラシパレット」を表示
-      function mountLinePaintPalette() {
-        let palette = document.getElementById('line-color-paint-palette');
+      // ヘッダーの「ライン編集」のすぐ右隣に「減速ポイント」ボタンを配置＆パレット管理
+      function syncHeaderAndPaletteUI() {
+        const badge = document.getElementById('header-version-badge');
+        if (badge && badge.textContent !== 'v14.15') badge.textContent = 'v14.15';
+
+        const btnLine = document.getElementById('btn-edit-racingline');
+        if (btnLine && btnLine.parentElement) {
+          let btnZone = document.getElementById('btn-speedzone-editor');
+          if (!btnZone) {
+            btnZone = document.createElement('button');
+            btnZone.id = 'btn-speedzone-editor';
+            btnZone.type = 'button';
+            btnZone.textContent = '減速ポイント';
+            btnZone.title = '理想ライン上の減速・全開ゾーンを直接塗って指定します';
+
+            // ライン編集ボタンが押されたら減速ポイント編集はOFFにする
+            btnLine.addEventListener('click', () => {
+              state.editSpeedZoneMode = false;
+              syncHeaderAndPaletteUI();
+            }, true);
+
+            btnZone.onclick = (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              state.editSpeedZoneMode = !state.editSpeedZoneMode;
+              if (state.editSpeedZoneMode) {
+                if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
+                state.editRacingLineMode = false;
+                state.showRacingLine = true;
+                const chkLine = document.getElementById('chk-show-racingline');
+                if (chkLine) chkLine.checked = true;
+                if (typeof refreshCleanUI === 'function') refreshCleanUI();
+                if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって色を設定');
+              }
+              syncHeaderAndPaletteUI();
+            };
+          }
+          if (btnLine.nextElementSibling !== btnZone) {
+            btnLine.insertAdjacentElement('afterend', btnZone);
+          }
+
+          const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
+          btnZone.className = isAct
+            ? 'px-2.5 py-1.5 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition shrink-0'
+            : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition border border-slate-700 shrink-0';
+        }
+
+        let palette = document.getElementById('unified-speedzone-palette');
         if (!palette) {
           palette = document.createElement('div');
-          palette.id = 'line-color-paint-palette';
-          palette.className = 'fixed top-14 left-1/2 -translate-x-1/2 z-30 hidden glass-panel bg-slate-900/95 border border-cyan-500/50 rounded-xl px-3 py-1.5 shadow-xl flex items-center gap-1.5 text-xs';
+          palette.id = 'unified-speedzone-palette';
+          palette.style.zIndex = '9999';
+          palette.className = 'fixed top-14 left-1/2 -translate-x-1/2 hidden glass-panel bg-slate-900/95 border border-rose-500/50 rounded-xl px-3 py-1.5 shadow-xl flex items-center gap-1.5 text-xs';
           palette.innerHTML = `
-            <span class="text-[10px] font-bold text-slate-300 mr-1">ライン塗り:</span>
-            <button data-zone="0" class="lp-btn px-2 py-1 rounded font-semibold text-[11px]">📍ピン移動</button>
-            <button data-zone="1" class="lp-btn px-2 py-1 rounded font-semibold text-[11px] text-emerald-300">🟢全開</button>
-            <button data-zone="2" class="lp-btn px-2 py-1 rounded font-semibold text-[11px] text-cyan-300">🔵高速</button>
-            <button data-zone="3" class="lp-btn px-2 py-1 rounded font-semibold text-[11px] text-amber-300">🟠中速</button>
-            <button data-zone="4" class="lp-btn px-2 py-1 rounded font-semibold text-[11px] text-rose-400">🔴減速</button>
-            <button data-zone="-1" class="lp-btn px-2 py-1 rounded font-semibold text-[11px] text-slate-300">🧹消す</button>
-            <button id="btn-clear-all-zones" class="ml-1 px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-[10px] text-slate-300 hover:text-white border border-slate-700">全消去</button>
+            <span class="text-[10px] font-bold text-rose-300 mr-1"><i class="fa-solid fa-gauge-simple-high mr-1"></i>速度ゾーン:</span>
+            <button data-z="4" class="usz-btn px-2 py-1 rounded font-semibold text-[11px] text-rose-400">🔴減速</button>
+            <button data-z="3" class="usz-btn px-2 py-1 rounded font-semibold text-[11px] text-amber-300">🟠中速</button>
+            <button data-z="2" class="usz-btn px-2 py-1 rounded font-semibold text-[11px] text-cyan-300">🔵高速</button>
+            <button data-z="1" class="usz-btn px-2 py-1 rounded font-semibold text-[11px] text-emerald-300">🟢全開</button>
+            <button data-z="-1" class="usz-btn px-2 py-1 rounded font-semibold text-[11px] text-slate-300">🧹消す</button>
+            <button id="btn-usz-clear" class="ml-1 px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-[10px] text-slate-300 hover:text-white border border-slate-700">全消去</button>
+            <button id="btn-usz-done" class="ml-0.5 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-white font-bold">完了</button>
           `;
           document.body.appendChild(palette);
 
-          const syncPaletteBtns = () => {
-            palette.querySelectorAll('.lp-btn').forEach(b => {
-              const z = parseInt(b.dataset.zone, 10);
-              const act = z === state.activePaintZone;
-              b.className = act
-                ? 'lp-btn px-2 py-1 rounded font-bold text-[11px] bg-slate-700 ring-2 ring-cyan-400 text-white shadow'
-                : 'lp-btn px-2 py-1 rounded font-semibold text-[11px] bg-slate-950/70 hover:bg-slate-800 text-slate-300 border border-slate-800';
+          const updateBrushStyle = () => {
+            palette.querySelectorAll('.usz-btn').forEach(b => {
+              const z = parseInt(b.dataset.z, 10);
+              b.className = (z === currentBrush)
+                ? 'usz-btn px-2 py-1 rounded font-bold text-[11px] bg-slate-700 ring-2 ring-rose-400 text-white shadow'
+                : 'usz-btn px-2 py-1 rounded font-semibold text-[11px] bg-slate-950/70 hover:bg-slate-800 text-slate-300 border border-slate-800';
             });
           };
-
-          palette.querySelectorAll('.lp-btn').forEach(btn => {
-            btn.onclick = () => {
-              state.activePaintZone = parseInt(btn.dataset.zone, 10);
-              syncPaletteBtns();
-            };
+          palette.querySelectorAll('.usz-btn').forEach(b => {
+            b.onclick = () => { currentBrush = parseInt(b.dataset.z, 10); updateBrushStyle(); };
           });
-
-          document.getElementById('btn-clear-all-zones').onclick = () => {
+          document.getElementById('btn-usz-clear').onclick = () => {
             state.customLineZones = [];
-            applyCustomZonesToSamples();
+            applyZonesToSamples();
             if (typeof saveLabData === 'function') saveLabData();
-            if (typeof showToast === 'function') showToast('手動の色分けをすべて消去しました');
+            if (typeof showToast === 'function') showToast('減速ポイントをすべて消去しました');
           };
-
-          syncPaletteBtns();
+          document.getElementById('btn-usz-done').onclick = () => {
+            state.editSpeedZoneMode = false;
+            syncHeaderAndPaletteUI();
+          };
+          updateBrushStyle();
         }
 
-        const shouldShow = (state.mode === 'design' && state.editRacingLineMode);
-        palette.classList.toggle('hidden', !shouldShow);
+        if (state.mode !== 'design' && state.editSpeedZoneMode) state.editSpeedZoneMode = false;
+        const showPal = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
+        palette.classList.toggle('hidden', !showPal);
+        palette.style.display = showPal ? 'flex' : 'none';
       }
 
-      setInterval(mountLinePaintPalette, 120);
-
-      // 5. セーブ・復元・スロット保存との連携
       if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
         const _origCreate = createSavePayload;
         createSavePayload = function() {
@@ -9867,435 +9875,15 @@
         applySaveData = function(data, silent = false) {
           _origApply(data, silent);
           state.customLineZones = (data && Array.isArray(data.customLineZones)) ? data.customLineZones : [];
-          applyCustomZonesToSamples();
+          applyZonesToSamples();
         };
       }
 
-      setTimeout(applyCustomZonesToSamples, 500);
+      setTimeout(() => { applyZonesToSamples(); syncHeaderAndPaletteUI(); }, 400);
+      setInterval(syncHeaderAndPaletteUI, 200);
     })();
     // =========================================================================
-    // 【理想ライン上の直接カラーペイント＆速度ゾーン指定パッチ（v14.14）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【「ライン編集」と「減速ポイント（速度ゾーン塗り）」のモード分離パッチ（v14.15）】
-    // =========================================================================
-    (function separateLineAndBrakeZoneModes() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      state.editSpeedZoneMode = false;
-      let currentZoneBrush = 4; // デフォルトは「🔴減速(4)」
-      state.activePaintZone = 0; // 旧パレットの誤作動防止のため常に0維持
-
-      // 1. ヘッダーのバージョン表記を v14.15 に更新＆旧パレットを非表示化
-      const updateVerBadge = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.15';
-      };
-      updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      const hideOldStyle = document.createElement('style');
-      hideOldStyle.textContent = '#line-color-paint-palette { display: none !important; }';
-      document.head.appendChild(hideOldStyle);
-
-      // 2. ヘッダーの「ライン編集」ボタンの横に「減速ポイント」ボタンを追加
-      function mountSpeedZoneButton() {
-        const btnLine = document.getElementById('btn-edit-racingline');
-        if (!btnLine || !btnLine.parentElement || document.getElementById('btn-edit-speedzone')) return;
-
-        const btnZone = document.createElement('button');
-        btnZone.id = 'btn-edit-speedzone';
-        btnZone.type = 'button';
-        btnZone.textContent = '減速ポイント';
-        btnZone.title = '理想ライン上の減速・全開ゾーンを直接塗って指定します';
-        btnLine.parentElement.insertBefore(btnZone, btnLine.nextSibling);
-
-        // 「ライン編集」を押したときは「減速ポイント」を自動でOFFにする
-        btnLine.addEventListener('click', () => {
-          state.editSpeedZoneMode = false;
-          syncModeButtons();
-        }, true);
-
-        // 「減速ポイント」を押したときは「ライン編集」を自動でOFFにする
-        btnZone.onclick = () => {
-          state.editSpeedZoneMode = !state.editSpeedZoneMode;
-          if (state.editSpeedZoneMode) {
-            if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
-            state.editRacingLineMode = false;
-            state.showRacingLine = true;
-            const chkLine = document.getElementById('chk-show-racingline');
-            if (chkLine) chkLine.checked = true;
-            if (typeof refreshCleanUI === 'function') refreshCleanUI();
-            if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって速度ゾーンを設定');
-          }
-          syncModeButtons();
-        };
-      }
-
-      function syncModeButtons() {
-        const btnZone = document.getElementById('btn-edit-speedzone');
-        if (btnZone) {
-          const isAct = (state.mode === 'design' && state.editSpeedZoneMode);
-          btnZone.className = isAct
-            ? 'px-2.5 py-1.5 rounded-md bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition'
-            : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition border border-slate-700';
-        }
-        const palette = document.getElementById('speed-zone-paint-palette');
-        if (palette) {
-          palette.classList.toggle('hidden', !(state.mode === 'design' && state.editSpeedZoneMode));
-        }
-      }
-
-      // 3. 「減速ポイント」モード専用のカラーパレットUIを作成
-      function mountDedicatedSpeedZonePalette() {
-        if (document.getElementById('speed-zone-paint-palette')) return;
-
-        const palette = document.createElement('div');
-        palette.id = 'speed-zone-paint-palette';
-        palette.className = 'fixed top-14 left-1/2 -translate-x-1/2 z-30 hidden glass-panel bg-slate-900/95 border border-rose-500/50 rounded-xl px-3 py-1.5 shadow-xl flex items-center gap-1.5 text-xs';
-        palette.innerHTML = `
-          <span class="text-[10px] font-bold text-rose-300 mr-1"><i class="fa-solid fa-gauge-simple-high mr-1"></i>速度ゾーン:</span>
-          <button data-z="4" class="sz-btn px-2 py-1 rounded font-semibold text-[11px] text-rose-400">🔴減速</button>
-          <button data-z="3" class="sz-btn px-2 py-1 rounded font-semibold text-[11px] text-amber-300">🟠中速</button>
-          <button data-z="2" class="sz-btn px-2 py-1 rounded font-semibold text-[11px] text-cyan-300">🔵高速</button>
-          <button data-z="1" class="sz-btn px-2 py-1 rounded font-semibold text-[11px] text-emerald-300">🟢全開</button>
-          <button data-z="-1" class="sz-btn px-2 py-1 rounded font-semibold text-[11px] text-slate-300">🧹消す</button>
-          <button id="btn-sz-clear-all" class="ml-1 px-2 py-1 rounded bg-slate-800 hover:bg-rose-700 text-[10px] text-slate-300 hover:text-white border border-slate-700">全消去</button>
-          <button id="btn-sz-done" class="ml-0.5 px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-[10px] text-white font-bold">完了</button>
-        `;
-        document.body.appendChild(palette);
-
-        const syncBrushBtns = () => {
-          palette.querySelectorAll('.sz-btn').forEach(b => {
-            const z = parseInt(b.dataset.z, 10);
-            const act = z === currentZoneBrush;
-            b.className = act
-              ? 'sz-btn px-2 py-1 rounded font-bold text-[11px] bg-slate-700 ring-2 ring-rose-400 text-white shadow'
-              : 'sz-btn px-2 py-1 rounded font-semibold text-[11px] bg-slate-950/70 hover:bg-slate-800 text-slate-300 border border-slate-800';
-          });
-        };
-
-        palette.querySelectorAll('.sz-btn').forEach(btn => {
-          btn.onclick = () => {
-            currentZoneBrush = parseInt(btn.dataset.z, 10);
-            syncBrushBtns();
-          };
-        });
-
-        document.getElementById('btn-sz-clear-all').onclick = () => {
-          state.customLineZones = [];
-          if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
-          if (typeof saveLabData === 'function') saveLabData();
-          if (typeof showToast === 'function') showToast('減速ポイントをすべて消去しました');
-        };
-
-        document.getElementById('btn-sz-done').onclick = () => {
-          state.editSpeedZoneMode = false;
-          syncModeButtons();
-        };
-
-        syncBrushBtns();
-      }
-
-      // 4. 「減速ポイント」モード中のみポインタードラッグで理想ライン上をペイント
-      let isPaintingZone = false;
-      function paintSpeedZoneAt(e) {
-        const s = state.trackSamples;
-        if (!Array.isArray(s) || s.length < 12) return;
-        const rect = canvas.getBoundingClientRect();
-        const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
-        const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
-
-        const info = getNearestTrackInfo(cx, cy);
-        if (info.dist > Math.max(45, state.trackWidth * 0.9)) return;
-
-        const n = s.length;
-        const brushRadius = 2;
-        state.customLineZones = Array.isArray(state.customLineZones) ? state.customLineZones : [];
-
-        for (let offset = -brushRadius; offset <= brushRadius; offset++) {
-          const idx = (info.index + offset + n) % n;
-          const ratio = Number((idx / n).toFixed(4));
-          state.customLineZones = state.customLineZones.filter(z => Math.abs(z.ratio - ratio) > (0.5 / n));
-          if (currentZoneBrush >= 1 && currentZoneBrush <= 4) {
-            state.customLineZones.push({ ratio, zone: currentZoneBrush });
-          }
-          if (s[idx]) s[idx].manualZone = (currentZoneBrush >= 1 && currentZoneBrush <= 4) ? currentZoneBrush : 0;
-        }
-      }
-
-      canvas.addEventListener('pointerdown', (e) => {
-        if (state.mode === 'design' && state.editSpeedZoneMode && e.button !== 2) {
-          e.stopImmediatePropagation();
-          isPaintingZone = true;
-          paintSpeedZoneAt(e);
-        }
-      }, true);
-
-      canvas.addEventListener('pointermove', (e) => {
-        if (isPaintingZone && state.mode === 'design' && state.editSpeedZoneMode) {
-          e.stopImmediatePropagation();
-          paintSpeedZoneAt(e);
-        }
-      }, true);
-
-      window.addEventListener('pointerup', () => {
-        if (isPaintingZone) {
-          isPaintingZone = false;
-          if (typeof saveLabData === 'function') saveLabData();
-        }
-      });
-
-      setTimeout(() => {
-        mountSpeedZoneButton();
-        mountDedicatedSpeedZonePalette();
-        syncModeButtons();
-      }, 500);
-      setInterval(() => {
-        if (state.mode !== 'design' && state.editSpeedZoneMode) state.editSpeedZoneMode = false;
-        syncModeButtons();
-      }, 150);
-    })();
-    // =========================================================================
-    // 【「ライン編集」と「減速ポイント（速度ゾーン塗り）」のモード分離パッチ（v14.15）】 ここまで
-    // =========================================================================
-
-    // =========================================================================
-    // 【「減速ポイント」ボタン＆パレット確実表示修正パッチ（v14.16）】
-    // =========================================================================
-    (function fixSpeedZoneButtonVisibility() {
-      // 1. ヘッダーのバージョン表記を v14.16 に更新
-      const updateVerBadge = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.16';
-      };
-      updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      // 2. 「減速ポイント」ボタンをヘッダーの「ライン編集」の直後に確実に配置・維持
-      function ensureSpeedZoneButton() {
-        const btnLine = document.getElementById('btn-edit-racingline');
-        if (!btnLine || !btnLine.parentElement) return;
-
-        let btnZone = document.getElementById('btn-edit-speedzone');
-        if (!btnZone) {
-          btnZone = document.createElement('button');
-          btnZone.id = 'btn-edit-speedzone';
-          btnZone.type = 'button';
-          btnZone.textContent = '減速ポイント';
-          btnZone.title = '理想ライン上の減速・全開ゾーンを直接塗って指定します';
-          btnLine.insertAdjacentElement('afterend', btnZone);
-
-          btnZone.onclick = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            state.editSpeedZoneMode = !state.editSpeedZoneMode;
-            if (state.editSpeedZoneMode) {
-              if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
-              state.editRacingLineMode = false;
-              state.showRacingLine = true;
-              const chkLine = document.getElementById('chk-show-racingline');
-              if (chkLine) chkLine.checked = true;
-              if (typeof refreshCleanUI === 'function') refreshCleanUI();
-              if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって色を設定');
-            }
-            updateZoneUIVisibility();
-          };
-        }
-
-        // 「コースのみ」モード以外では常に表示されるよう強制
-        if (!document.body.classList.contains('ui-course-only')) {
-          btnZone.style.display = 'inline-flex';
-          btnZone.style.alignItems = 'center';
-        }
-        updateZoneUIVisibility();
-      }
-
-      function updateZoneUIVisibility() {
-        const btnZone = document.getElementById('btn-edit-speedzone');
-        const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
-
-        if (btnZone) {
-          btnZone.className = isAct
-            ? 'px-2.5 py-1.5 rounded-md bg-rose-500 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition shrink-0'
-            : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition border border-slate-700 shrink-0';
-        }
-
-        const palette = document.getElementById('speed-zone-paint-palette');
-        if (palette) {
-          palette.style.zIndex = '9999';
-          if (isAct) {
-            palette.classList.remove('hidden');
-            palette.style.display = 'flex';
-          } else {
-            palette.classList.add('hidden');
-            palette.style.display = 'none';
-          }
-        }
-      }
-
-      ensureSpeedZoneButton();
-      setTimeout(ensureSpeedZoneButton, 250);
-      setTimeout(ensureSpeedZoneButton, 800);
-      setInterval(ensureSpeedZoneButton, 250);
-    })();
-    // =========================================================================
-    // 【「減速ポイント」ボタン＆パレット確実表示修正パッチ（v14.16）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【「減速ポイント」ボタン 確実表示・画面上部常設パッチ（v14.17）】
-    // =========================================================================
-    (function forceShowSpeedZoneControl() {
-      // 1. ヘッダーのバージョン表記を v14.17 に更新
-      const updateVerBadge = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.17';
-      };
-      updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      // 2. キャンバス左上（ヘッダー直下）に絶対に消えない「減速ポイント」トグルボタンを配置
-      function mountFloatingZoneTrigger() {
-        if (document.getElementById('floating-speedzone-btn')) return;
-
-        const btn = document.createElement('button');
-        btn.id = 'floating-speedzone-btn';
-        btn.type = 'button';
-        btn.innerHTML = '<i class="fa-solid fa-gauge-simple-high mr-1"></i>減速ポイント';
-        btn.style.position = 'fixed';
-        btn.style.top = '54px';
-        btn.style.left = '14px';
-        btn.style.zIndex = '9990';
-        document.body.appendChild(btn);
-
-        const toggleZoneMode = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          state.editSpeedZoneMode = !state.editSpeedZoneMode;
-          if (state.editSpeedZoneMode) {
-            if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
-            state.editRacingLineMode = false;
-            state.showRacingLine = true;
-            const chkLine = document.getElementById('chk-show-racingline');
-            if (chkLine) chkLine.checked = true;
-            if (typeof refreshCleanUI === 'function') refreshCleanUI();
-            if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって色を設定');
-          }
-          syncFloatingZoneUI();
-        };
-
-        btn.onclick = toggleZoneMode;
-      }
-
-      function syncFloatingZoneUI() {
-        const btn = document.getElementById('floating-speedzone-btn');
-        const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
-
-        if (btn) {
-          // コースのみ表示モード時は隠す
-          if (document.body.classList.contains('ui-course-only')) {
-            btn.style.display = 'none';
-          } else {
-            btn.style.display = 'inline-flex';
-            btn.style.alignItems = 'center';
-          }
-
-          btn.className = isAct
-            ? 'px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold shadow-lg shadow-rose-500/40 ring-2 ring-rose-300 transition cursor-pointer'
-            : 'px-3 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-rose-300 text-xs font-semibold border border-rose-500/40 shadow-md backdrop-blur-xs transition cursor-pointer';
-        }
-
-        const palette = document.getElementById('speed-zone-paint-palette');
-        if (palette) {
-          palette.style.zIndex = '9999';
-          palette.style.top = '54px';
-          if (isAct) {
-            palette.classList.remove('hidden');
-            palette.style.display = 'flex';
-          } else {
-            palette.classList.add('hidden');
-            palette.style.display = 'none';
-          }
-        }
-      }
-
-      mountFloatingZoneTrigger();
-      setTimeout(mountFloatingZoneTrigger, 300);
-      setInterval(() => {
-        mountFloatingZoneTrigger();
-        syncFloatingZoneUI();
-      }, 200);
-    })();
-    // =========================================================================
-    // 【「減速ポイント」ボタン 確実表示・画面上部常設パッチ（v14.17）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【「減速ポイント」ボタンをヘッダーの「ライン編集」すぐ右隣へ移動するパッチ（v14.18）】
-    // =========================================================================
-    (function moveSpeedZoneBtnNextToLineEdit() {
-      // 1. ヘッダーのバージョン表記を v14.18 に更新
-      const updateVerBadge = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.18';
-      };
-      updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      // 2. 左上のフローティングボタンを非表示・削除し、ヘッダー内の「ライン編集」の隣へ配置
-      function placeInHeaderNextToLineEdit() {
-        const oldFloat = document.getElementById('floating-speedzone-btn');
-        if (oldFloat) oldFloat.remove();
-
-        const btnLine = document.getElementById('btn-edit-racingline');
-        if (!btnLine || !btnLine.parentElement) return;
-
-        let hdrBtn = document.getElementById('hdr-speedzone-btn');
-        if (!hdrBtn) {
-          hdrBtn = document.createElement('button');
-          hdrBtn.id = 'hdr-speedzone-btn';
-          hdrBtn.type = 'button';
-          hdrBtn.textContent = '減速ポイント';
-          hdrBtn.title = '理想ライン上の減速・全開ゾーンを直接塗って指定します';
-
-          hdrBtn.onclick = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            state.editSpeedZoneMode = !state.editSpeedZoneMode;
-            if (state.editSpeedZoneMode) {
-              if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
-              state.editRacingLineMode = false;
-              state.showRacingLine = true;
-              const chkLine = document.getElementById('chk-show-racingline');
-              if (chkLine) chkLine.checked = true;
-              if (typeof refreshCleanUI === 'function') refreshCleanUI();
-              if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって色を設定');
-            }
-            syncHeaderZoneBtnStyle();
-          };
-        }
-
-        // 「ライン編集」のすぐ右隣に並んでいなければ挿入し直す
-        if (btnLine.nextElementSibling !== hdrBtn) {
-          btnLine.insertAdjacentElement('afterend', hdrBtn);
-        }
-        syncHeaderZoneBtnStyle();
-      }
-
-      function syncHeaderZoneBtnStyle() {
-        const hdrBtn = document.getElementById('hdr-speedzone-btn');
-        const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
-        if (hdrBtn) {
-          hdrBtn.className = isAct
-            ? 'px-2.5 py-1.5 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition shrink-0'
-            : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition border border-slate-700 shrink-0';
-        }
-      }
-
-      placeInHeaderNextToLineEdit();
-      setInterval(placeInHeaderNextToLineEdit, 180);
-    })();
-    // =========================================================================
-    // 【「減速ポイント」ボタンをヘッダーの「ライン編集」すぐ右隣へ移動するパッチ（v14.18）】 ここまで
+    // 【統合版：理想ライン色塗り＆「減速ポイント」独立ボタン（v14.15）】 ここまで
     // =========================================================================
 
   </script>
