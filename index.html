@@ -8058,20 +8058,20 @@
     // =========================================================================
     // 【コース＆全設定 複数スロット保存・切替システム】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【積極的スリップストリーム（2周目以降・実測最高速70%以上の高速域限定）】
+       // =========================================================================
+    // 【積極的スリップストリーム（2周目以降・テールトゥノーズ超接近版）】
     // =========================================================================
     (function initActiveSlipstreamSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const ONE_CAR_LEN = 24;
-      const SLIP_MAX_DIST = ONE_CAR_LEN * 3.5;  // 約3台分後方（84px）まで有効エリア
-      const SLIP_SEEK_DIST = ONE_CAR_LEN * 6.0; // 約6台分先（144px）から積極的に後ろへ潜り込む
+      const SLIP_MAX_DIST = ONE_CAR_LEN * 3.5;   // 約3台分後方（84px）まで有効エリア
+      const SLIP_SEEK_DIST = ONE_CAR_LEN * 6.5;  // 約6.5台分先（156px）から積極的に後ろへ潜り込む
+      const TAIL_NOSE_DIST = ONE_CAR_LEN * 1.12; // 約1.1台分（27px：バンパー直前）まで車間を詰める
 
-      let observedSessionTopSpeed = 0; // スタートからの周回で記録された実測最高速
+      let observedSessionTopSpeed = 0;
       let lastTime = performance.now();
       const activeSlipPairs = [];
 
-      // リセット時に実測最高速と周回カウントを初期化
       if (typeof resetCars === 'function') {
         const _origResetCars = resetCars;
         resetCars = function() {
@@ -8106,7 +8106,7 @@
         const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
         const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
 
-        // 1. 全車の周回進行と「スタートからの実測最高速度」を計測
+        // 1. 全車の周回進行と実測最高速度を計測
         const carInfos = state.cars.map(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
           if (typeof car.slipLapCount !== 'number') {
@@ -8115,7 +8115,6 @@
             car.slipPrevRatio = 0;
           }
 
-          // 実測最高速の更新（ブースト分を除いた素の最高到達速度を記録）
           if (Number.isFinite(car.speed) && car.speed > observedSessionTopSpeed) {
             observedSessionTopSpeed = car.speed;
           }
@@ -8126,20 +8125,19 @@
           if (ratio > 0.42 && ratio < 0.65) car.slipPassedHalf = true;
           if (car.slipPassedHalf && car.slipPrevRatio > 0.80 && ratio < 0.20) {
             car.slipPassedHalf = false;
-            car.slipLapCount += 1; // 1周完了 → 2周目(slipLapCount >= 1)へ突入
+            car.slipLapCount += 1;
           }
           car.slipPrevRatio = ratio;
 
           return { car, info };
         }).filter(Boolean);
 
-        // 発動に必要な最低速度（記録された実測最高速の70%以上）
-        const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.40);
+        const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.70);
 
-        // 2. 2周目以降（slipLapCount >= 1）かつ高速域に達している車両のみスリップ実行
+        // 2. 2周目以降・高速域での超接近スリップ＆追い越し
         carInfos.forEach(({ car, info }) => {
-          if (car.slipLapCount < 1) return; // 1周目は発生しない
-          if (car.isBrakingNow || car.speed < activeSpeedThreshold) return; // 相対的な高速域未満は発生しない
+          if (car.slipLapCount < 1) return;
+          if (car.isBrakingNow || car.speed < activeSpeedThreshold) return;
           if (safeNum(state.launchHoldTimer, 0) > 0.5) return;
 
           const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
@@ -8155,7 +8153,7 @@
             const fwd = dx * fx + dy * fy;
             const lat = dx * rx + dy * ry;
 
-            if (fwd > 14 && fwd < SLIP_SEEK_DIST && Math.abs(lat) < trkWidth * 0.65) {
+            if (fwd > 12 && fwd < SLIP_SEEK_DIST && Math.abs(lat) < trkWidth * 0.65) {
               let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
               if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
               if (angDiff < 0.70 && fwd < bestFwd) {
@@ -8173,32 +8171,37 @@
           const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
           const myTop = maxSpd * spdMult;
 
-          // 前車の後ろへ積極的に潜り込む誘導（1.6台分以内まで近づいたら追い越しラインへ）
-          if (fwd > ONE_CAR_LEN * 1.6) {
+          // バンパー直前（TAIL_NOSE_DIST = 27px）までは真後ろにピッタリ潜り込んで車間を詰める
+          if (fwd > TAIL_NOSE_DIST) {
             const latGap = oInfo.signedLat - info.signedLat;
-            const alignSteer = Math.max(-0.34, Math.min(0.34, latGap / Math.max(18, trkWidth * 0.35)));
-            car.angle += alignSteer * dt * 3.2;
+            const alignSteer = Math.max(-0.36, Math.min(0.36, latGap / Math.max(16, trkWidth * 0.32)));
+            car.angle += alignSteer * dt * 3.6;
           } else {
+            // 27px以内まで詰め切った瞬間に、横へ飛び出してオーバーテイク進路を取る
             const passSide = oInfo.signedLat >= 0 ? -1 : 1;
-            const targetPassLat = passSide * (trkWidth * 0.30);
-            const passSteer = Math.max(-0.38, Math.min(0.38, (targetPassLat - info.signedLat) / Math.max(18, trkWidth * 0.35)));
-            car.angle += passSteer * dt * 3.5;
+            const targetPassLat = passSide * (trkWidth * 0.32);
+            const passSteer = Math.max(-0.42, Math.min(0.42, (targetPassLat - info.signedLat) / Math.max(16, trkWidth * 0.32)));
+            car.angle += passSteer * dt * 4.0;
           }
 
-          // 3台分後方(SLIP_MAX_DIST)以内 かつ 横ズレ±18px以内でスリップストリーム発動
-          if (fwd <= SLIP_MAX_DIST && Math.abs(lat) <= 18) {
+          // スリップストリーム有効エリア（84px以内・横ズレ±19px以内）での加速＆張り付き制御
+          if (fwd <= SLIP_MAX_DIST && Math.abs(lat) <= 19) {
             car.slipstreamActive = true;
-            // 高速域であるほど強い空気抵抗軽減効果が得られる
             const speedIntensity = Math.min(1.2, car.speed / Math.max(100, observedSessionTopSpeed));
             const proximity = 1.0 - (fwd / SLIP_MAX_DIST);
-            const slipTop = myTop * (1.04 + 0.05 * proximity * speedIntensity);
+            const slipTop = myTop * (1.06 + 0.05 * proximity * speedIntensity);
 
-            if (car.speed < slipTop) {
+            // 既存の安全マージン減速（44px付近の減速）を打ち消し、25px（接触寸前）まで加速し続ける
+            if (fwd > 25) {
               car.throttle = 1.0;
-              car.speed = Math.min(slipTop, car.speed + baseAccel * accMult * (0.45 + 0.35 * proximity) * speedIntensity * dt);
+              car.speed = Math.min(slipTop, Math.max(car.speed, other.speed * 1.03) + baseAccel * accMult * (0.55 + 0.40 * proximity) * speedIntensity * dt);
+            } else {
+              // 25px以内の超至近距離では前車と同速〜わずかに速い速度でピタッと張り付く
+              car.throttle = 0.85;
+              car.speed = Math.max(other.speed * 1.005, car.speed);
             }
 
-            activeSlipPairs.push({ from: other, to: car, strength: (0.4 + 0.6 * proximity) * speedIntensity });
+            activeSlipPairs.push({ from: other, to: car, strength: (0.45 + 0.55 * proximity) * speedIntensity });
           }
         });
 
@@ -8206,7 +8209,7 @@
       }
       requestAnimationFrame(stepActiveSlipstream);
 
-      // スリップストリーム中の気流エフェクト描画
+      // 気流エフェクト描画
       let drawnSlipThisFrame = false;
       const _origClearRect = ctx.clearRect.bind(ctx);
       ctx.clearRect = function() {
@@ -8234,8 +8237,8 @@
               ctx.beginPath();
               ctx.moveTo(from.x + nx * offset, from.y + ny * offset);
               ctx.lineTo(to.x + nx * offset, to.y + ny * offset);
-              ctx.strokeStyle = `rgba(56, 189, 248, ${(0.45 * strength).toFixed(2)})`;
-              ctx.lineWidth = 1.6;
+              ctx.strokeStyle = `rgba(56, 189, 248, ${(0.50 * strength).toFixed(2)})`;
+              ctx.lineWidth = 1.7;
               ctx.setLineDash([8, 8]);
               ctx.lineDashOffset = -phase;
               ctx.stroke();
@@ -8247,7 +8250,7 @@
       };
     })();
     // =========================================================================
-    // 【積極的スリップストリーム（2周目以降・実測最高速70%以上の高速域限定）】 ここまで
+    // 【積極的スリップストリーム（2周目以降・テールトゥノーズ超接近版）】 ここまで
     // =========================================================================
 
   </script>
