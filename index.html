@@ -9134,6 +9134,70 @@
     // =========================================================================
     // 【被スリップ減速の物理ベクトル(vx,vy)直結 ＆ 確実減速パッチ（v14.8）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【集団戦＆エフェクト軽量化・FPS安定化パッチ（v14.9）】
+    // =========================================================================
+    (function optimizePerformanceAndFps() {
+      // 1. ヘッダーのバージョン表記を v14.9 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.9';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. カクつきの最大原因であるシミュレーション中の shadowBlur（ぼかし負荷）を無効化
+      try {
+        const proto = CanvasRenderingContext2D.prototype;
+        const shadowDesc = Object.getOwnPropertyDescriptor(proto, 'shadowBlur');
+        if (shadowDesc && shadowDesc.set) {
+          Object.defineProperty(proto, 'shadowBlur', {
+            get() { return shadowDesc.get.call(this); },
+            set(val) {
+              // 走行シミュ中はぼかし半径を0にしてGPU/CPU負荷を大幅削減
+              shadowDesc.set.call(this, (state && state.mode === 'sim') ? 0 : val);
+            },
+            configurable: true
+          });
+        }
+      } catch (e) {}
+
+      // 3. 同一フレーム内の getNearestTrackInfo（コース距離計算）をキャッシュして高速化
+      if (typeof getNearestTrackInfo === 'function') {
+        const _origNearest = getNearestTrackInfo;
+        let frameCache = new Map();
+
+        const _origClearRect = ctx.clearRect.bind(ctx);
+        ctx.clearRect = function() {
+          frameCache.clear();
+          // ついでにパーティクル数の上限を60個に制限して集団・倍速時の処理落ちを防止
+          if (Array.isArray(state.particles) && state.particles.length > 60) {
+            state.particles.splice(0, state.particles.length - 60);
+          }
+          return _origClearRect.apply(this, arguments);
+        };
+
+        getNearestTrackInfo = function(x, y) {
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return _origNearest(x, y);
+          // 1px単位のキーで同一フレーム内の重複計算をスキップ
+          const key = `${Math.round(x)}_${Math.round(y)}`;
+          const hit = frameCache.get(key);
+          if (hit) return hit;
+
+          const res = _origNearest(x, y);
+          if (frameCache.size < 200) frameCache.set(key, res);
+          return res;
+        };
+      }
+
+      // 4. キャンバス描画のGPUレイヤー最適化
+      if (canvas) {
+        canvas.style.willChange = 'transform';
+      }
+    })();
+    // =========================================================================
+    // 【集団戦＆エフェクト軽量化・FPS安定化パッチ（v14.9）】 ここまで
+    // =========================================================================
 
 
   </script>
