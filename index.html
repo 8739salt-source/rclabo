@@ -9923,6 +9923,71 @@
         ? 'px-2.5 py-1.5 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition shrink-0'
         : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition border border-slate-700 shrink-0';
     }, 200);
+    // =========================================================================
+    // 【減速ポイントパレット ドラッグ移動対応パッチ（v14.16）】
+    // =========================================================================
+    (function makeSpeedZonePaletteDraggable() {
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.16';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      let isDraggingPal = false;
+      let dragOffsetX = 0;
+      let dragOffsetY = 0;
+
+      function attachDragHandlers() {
+        const pal = document.getElementById('unified-speedzone-palette');
+        if (!pal || pal.dataset.draggableReady === 'true') return;
+        pal.dataset.draggableReady = 'true';
+        pal.style.cursor = 'grab';
+
+        pal.addEventListener('pointerdown', (e) => {
+          // ボタン自体のクリックは妨げない
+          if (e.target.closest('button')) return;
+          e.preventDefault();
+          e.stopPropagation();
+
+          const rect = pal.getBoundingClientRect();
+          // 中央寄せ用クラス(-translate-x-1/2)を解除してピクセル座標基準へ切り替え
+          pal.classList.remove('-translate-x-1/2');
+          pal.style.transform = 'none';
+          pal.style.left = `${rect.left}px`;
+          pal.style.top = `${rect.top}px`;
+
+          isDraggingPal = true;
+          dragOffsetX = e.clientX - rect.left;
+          dragOffsetY = e.clientY - rect.top;
+          pal.style.cursor = 'grabbing';
+        });
+
+        window.addEventListener('pointermove', (e) => {
+          if (!isDraggingPal) return;
+          const rect = pal.getBoundingClientRect();
+          const maxX = Math.max(10, window.innerWidth - rect.width - 10);
+          const maxY = Math.max(46, window.innerHeight - rect.height - 10);
+          const nextX = Math.max(10, Math.min(maxX, e.clientX - dragOffsetX));
+          const nextY = Math.max(46, Math.min(maxY, e.clientY - dragOffsetY));
+          pal.style.left = `${nextX}px`;
+          pal.style.top = `${nextY}px`;
+        });
+
+        window.addEventListener('pointerup', () => {
+          if (isDraggingPal) {
+            isDraggingPal = false;
+            pal.style.cursor = 'grab';
+          }
+        });
+      }
+
+      setTimeout(attachDragHandlers, 400);
+      setInterval(attachDragHandlers, 300);
+    })();
+    // =========================================================================
+    // 【減速ポイントパレット ドラッグ移動対応パッチ（v14.16）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
