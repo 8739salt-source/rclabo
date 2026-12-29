@@ -8725,6 +8725,88 @@
     // =========================================================================
     // 【オーバーテイク完了後の即座ブロック（カバーリング）パッチ（v14.4）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム関連スライダー調整幅の大幅拡張パッチ（v14.6）】
+    // =========================================================================
+    (function expandSlipstreamSliderRanges() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.6 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.6';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. スリップ関連3スライダーの上限値を大幅に拡張
+      function applyExpandedSlipRanges() {
+        const expand = (id, newMax, newStep) => {
+          const inp = document.getElementById(id);
+          if (!inp || inp.dataset.slipExpanded === 'true') return;
+          const cur = inp.value;
+          inp.setAttribute('max', String(newMax));
+          inp.max = newMax;
+          if (newStep) {
+            inp.setAttribute('step', String(newStep));
+            inp.step = newStep;
+          }
+          inp.value = cur;
+          inp.dataset.slipExpanded = 'true';
+        };
+
+        // 被スリップ減速（前走車）: 0% 〜 50%（1%刻み）
+        expand('inp-slip-leaddrag', 50, 1);
+        // トウ加速効果（後続車）: 0% 〜 50%（1%刻み）
+        expand('inp-slip-boost', 50, 1);
+        // 有効距離（後方）: 1.0 〜 10.0台分（0.5刻み）
+        expand('inp-slip-dist', 10.0, 0.5);
+      }
+
+      // 3. 高倍率設定時（15%超）でも前走車が確実に減速するよう補助減速を強化
+      let lastTime = performance.now();
+      function stepEnhancedLeadDrag(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const dragPct = Math.max(0, safeNum(state.slipLeadDragPct, 4));
+          if (dragPct > 15 && safeNum(state.launchHoldTimer, 0) <= 0.5) {
+            const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+            const extraRatio = (dragPct - 15) / 100;
+
+            state.cars.forEach(leadCar => {
+              if (!leadCar || leadCar.isBrakingNow || leadCar.speed < 60) return;
+              // 後ろにスリップ中の車がいるか判定
+              const hasChaser = state.cars.some(ch => {
+                if (!ch || ch === leadCar || !ch.slipstreamActive) return false;
+                const dx = ch.x - leadCar.x, dy = ch.y - leadCar.y;
+                const fwd = dx * Math.cos(leadCar.angle) + dy * Math.sin(leadCar.angle);
+                return fwd < -14 && fwd >= -260;
+              });
+
+              if (hasChaser) {
+                const isMain = (leadCar.id === 1 || leadCar.isMain === true);
+                const spdMult = isMain ? 1.0 : safeNum(leadCar.randomSpecMult && leadCar.randomSpecMult.maxSpeed, 1.0);
+                const targetFloor = maxSpd * spdMult * Math.max(0.35, 1.0 - dragPct / 100);
+                if (leadCar.speed > targetFloor) {
+                  leadCar.speed = Math.max(targetFloor, leadCar.speed - (maxSpd * extraRatio * 2.2) * dt);
+                }
+              }
+            });
+          }
+        }
+        requestAnimationFrame(stepEnhancedLeadDrag);
+      }
+      requestAnimationFrame(stepEnhancedLeadDrag);
+
+      setTimeout(applyExpandedSlipRanges, 600);
+      document.addEventListener('click', () => setTimeout(applyExpandedSlipRanges, 50));
+    })();
+    // =========================================================================
+    // 【スリップストリーム関連スライダー調整幅の大幅拡張パッチ（v14.6）】 ここまで
+    // =========================================================================
+
 
   </script>
 </body>
