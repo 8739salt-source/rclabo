@@ -9368,6 +9368,115 @@
     // =========================================================================
     // 【集団・テールトゥノーズ時の車体めり込み完全防止パッチ（v14.11）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【AIブレーキング思考改善：コーナー途中ブレーキ禁止（緊急回避は許可）v14.12】
+    // =========================================================================
+    (function refineCornerBrakingThought() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.12 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.12';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. 「理想ライン」がOFFのときは赤いターゲット円・点線の描画をスキップ
+      const _origArc = ctx.arc.bind(ctx);
+      ctx.arc = function(x, y, radius, startAngle, endAngle, ccw) {
+        if (!state.showRacingLine && state.mode === 'sim' && radius === 10) {
+          const styleStr = String(ctx.strokeStyle || '');
+          if (styleStr.includes('244, 63, 94')) return;
+        }
+        return _origArc(x, y, radius, startAngle, endAngle, ccw);
+      };
+
+      const _origStroke = ctx.stroke.bind(ctx);
+      ctx.stroke = function() {
+        if (!state.showRacingLine && state.mode === 'sim') {
+          const styleStr = String(ctx.strokeStyle || '');
+          if (styleStr.includes('244, 63, 94')) return;
+        }
+        return _origStroke();
+      };
+
+      // 緊急回避が必要かどうかを判定（前車追突危機・コースアウト危機・壁接近）
+      function needsEmergencyBrake(car, allCars) {
+        // コース外へはみ出し中
+        if (car.isOffTrack) return true;
+
+        // 前方センサーが壁に極端に接近（24%未満）
+        if (Array.isArray(car.sensors) && car.sensors.length >= 5) {
+          const frontMin = Math.min(
+            safeNum(car.sensors[2]?.norm, 1),
+            safeNum(car.sensors[3]?.norm, 1),
+            safeNum(car.sensors[4]?.norm, 1)
+          );
+          if (frontMin < 0.24) return true;
+        }
+
+        // すぐ目の前（30px以内）に自分より遅い他車がいる（追突回避）
+        const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+        const rx = -fy, ry = fx;
+        for (let i = 0; i < allCars.length; i++) {
+          const other = allCars[i];
+          if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+          const dx = other.x - car.x, dy = other.y - car.y;
+          const fwd = dx * fx + dy * fy;
+          const lat = dx * rx + dy * ry;
+          if (fwd > 8 && fwd < 30 && Math.abs(lat) < 15 && car.speed > other.speed * 1.05) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      // 3. コーナー旋回中の不要なブレーキ（赤丸）を禁止し、緊急回避時のみブレーキを許可
+      let lastTime = performance.now();
+      function stepCleanCornerThought(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+          const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+
+          if (n >= 12) {
+            state.cars.forEach(car => {
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+
+              const info = getNearestTrackInfo(car.x, car.y);
+              const idx = ((Math.round(info.index) % n) + n) % n;
+              const curPt = s[idx];
+              const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+              const absSteer = Math.abs(safeNum(car.steer, 0));
+
+              // すでにコーナー旋回中（曲率22%超 or ハンドル14%以上）
+              if (curRelCurv > 0.22 || absSteer > 0.14) {
+                // 学習速度キャップによるコーナー途中の不要な減速はリセット
+                if (car.learnedSpeedCap && car.learnedSpeedCap.length === n) {
+                  car.learnedSpeedCap[idx] = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+                }
+
+                // 緊急回避（追突・コースアウト・壁接近）でなければブレーキを解除
+                if (!needsEmergencyBrake(car, state.cars)) {
+                  car.isBrakingNow = false;
+                  car.brakeIntensity = 0;
+                  car.brake = 0;
+                }
+              }
+            });
+          }
+        }
+        requestAnimationFrame(stepCleanCornerThought);
+      }
+      requestAnimationFrame(stepCleanCornerThought);
+    })();
+    // =========================================================================
+    // 【AIブレーキング思考改善：コーナー途中ブレーキ禁止（緊急回避は許可）v14.12】 ここまで
+    // =========================================================================
 
 
   </script>
