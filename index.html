@@ -7792,6 +7792,41 @@
     // =========================================================================
     // 【リスタート時 3・2・1・GO! カウントダウン演出】 ここまで
     // =========================================================================
+      // カウントダウン開始（広めの2列ジグザグ・スターティンググリッドに整列固定）
+      function triggerStartCountdown() {
+        if (!Array.isArray(state.cars) || state.cars.length === 0) return;
+        state.countdownActive = true;
+        state.countdownStep = 3;
+        state.countdownTimer = 0;
+        state.goBannerTimer = 0;
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        const latOffset = Math.min(state.trackWidth * 0.26, 20); // 左右の横間隔を拡大
+
+        lockedGridPositions = state.cars.map((car, idx) => {
+          if (n >= 20) {
+            const row = Math.floor(idx / 2);
+            const col = idx % 2; // 0:左列(1,3,5番), 1:右列(2,4,6番)
+            // 1列ごとに9サンプル空け、右列はさらに4サンプル後ろへずらしてジグザグ配置
+            const backSteps = 5 + row * 9 + (col === 1 ? 4 : 0);
+            const gIdx = (n - backSteps + n) % n;
+            const pt = s[gIdx];
+            const lat = (col === 0 ? -latOffset : latOffset);
+
+            car.x = pt.x + pt.nx * lat;
+            car.y = pt.y + pt.ny * lat;
+            car.angle = Math.atan2(pt.ty, pt.tx);
+            car.prevIdx = gIdx;
+          }
+          return {
+            id: car.id,
+            x: car.x,
+            y: car.y,
+            angle: car.angle
+          };
+        });
+      }
 
   </script>
 </body>
