@@ -8429,6 +8429,86 @@
     // =========================================================================
     // 【積極的スリップストリーム（吸い込み防止・完全抜き切り・誤認防止版）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【UI・ロゴ刷新 ＆ ヘッダーバージョンバッジ表示パッチ（v14.2）】
+    // =========================================================================
+    (function upgradeHeaderLogoAndVersion() {
+      const CURRENT_PATCH_VERSION = 'v14.2';
+
+      function applyBrandAndCleanup() {
+        const header = document.querySelector('header');
+        if (header) {
+          // 1. 「PRECISION BRAKING...」などの英文サブテキストを削除
+          header.querySelectorAll('p, span').forEach(el => {
+            const txt = (el.textContent || '').trim();
+            if (txt.includes('PRECISION BRAKING') || txt.includes('HOLD-TO-HELP')) {
+              el.remove();
+            }
+          });
+
+          // 2. 左上のロゴアイコンをレーシングサーキット風カスタムSVGエンブレムに刷新
+          const oldIcon = header.querySelector('.fa-gauge-high');
+          const logoBox = oldIcon ? oldIcon.parentElement : header.firstElementChild;
+          if (logoBox && !document.getElementById('custom-racing-emblem')) {
+            const emblem = document.createElement('div');
+            emblem.id = 'custom-racing-emblem';
+            emblem.className = 'flex items-center gap-2 shrink-0 select-none mr-1';
+            emblem.innerHTML = `
+              <div class="relative w-8 h-8 rounded-lg bg-slate-950 border border-cyan-400/60 flex items-center justify-center shadow-lg shadow-cyan-500/25 overflow-hidden">
+                <div class="absolute inset-0 bg-gradient-to-tr from-cyan-500/20 via-transparent to-emerald-400/25"></div>
+                <svg viewBox="0 0 32 32" class="w-6 h-6 relative z-10" fill="none">
+                  <path d="M5 22C5 13 11 8 19 8H27L23 14H18C14 14 12 16 12 20V24H5V22Z" fill="url(#rcGrad1)"/>
+                  <path d="M14 24L18 17H27L23 24H14Z" fill="url(#rcGrad2)"/>
+                  <circle cx="24" cy="11" r="2" fill="#facc15"/>
+                  <defs>
+                    <linearGradient id="rcGrad1" x1="5" y1="8" x2="27" y2="24" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#22d3ee"/>
+                      <stop offset="1" stop-color="#3b82f6"/>
+                    </linearGradient>
+                    <linearGradient id="rcGrad2" x1="14" y1="17" x2="27" y2="24" gradientUnits="userSpaceOnUse">
+                      <stop stop-color="#10b981"/>
+                      <stop offset="1" stop-color="#06b6d4"/>
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+              <span id="header-version-badge" class="px-2 py-0.5 rounded-md bg-gradient-to-r from-cyan-500/20 to-emerald-500/20 border border-cyan-400/50 text-[11px] font-mono-tech font-bold text-cyan-300 tracking-wider shadow-sm">
+                ${CURRENT_PATCH_VERSION}
+              </span>
+            `;
+
+            // 既存のロゴ枠を差し替え（左端のモード切替の前に配置）
+            const firstGroup = header.firstElementChild;
+            if (logoBox !== firstGroup && logoBox.parentElement) {
+              logoBox.replaceWith(emblem);
+            } else if (firstGroup) {
+              firstGroup.insertBefore(emblem, firstGroup.firstChild);
+            }
+          }
+        }
+
+        // 3. 右サイドパネル内の「v13 の進化点」などのバージョン情報ボックスを削除
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+          sidebar.querySelectorAll('div, p').forEach(el => {
+            const txt = (el.textContent || '').trim();
+            if (txt.includes('の進化点') || txt.includes('v13') || txt.includes('v12までの')) {
+              const card = el.closest('.bg-slate-950\\/60') || el.closest('.rounded-lg') || el;
+              if (card && card !== sidebar && !card.querySelector('input')) {
+                card.remove();
+              }
+            }
+          });
+        }
+      }
+
+      applyBrandAndCleanup();
+      setTimeout(applyBrandAndCleanup, 200);
+      setTimeout(applyBrandAndCleanup, 700);
+    })();
+    // =========================================================================
+    // 【UI・ロゴ刷新 ＆ ヘッダーバージョンバッジ表示パッチ（v14.2）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
