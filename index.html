@@ -9477,24 +9477,24 @@
     // =========================================================================
     // 【AIブレーキング思考改善：コーナー途中ブレーキ禁止（緊急回避は許可）v14.12】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【オーバースピード時の外への膨らみ（コーナリングシビアさ）調整パッチ（v14.13）】
+        // =========================================================================
+    // 【オーバースピード時の外への膨らみ（実速度域対応・シビアさ強化版）v14.14】
     // =========================================================================
     (function initOverspeedUndersteerSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
-      // シビアさ（0%〜100%、デフォルト35%）
-      state.cornerSeverityPct = safeNum(state.cornerSeverityPct, 35);
+      // シビアさ（0%〜100%、デフォルト45%）
+      state.cornerSeverityPct = safeNum(state.cornerSeverityPct, 45);
 
-      // 1. ヘッダーのバージョン表記を v14.13 に更新
+      // 1. ヘッダーのバージョン表記を v14.14 に更新
       const updateVerBadge = () => {
         const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v14.13';
+        if (badge) badge.textContent = 'v14.14';
       };
       updateVerBadge();
       setTimeout(updateVerBadge, 300);
 
-      // 2. 物理的旋回限界速度を超えた際の「遠心力によるアウト側への膨らみ」処理
+      // 2. 実速度域（150〜380）に最適化した旋回限界＆アンダーステア押し出し
       let lastTime = performance.now();
       function stepOverspeedPushOut(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
@@ -9505,7 +9505,7 @@
           return;
         }
 
-        const severity = Math.max(0, safeNum(state.cornerSeverityPct, 35)) / 100;
+        const severity = Math.max(0, safeNum(state.cornerSeverityPct, 45)) / 100;
         if (severity === 0 || safeNum(state.launchHoldTimer, 0) > 0.5) {
           requestAnimationFrame(stepOverspeedPushOut);
           return;
@@ -9515,7 +9515,7 @@
         const n = s ? s.length : 0;
         if (n < 12) { requestAnimationFrame(stepOverspeedPushOut); return; }
 
-        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const maxCurv = Math.max(0.002, safeNum(state.maxRaceCurv, 0.015));
         const baseGrip = Math.max(1.0, safeNum(state.carSpec.grip, 7.2));
         const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
 
@@ -9523,47 +9523,47 @@
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
 
           const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
-          if (curSpd < 45) return;
+          if (curSpd < 55) return;
 
           const info = getNearestTrackInfo(car.x, car.y);
           const pt = s[info.index];
           if (!pt) return;
 
-          const curv = safeNum(pt.curvature, 0); // 符号付き曲率（+と-で左右のカーブ方向）
-          const absCurv = Math.abs(curv);
-          if (absCurv < 0.0018) return; // 直線区間は対象外
+          const curv = safeNum(pt.curvature, 0);
+          const relCurv = Math.abs(curv) / maxCurv; // 0.0(直線) 〜 1.0(コース最急コーナー)
+          if (relCurv < 0.18) return;
 
-          // 個体差・路面グリップを加味した「このカーブの旋回限界速度」を物理公式ベースで算出
+          // グリップ係数（基準7.2 × 路面1.0 ＝ 1.0）
           const isMain = (car.id === 1 || car.isMain === true);
           const gripMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.grip, 1.0);
-          const effectiveGrip = baseGrip * gripMult * surfGrip;
+          const gripFactor = Math.sqrt((baseGrip * gripMult * surfGrip) / 7.2);
 
-          // 曲率が大きい（きついカーブ）ほど限界速度が下がり、グリップが高いほど限界速度が上がる
-          const cornerLimitSpd = Math.sqrt((effectiveGrip * 1450) / absCurv);
+          // コースの相対曲率に応じた現実的な旋回限界速度（最急コーナーで基準約145、緩いカーブで約280）
+          const baseLimit = 310 - relCurv * 165;
+          const cornerLimitSpd = Math.max(65, baseLimit * gripFactor);
 
-          // 現在のスピードが限界速度を超えている場合（オーバースピード進入）
+          // 限界速度を超過している場合、超過分とシビアさに応じて物理的にアウト側へ押し出す
           if (curSpd > cornerLimitSpd) {
-            const excessRatio = (curSpd - cornerLimitSpd) / Math.max(40, cornerLimitSpd); // 超過率
-            // シビアさ(severity)と超過率に応じて、カーブの外側（遠心力方向）へ押し流す
-            const pushForce = Math.min(2.5, excessRatio * severity * 3.8);
+            const excessRatio = (curSpd - cornerLimitSpd) / Math.max(35, cornerLimitSpd);
+            // シビアさ100%・大幅超過時は強烈に外へ膨らむ
+            const pushIntensity = Math.min(3.5, excessRatio * severity * 5.2);
 
-            // カーブの外側ベクトル（法線 nx, ny にカーブ方向の逆符号を掛ける）
             const outSign = curv > 0 ? -1 : 1;
             const outNx = pt.nx * outSign;
             const outNy = pt.ny * outSign;
 
-            // 1. 進行角度が曲がりきれない（アンダーステアによる旋回不足）
-            const understeerYaw = -Math.sign(curv) * pushForce * 0.95 * dt;
+            // 1. フロントタイヤが逃げてノーズがインを向ききらない（アンダーステア）
+            const understeerYaw = -Math.sign(curv) * pushIntensity * 1.45 * dt;
             car.angle += understeerYaw;
 
-            // 2. 速度ベクトルと車体位置が遠心力でアウト側へ膨らむ
-            const slideVel = curSpd * pushForce * 0.42;
-            car.x += outNx * slideVel * dt;
-            car.y += outNy * slideVel * dt;
+            // 2. 車体位置と速度ベクトルを遠心力方向（アウト側）へダイレクトに押し流す
+            const outSlideSpeed = curSpd * pushIntensity * 0.72;
+            car.x += outNx * outSlideSpeed * dt;
+            car.y += outNy * outSlideSpeed * dt;
 
             if (Number.isFinite(car.vx) && Number.isFinite(car.vy)) {
-              car.vx += outNx * slideVel * 1.8 * dt;
-              car.vy += outNy * slideVel * 1.8 * dt;
+              car.vx += outNx * outSlideSpeed * 2.4 * dt;
+              car.vy += outNy * outSlideSpeed * 2.4 * dt;
             }
           }
         });
@@ -9626,9 +9626,8 @@
       }
     })();
     // =========================================================================
-    // 【オーバースピード時の外への膨らみ（コーナリングシビアさ）調整パッチ（v14.13）】 ここまで
+    // 【オーバースピード時の外への膨らみ（実速度域対応・シビアさ強化版）v14.14】 ここまで
     // =========================================================================
-
 
   </script>
 </body>
