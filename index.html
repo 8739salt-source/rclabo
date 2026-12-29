@@ -8058,16 +8058,16 @@
     // =========================================================================
     // 【コース＆全設定 複数スロット保存・切替システム】 ここまで
     // =========================================================================
-       // =========================================================================
-    // 【積極的スリップストリーム（エリア横幅2倍・スライダー＆可視化対応版）】（1/2）
+        // =========================================================================
+    // 【積極的スリップストリーム（吸い込み防止・完全抜き切り・誤認防止版）】（1/2）
     // =========================================================================
     (function initActiveSlipstreamSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const ONE_CAR_LEN = 24;
-      const TAIL_NOSE_DIST = ONE_CAR_LEN * 1.12;
+      const PASS_START_DIST = 34; // この距離まで詰めたら「追い越しレーン固定モード」へ移行
 
       state.slipDistCars = safeNum(state.slipDistCars, 3.5);
-      state.slipHalfWidth = safeNum(state.slipHalfWidth, 38); // 横幅を2倍（±38px）に拡大
+      state.slipHalfWidth = safeNum(state.slipHalfWidth, 38);
       state.slipBoostPct = safeNum(state.slipBoostPct, 8);
       state.showSlipZone = Boolean(state.showSlipZone);
 
@@ -8086,6 +8086,11 @@
               c.slipLapCount = 0;
               c.slipPassedHalf = false;
               c.slipPrevRatio = 0;
+              c.passingTargetId = null;
+              c.passingLaneLat = 0;
+              c.slipMomentumTimer = 0;
+              c.slipMomentumTop = 0;
+              c.overtakenImmunityMap = new Map();
             });
           }
         };
@@ -8114,19 +8119,34 @@
         const slipWidth = Math.max(10, safeNum(state.slipHalfWidth, 38));
         const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
 
+        // 1. 全車の周回・実測最高速・タイマー更新
         const carInfos = state.cars.map(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
           if (typeof car.slipLapCount !== 'number') {
             car.slipLapCount = 0;
             car.slipPassedHalf = false;
             car.slipPrevRatio = 0;
+            car.passingTargetId = null;
+            car.passingLaneLat = 0;
+            car.slipMomentumTimer = 0;
+            car.slipMomentumTop = 0;
+            car.overtakenImmunityMap = new Map();
           }
+
+          if (car.slipMomentumTimer > 0) car.slipMomentumTimer = Math.max(0, car.slipMomentumTimer - dt);
+          if (car.overtakenImmunityMap.size > 0) {
+            for (const [id, rem] of car.overtakenImmunityMap.entries()) {
+              if (rem - dt <= 0) car.overtakenImmunityMap.delete(id);
+              else car.overtakenImmunityMap.set(id, rem - dt);
+            }
+          }
+
           if (Number.isFinite(car.speed) && car.speed > observedSessionTopSpeed) {
             observedSessionTopSpeed = car.speed;
           }
+
           const info = getNearestTrackInfo(car.x, car.y);
           const ratio = info.index / n;
-
           if (ratio > 0.42 && ratio < 0.65) car.slipPassedHalf = true;
           if (car.slipPassedHalf && car.slipPrevRatio > 0.80 && ratio < 0.20) {
             car.slipPassedHalf = false;
@@ -8138,62 +8158,113 @@
 
         const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.70);
 
+        // 2. 各車のスリップ＆追い越し制御
         carInfos.forEach(({ car, info }) => {
           if (car.slipLapCount < 1) return;
-          if (car.isBrakingNow || car.speed < activeSpeedThreshold) return;
+          if (car.isBrakingNow || car.speed < activeSpeedThreshold) {
+            car.passingTargetId = null;
+            return;
+          }
           if (safeNum(state.launchHoldTimer, 0) > 0.5) return;
 
           const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
           const rx = -fy, ry = fx;
-          let bestTarget = null, bestFwd = Infinity;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const myTop = maxSpd * spdMult;
 
+          // 【A】すでに「追い越し実行中（並走〜抜き切りフェーズ）」の場合：前車へ絶対に吸い込まれず横レーンを維持して抜き切る
+          if (car.passingTargetId !== null) {
+            const targetObj = carInfos.find(item => item.car.id === car.passingTargetId);
+            if (targetObj) {
+              const other = targetObj.car;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy; // 自分が前へ出るとマイナスになる
+
+              // 相手より1.35台分(32px)以上前に出るまでは追い越しレーンと加速を維持
+              if (fwd > -32 && fwd < 55) {
+                const latDiff = car.passingLaneLat - info.signedLat;
+                const holdSteer = Math.max(-0.32, Math.min(0.32, latDiff / Math.max(16, trkWidth * 0.35)));
+                car.angle += holdSteer * dt * 3.4;
+
+                // 抜く瞬間〜抜いた直後も速度を落とさず一気に突き抜ける
+                const passTop = Math.max(myTop * (1.0 + boostRatio), safeNum(car.slipMomentumTop, myTop));
+                car.throttle = 1.0;
+                car.speed = Math.min(passTop, Math.max(car.speed, other.speed * 1.04) + baseAccel * accMult * 0.65 * dt);
+                return;
+              } else {
+                // 完全に抜き切った（fwd <= -32）瞬間：抜かれた側に「スリップ誤認防止タイマー(3.0秒)」を付与！
+                if (fwd <= -32 && other.overtakenImmunityMap) {
+                  other.overtakenImmunityMap.set(car.id, 3.0);
+                  other.passingTargetId = null;
+                }
+                car.passingTargetId = null;
+                car.slipMomentumTimer = 1.2; // 抜いたあとも1.2秒間は速度維持余韻
+                car.slipMomentumTop = myTop * (1.0 + boostRatio * 0.7);
+              }
+            } else {
+              car.passingTargetId = null;
+            }
+          }
+
+          // 【B】抜いた直後の余韻加速（戻った直後に失速しないようにする）
+          if (car.slipMomentumTimer > 0 && car.speed < car.slipMomentumTop) {
+            car.throttle = 1.0;
+            car.speed = Math.min(car.slipMomentumTop, car.speed + baseAccel * accMult * 0.45 * dt);
+          }
+
+          // 【C】前方ターゲット探索（抜かれた直後の相手は3秒間除外して誤認を防ぐ）
+          let bestTarget = null, bestFwd = Infinity;
           carInfos.forEach(({ car: other, info: oInfo }) => {
             if (other === car) return;
+            if (car.overtakenImmunityMap && car.overtakenImmunityMap.has(other.id)) return; // 抜かれた直後の誤認防止
+
             const dx = other.x - car.x, dy = other.y - car.y;
-            const fwd = dx * fx + dy * fy;
+            const fwd = dx * fx + dy * ry;
+            const fwdReal = dx * fx + dy * fy;
             const lat = dx * rx + dy * ry;
 
-            if (fwd > 12 && fwd < slipSeekDist && Math.abs(lat) < Math.max(trkWidth * 0.8, slipWidth * 1.4)) {
+            if (fwdReal > 14 && fwdReal < slipSeekDist && Math.abs(lat) < Math.max(trkWidth * 0.8, slipWidth * 1.4)) {
               let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
               if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
-              if (angDiff < 0.70 && fwd < bestFwd) {
-                bestFwd = fwd;
-                bestTarget = { other, oInfo, fwd, lat };
+              if (angDiff < 0.65 && fwdReal < bestFwd) {
+                bestFwd = fwdReal;
+                bestTarget = { other, oInfo, fwd: fwdReal, lat };
               }
             }
           });
 
           if (!bestTarget) return;
           const { other, oInfo, fwd, lat } = bestTarget;
-          const isMain = (car.id === 1 || car.isMain === true);
-          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
-          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
-          const myTop = maxSpd * spdMult;
 
-          if (fwd > TAIL_NOSE_DIST) {
-            const latGap = oInfo.signedLat - info.signedLat;
-            const alignSteer = Math.max(-0.36, Math.min(0.36, latGap / Math.max(16, trkWidth * 0.32)));
-            car.angle += alignSteer * dt * 3.6;
-          } else {
+          // 【D】十分に車間を詰めたら（PASS_START_DIST = 34px以下）、追い越しレーンを確定して飛び出す！
+          if (fwd <= PASS_START_DIST) {
+            car.passingTargetId = other.id;
             const passSide = oInfo.signedLat >= 0 ? -1 : 1;
-            const targetPassLat = passSide * (trkWidth * 0.32);
-            const passSteer = Math.max(-0.42, Math.min(0.42, (targetPassLat - info.signedLat) / Math.max(16, trkWidth * 0.32)));
-            car.angle += passSteer * dt * 4.0;
+            car.passingLaneLat = passSide * (trkWidth * 0.34);
+            car.slipMomentumTop = myTop * (1.0 + boostRatio * 1.1);
+            return;
           }
 
+          // 【E】まだ前車の後方（fwd > 34px）にいる間だけ、真後ろのスリップラインへ寄せる（吸い込み防止）
+          if (fwd > PASS_START_DIST) {
+            const latGap = oInfo.signedLat - info.signedLat;
+            const alignSteer = Math.max(-0.32, Math.min(0.32, latGap / Math.max(18, trkWidth * 0.35)));
+            car.angle += alignSteer * dt * 3.0;
+          }
+
+          // 【F】スリップストリーム有効エリア内でのトウ加速
           if (fwd <= slipMaxDist && Math.abs(lat) <= slipWidth) {
             car.slipstreamActive = true;
             const speedIntensity = Math.min(1.2, car.speed / Math.max(100, observedSessionTopSpeed));
             const proximity = 1.0 - (fwd / slipMaxDist);
             const slipTop = myTop * (1.0 + boostRatio * (0.65 + 0.55 * proximity) * speedIntensity);
 
-            if (fwd > 25) {
-              car.throttle = 1.0;
-              car.speed = Math.min(slipTop, Math.max(car.speed, other.speed * 1.03) + baseAccel * accMult * (0.55 + 0.40 * proximity) * speedIntensity * dt);
-            } else {
-              car.throttle = 0.85;
-              car.speed = Math.max(other.speed * 1.005, car.speed);
-            }
+            car.throttle = 1.0;
+            car.speed = Math.min(slipTop, Math.max(car.speed, other.speed * 1.03) + baseAccel * accMult * (0.55 + 0.40 * proximity) * speedIntensity * dt);
+            car.slipMomentumTop = slipTop;
+
             activeSlipPairs.push({ from: other, to: car, strength: (0.45 + 0.55 * proximity) * speedIntensity });
           }
         });
@@ -8201,6 +8272,7 @@
         requestAnimationFrame(stepActiveSlipstream);
       }
       requestAnimationFrame(stepActiveSlipstream);
+
       // 気流エフェクト＆スリップエリアゾーン描画
       let drawnSlipThisFrame = false;
       const _origClearRect = ctx.clearRect.bind(ctx);
@@ -8355,7 +8427,7 @@
       }
     })();
     // =========================================================================
-    // 【積極的スリップストリーム（エリア横幅2倍・スライダー＆可視化対応版）】 ここまで
+    // 【積極的スリップストリーム（吸い込み防止・完全抜き切り・誤認防止版）】 ここまで
     // =========================================================================
 
   </script>
