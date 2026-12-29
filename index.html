@@ -7661,14 +7661,12 @@
     // 【「ライン編集」の :ON / :OFF 文字復活を完全ブロック ＆ 点灯式固定パッチ】 ここまで
     // -------------------------------------------------------------------------
        // =========================================================================
-    // 【リスタート時カウントダウン＆スタートシグナル演出】
+    // 【リスタート時 3・2・1・GO! カウントダウン演出】
     // =========================================================================
-    (function initRestartCountdownSignal() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
+    (function init321GoCountdown() {
       state.countdownActive = false;
-      state.signalLights = 0;   // 0〜5灯
-      state.signalTimer = 0;
+      state.countdownStep = 3; // 3 -> 2 -> 1 -> 0(GO!)
+      state.countdownTimer = 0;
       state.goBannerTimer = 0;
       let lockedGridPositions = [];
 
@@ -7676,8 +7674,8 @@
       function triggerStartCountdown() {
         if (!Array.isArray(state.cars) || state.cars.length === 0) return;
         state.countdownActive = true;
-        state.signalLights = 0;
-        state.signalTimer = 0.25;
+        state.countdownStep = 3;
+        state.countdownTimer = 0;
         state.goBannerTimer = 0;
 
         lockedGridPositions = state.cars.map(car => ({
@@ -7688,7 +7686,6 @@
         }));
       }
 
-      // resetCars（リセットボタンや走行シミュ開始時に呼ばれる関数）に連動
       if (typeof resetCars === 'function') {
         const _origResetCars = resetCars;
         resetCars = function() {
@@ -7708,24 +7705,20 @@
         }
 
         if (state.mode === 'sim' && state.isRunning && state.countdownActive) {
-          state.signalTimer += dt;
+          state.countdownTimer += dt;
 
-          if (state.signalLights < 5) {
-            // 0.75秒ごとにレッドライトを1灯ずつ点灯
-            if (state.signalTimer >= 0.75) {
-              state.signalTimer = 0;
-              state.signalLights++;
-            }
-          } else {
-            // 5灯すべて点灯後、0.85秒でブラックアウト（一斉スタート！）
-            if (state.signalTimer >= 0.85) {
+          // 0.85秒ごとに 3 → 2 → 1 → GO! と進行
+          if (state.countdownTimer >= 0.85) {
+            state.countdownTimer = 0;
+            state.countdownStep -= 1;
+
+            if (state.countdownStep <= 0) {
               state.countdownActive = false;
-              state.signalLights = 0;
-              state.goBannerTimer = 1.1;
+              state.goBannerTimer = 1.0;
             }
           }
 
-          // カウントダウン中はスタートラインでブレーキロック（ラップタイムも0維持）
+          // カウントダウン中（3・2・1）はスタートラインでブレーキロック
           if (state.countdownActive && Array.isArray(state.cars)) {
             state.cars.forEach(car => {
               const lock = lockedGridPositions.find(p => p.id === car.id);
@@ -7750,7 +7743,7 @@
       }
       requestAnimationFrame(stepCountdown);
 
-      // 画面中央上部に5灯シグナル＆「GO!」バナーを描画（1フレーム1回だけ描画）
+      // 画面中央上部に「3」「2」「1」「GO!」を描画（1フレーム1回だけ描画）
       let drawnThisFrame = false;
       const _origClearRect = ctx.clearRect.bind(ctx);
       ctx.clearRect = function() {
@@ -7764,60 +7757,40 @@
         if (drawnThisFrame || state.mode !== 'sim') return;
         if (!state.countdownActive && state.goBannerTimer <= 0) return;
 
-        // 画面のルート描画完了時を1回だけ捕捉
         if (ctx.getTransform().a <= (window.devicePixelRatio || 2)) {
           drawnThisFrame = true;
           const cw = canvasW || 800;
-          const boxW = 240, boxH = 58;
+          const boxW = 160, boxH = 68;
           const bx = cw * 0.5 - boxW * 0.5;
           const by = 56;
 
+          const isGo = !state.countdownActive;
+          const label = isGo ? 'GO!' : String(state.countdownStep);
+          const accentColor = isGo ? '#10b981' : (state.countdownStep === 1 ? '#f43f5e' : '#f59e0b');
+
           ctx.save();
-          // シグナル筐体
           ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
-          ctx.strokeStyle = state.countdownActive ? 'rgba(148, 163, 184, 0.65)' : 'rgba(16, 185, 129, 0.85)';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = accentColor;
+          ctx.lineWidth = 2.5;
           ctx.beginPath();
-          ctx.roundRect(bx, by, boxW, boxH, 12);
+          ctx.roundRect(bx, by, boxW, boxH, 14);
           ctx.fill();
           ctx.stroke();
 
-          if (state.countdownActive) {
-            // 5灯レッドシグナル
-            for (let i = 0; i < 5; i++) {
-              const lx = bx + 34 + i * 43;
-              const ly = by + 29;
-              const isLit = i < state.signalLights;
-              ctx.beginPath();
-              ctx.arc(lx, ly, 15, 0, Math.PI * 2);
-              ctx.fillStyle = isLit ? '#ef4444' : '#1e293b';
-              if (isLit) {
-                ctx.shadowColor = '#ef4444';
-                ctx.shadowBlur = 18;
-              }
-              ctx.fill();
-              ctx.shadowBlur = 0;
-              ctx.lineWidth = 1.5;
-              ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-              ctx.stroke();
-            }
-          } else if (state.goBannerTimer > 0) {
-            // ブラックアウト後の「GO!」表示
-            ctx.fillStyle = '#10b981';
-            ctx.font = 'bold 22px JetBrains Mono, monospace';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.shadowColor = '#10b981';
-            ctx.shadowBlur = 14;
-            ctx.fillText('LIGHTS OUT  GO!', bx + boxW * 0.5, by + boxH * 0.5 + 1);
-            ctx.shadowBlur = 0;
-          }
+          ctx.fillStyle = accentColor;
+          ctx.font = 'bold 38px JetBrains Mono, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.shadowColor = accentColor;
+          ctx.shadowBlur = 16;
+          ctx.fillText(label, bx + boxW * 0.5, by + boxH * 0.5 + 2);
+          ctx.shadowBlur = 0;
           ctx.restore();
         }
       };
     })();
     // =========================================================================
-    // 【リスタート時カウントダウン＆スタートシグナル演出】 ここまで
+    // 【リスタート時 3・2・1・GO! カウントダウン演出】 ここまで
     // =========================================================================
 
   </script>
