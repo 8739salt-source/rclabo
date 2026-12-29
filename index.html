@@ -10142,6 +10142,93 @@
     // =========================================================================
     // 【「減速ポイント」ボタン＆パレット確実表示修正パッチ（v14.16）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「減速ポイント」ボタン 確実表示・画面上部常設パッチ（v14.17）】
+    // =========================================================================
+    (function forceShowSpeedZoneControl() {
+      // 1. ヘッダーのバージョン表記を v14.17 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.17';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. キャンバス左上（ヘッダー直下）に絶対に消えない「減速ポイント」トグルボタンを配置
+      function mountFloatingZoneTrigger() {
+        if (document.getElementById('floating-speedzone-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'floating-speedzone-btn';
+        btn.type = 'button';
+        btn.innerHTML = '<i class="fa-solid fa-gauge-simple-high mr-1"></i>減速ポイント';
+        btn.style.position = 'fixed';
+        btn.style.top = '54px';
+        btn.style.left = '14px';
+        btn.style.zIndex = '9990';
+        document.body.appendChild(btn);
+
+        const toggleZoneMode = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          state.editSpeedZoneMode = !state.editSpeedZoneMode;
+          if (state.editSpeedZoneMode) {
+            if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
+            state.editRacingLineMode = false;
+            state.showRacingLine = true;
+            const chkLine = document.getElementById('chk-show-racingline');
+            if (chkLine) chkLine.checked = true;
+            if (typeof refreshCleanUI === 'function') refreshCleanUI();
+            if (typeof showToast === 'function') showToast('減速ポイント編集ON：ライン上をなぞって色を設定');
+          }
+          syncFloatingZoneUI();
+        };
+
+        btn.onclick = toggleZoneMode;
+      }
+
+      function syncFloatingZoneUI() {
+        const btn = document.getElementById('floating-speedzone-btn');
+        const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
+
+        if (btn) {
+          // コースのみ表示モード時は隠す
+          if (document.body.classList.contains('ui-course-only')) {
+            btn.style.display = 'none';
+          } else {
+            btn.style.display = 'inline-flex';
+            btn.style.alignItems = 'center';
+          }
+
+          btn.className = isAct
+            ? 'px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold shadow-lg shadow-rose-500/40 ring-2 ring-rose-300 transition cursor-pointer'
+            : 'px-3 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-rose-300 text-xs font-semibold border border-rose-500/40 shadow-md backdrop-blur-xs transition cursor-pointer';
+        }
+
+        const palette = document.getElementById('speed-zone-paint-palette');
+        if (palette) {
+          palette.style.zIndex = '9999';
+          palette.style.top = '54px';
+          if (isAct) {
+            palette.classList.remove('hidden');
+            palette.style.display = 'flex';
+          } else {
+            palette.classList.add('hidden');
+            palette.style.display = 'none';
+          }
+        }
+      }
+
+      mountFloatingZoneTrigger();
+      setTimeout(mountFloatingZoneTrigger, 300);
+      setInterval(() => {
+        mountFloatingZoneTrigger();
+        syncFloatingZoneUI();
+      }, 200);
+    })();
+    // =========================================================================
+    // 【「減速ポイント」ボタン 確実表示・画面上部常設パッチ（v14.17）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
