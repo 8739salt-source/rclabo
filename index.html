@@ -8509,6 +8509,92 @@
     // =========================================================================
     // 【UI・ロゴ刷新 ＆ ヘッダーバージョンバッジ表示パッチ（v14.2）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム気流線（青い点線）表示ON/OFF切替パッチ（v14.3）】
+    // =========================================================================
+    (function addSlipstreamLineToggle() {
+      state.showSlipLines = state.showSlipLines !== false; // デフォルトON
+
+      // 1. ヘッダーのバージョン表記を v14.3 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.3';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. 青い点線（setLineDash([8, 8]) の水色ライン）の描画を ON/OFF 制御
+      const _origStroke = ctx.stroke.bind(ctx);
+      ctx.stroke = function() {
+        if (!state.showSlipLines && state.mode === 'sim') {
+          const styleStr = String(ctx.strokeStyle || '');
+          const dash = ctx.getLineDash();
+          // スリップ気流線特有の「水色(56, 189, 248) ＋ 破線[8, 8]」だけをスキップ
+          if (styleStr.includes('56, 189, 248') && Array.isArray(dash) && dash.length === 2 && dash[0] === 8 && dash[1] === 8) {
+            return;
+          }
+        }
+        return _origStroke();
+      };
+
+      // 3. 右サイドバーの「スリップストリームエリア調整」内に「気流線」チェックボックスを追加
+      function mountSlipLineCheckbox() {
+        const slipBox = document.getElementById('slipstream-settings-box');
+        if (!slipBox || document.getElementById('chk-show-sliplines')) return;
+
+        const zoneChk = document.getElementById('chk-show-slipzone');
+        const zoneLabel = zoneChk ? zoneChk.parentElement : null;
+        const headerRow = zoneLabel ? zoneLabel.parentElement : slipBox.firstElementChild;
+        if (!headerRow) return;
+
+        const togglesWrap = document.createElement('div');
+        togglesWrap.className = 'flex items-center gap-2';
+
+        const lineLabel = document.createElement('label');
+        lineLabel.className = 'flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer';
+        lineLabel.innerHTML = `<input id="chk-show-sliplines" type="checkbox" ${state.showSlipLines ? 'checked' : ''} class="accent-sky-400" /><span>気流線</span>`;
+
+        if (zoneLabel) {
+          headerRow.insertBefore(togglesWrap, zoneLabel);
+          togglesWrap.appendChild(lineLabel);
+          togglesWrap.appendChild(zoneLabel);
+        } else {
+          headerRow.appendChild(lineLabel);
+        }
+
+        const lineInp = document.getElementById('chk-show-sliplines');
+        lineInp.onchange = (e) => {
+          state.showSlipLines = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      setTimeout(mountSlipLineCheckbox, 550);
+      document.addEventListener('click', () => setTimeout(mountSlipLineCheckbox, 45));
+
+      // 4. セーブ・復元・スロット保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.showSlipLines = state.showSlipLines;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.showSlipLines === 'boolean') {
+            state.showSlipLines = data.showSlipLines;
+          }
+          mountSlipLineCheckbox();
+          const chk = document.getElementById('chk-show-sliplines');
+          if (chk) chk.checked = state.showSlipLines;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【スリップストリーム気流線（青い点線）表示ON/OFF切替パッチ（v14.3）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
