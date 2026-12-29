@@ -9885,6 +9885,44 @@
     // =========================================================================
     // 【統合版：理想ライン色塗り＆「減速ポイント」独立ボタン（v14.15）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「ライン編集」ボタン検出＆「減速ポイント」隣配置の確定パッチ】
+    // =========================================================================
+    setInterval(() => {
+      const header = document.querySelector('header');
+      if (!header) return;
+      // IDではなく「ライン編集」という文字を持つボタンを直接検索
+      const btnLine = Array.from(header.querySelectorAll('button')).find(b => (b.textContent || '').trim() === 'ライン編集');
+      if (!btnLine || !btnLine.parentElement) return;
+
+      let btnZone = document.getElementById('btn-speedzone-editor');
+      if (!btnZone) {
+        btnZone = document.createElement('button');
+        btnZone.id = 'btn-speedzone-editor';
+        btnZone.type = 'button';
+        btnZone.textContent = '減速ポイント';
+        btnLine.addEventListener('click', () => { state.editSpeedZoneMode = false; }, true);
+        btnZone.onclick = (e) => {
+          e.preventDefault(); e.stopPropagation();
+          state.editSpeedZoneMode = !state.editSpeedZoneMode;
+          if (state.editSpeedZoneMode) {
+            if (state.mode !== 'design' && typeof setMode === 'function') setMode('design');
+            state.editRacingLineMode = false;
+            state.showRacingLine = true;
+            const chk = document.getElementById('chk-show-racingline');
+            if (chk) chk.checked = true;
+            if (typeof refreshCleanUI === 'function') refreshCleanUI();
+          }
+        };
+      }
+      if (btnLine.nextElementSibling !== btnZone) {
+        btnLine.insertAdjacentElement('afterend', btnZone);
+      }
+      const isAct = (state.mode === 'design' && Boolean(state.editSpeedZoneMode));
+      btnZone.className = isAct
+        ? 'px-2.5 py-1.5 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-2 ring-rose-300 transition shrink-0'
+        : 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold transition border border-slate-700 shrink-0';
+    }, 200);
 
   </script>
 </body>
