@@ -9988,6 +9988,46 @@
     // =========================================================================
     // 【減速ポイントパレット ドラッグ移動対応パッチ（v14.16）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【赤いブレーキング目標マーカー（赤丸＆赤点線）非表示パッチ（v14.17）】
+    // =========================================================================
+    (function hideRedBrakeTargetMarker() {
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.17';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // #1のブレーキング目標マーカー（赤い丸＋赤い点線）の描画を完全にスキップ
+      const _origArc = ctx.arc.bind(ctx);
+      ctx.arc = function(x, y, radius, startAngle, endAngle, ccw) {
+        if (state.mode === 'sim' && radius >= 8 && radius <= 12) {
+          const sStyle = String(ctx.strokeStyle || '').toLowerCase();
+          if (sStyle.includes('244, 63, 94') || sStyle.includes('#f43f5e')) {
+            return;
+          }
+        }
+        return _origArc(x, y, radius, startAngle, endAngle, ccw);
+      };
+
+      const _origStroke = ctx.stroke.bind(ctx);
+      ctx.stroke = function() {
+        if (state.mode === 'sim') {
+          const sStyle = String(ctx.strokeStyle || '').toLowerCase();
+          const dash = ctx.getLineDash();
+          // 赤いターゲット円および赤い破線（[4, 4]）の描画のみスキップ（テールランプは塗りつぶしなので影響なし）
+          if ((sStyle.includes('244, 63, 94') || sStyle.includes('#f43f5e')) &&
+              (ctx.lineWidth >= 1.5 || (Array.isArray(dash) && dash.length > 0))) {
+            return;
+          }
+        }
+        return _origStroke();
+      };
+    })();
+    // =========================================================================
+    // 【赤いブレーキング目標マーカー（赤丸＆赤点線）非表示パッチ（v14.17）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
