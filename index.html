@@ -8059,14 +8059,17 @@
     // 【コース＆全設定 複数スロット保存・切替システム】 ここまで
     // =========================================================================
        // =========================================================================
-    // 【積極的スリップストリーム（2周目以降・テールトゥノーズ超接近版）】
+    // 【積極的スリップストリーム（エリア横幅2倍・スライダー＆可視化対応版）】（1/2）
     // =========================================================================
     (function initActiveSlipstreamSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const ONE_CAR_LEN = 24;
-      const SLIP_MAX_DIST = ONE_CAR_LEN * 3.5;   // 約3台分後方（84px）まで有効エリア
-      const SLIP_SEEK_DIST = ONE_CAR_LEN * 6.5;  // 約6.5台分先（156px）から積極的に後ろへ潜り込む
-      const TAIL_NOSE_DIST = ONE_CAR_LEN * 1.12; // 約1.1台分（27px：バンパー直前）まで車間を詰める
+      const TAIL_NOSE_DIST = ONE_CAR_LEN * 1.12;
+
+      state.slipDistCars = safeNum(state.slipDistCars, 3.5);
+      state.slipHalfWidth = safeNum(state.slipHalfWidth, 38); // 横幅を2倍（±38px）に拡大
+      state.slipBoostPct = safeNum(state.slipBoostPct, 8);
+      state.showSlipZone = Boolean(state.showSlipZone);
 
       let observedSessionTopSpeed = 0;
       let lastTime = performance.now();
@@ -8106,7 +8109,11 @@
         const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
         const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
 
-        // 1. 全車の周回進行と実測最高速度を計測
+        const slipMaxDist = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+        const slipSeekDist = slipMaxDist * 1.85;
+        const slipWidth = Math.max(10, safeNum(state.slipHalfWidth, 38));
+        const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+
         const carInfos = state.cars.map(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
           if (typeof car.slipLapCount !== 'number') {
@@ -8114,11 +8121,9 @@
             car.slipPassedHalf = false;
             car.slipPrevRatio = 0;
           }
-
           if (Number.isFinite(car.speed) && car.speed > observedSessionTopSpeed) {
             observedSessionTopSpeed = car.speed;
           }
-
           const info = getNearestTrackInfo(car.x, car.y);
           const ratio = info.index / n;
 
@@ -8128,13 +8133,11 @@
             car.slipLapCount += 1;
           }
           car.slipPrevRatio = ratio;
-
           return { car, info };
         }).filter(Boolean);
 
         const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.70);
 
-        // 2. 2周目以降・高速域での超接近スリップ＆追い越し
         carInfos.forEach(({ car, info }) => {
           if (car.slipLapCount < 1) return;
           if (car.isBrakingNow || car.speed < activeSpeedThreshold) return;
@@ -8142,18 +8145,15 @@
 
           const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
           const rx = -fy, ry = fx;
-
-          let bestTarget = null;
-          let bestFwd = Infinity;
+          let bestTarget = null, bestFwd = Infinity;
 
           carInfos.forEach(({ car: other, info: oInfo }) => {
             if (other === car) return;
-            const dx = other.x - car.x;
-            const dy = other.y - car.y;
+            const dx = other.x - car.x, dy = other.y - car.y;
             const fwd = dx * fx + dy * fy;
             const lat = dx * rx + dy * ry;
 
-            if (fwd > 12 && fwd < SLIP_SEEK_DIST && Math.abs(lat) < trkWidth * 0.65) {
+            if (fwd > 12 && fwd < slipSeekDist && Math.abs(lat) < Math.max(trkWidth * 0.8, slipWidth * 1.4)) {
               let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
               if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
               if (angDiff < 0.70 && fwd < bestFwd) {
@@ -8164,43 +8164,36 @@
           });
 
           if (!bestTarget) return;
-
           const { other, oInfo, fwd, lat } = bestTarget;
           const isMain = (car.id === 1 || car.isMain === true);
           const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
           const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
           const myTop = maxSpd * spdMult;
 
-          // バンパー直前（TAIL_NOSE_DIST = 27px）までは真後ろにピッタリ潜り込んで車間を詰める
           if (fwd > TAIL_NOSE_DIST) {
             const latGap = oInfo.signedLat - info.signedLat;
             const alignSteer = Math.max(-0.36, Math.min(0.36, latGap / Math.max(16, trkWidth * 0.32)));
             car.angle += alignSteer * dt * 3.6;
           } else {
-            // 27px以内まで詰め切った瞬間に、横へ飛び出してオーバーテイク進路を取る
             const passSide = oInfo.signedLat >= 0 ? -1 : 1;
             const targetPassLat = passSide * (trkWidth * 0.32);
             const passSteer = Math.max(-0.42, Math.min(0.42, (targetPassLat - info.signedLat) / Math.max(16, trkWidth * 0.32)));
             car.angle += passSteer * dt * 4.0;
           }
 
-          // スリップストリーム有効エリア（84px以内・横ズレ±19px以内）での加速＆張り付き制御
-          if (fwd <= SLIP_MAX_DIST && Math.abs(lat) <= 19) {
+          if (fwd <= slipMaxDist && Math.abs(lat) <= slipWidth) {
             car.slipstreamActive = true;
             const speedIntensity = Math.min(1.2, car.speed / Math.max(100, observedSessionTopSpeed));
-            const proximity = 1.0 - (fwd / SLIP_MAX_DIST);
-            const slipTop = myTop * (1.06 + 0.05 * proximity * speedIntensity);
+            const proximity = 1.0 - (fwd / slipMaxDist);
+            const slipTop = myTop * (1.0 + boostRatio * (0.65 + 0.55 * proximity) * speedIntensity);
 
-            // 既存の安全マージン減速（44px付近の減速）を打ち消し、25px（接触寸前）まで加速し続ける
             if (fwd > 25) {
               car.throttle = 1.0;
               car.speed = Math.min(slipTop, Math.max(car.speed, other.speed * 1.03) + baseAccel * accMult * (0.55 + 0.40 * proximity) * speedIntensity * dt);
             } else {
-              // 25px以内の超至近距離では前車と同速〜わずかに速い速度でピタッと張り付く
               car.throttle = 0.85;
               car.speed = Math.max(other.speed * 1.005, car.speed);
             }
-
             activeSlipPairs.push({ from: other, to: car, strength: (0.45 + 0.55 * proximity) * speedIntensity });
           }
         });
@@ -8208,8 +8201,7 @@
         requestAnimationFrame(stepActiveSlipstream);
       }
       requestAnimationFrame(stepActiveSlipstream);
-
-      // 気流エフェクト描画
+      // 気流エフェクト＆スリップエリアゾーン描画
       let drawnSlipThisFrame = false;
       const _origClearRect = ctx.clearRect.bind(ctx);
       ctx.clearRect = function() {
@@ -8220,13 +8212,37 @@
       const _prevRestore = ctx.restore.bind(ctx);
       ctx.restore = function() {
         _prevRestore();
-        if (drawnSlipThisFrame || state.mode !== 'sim' || activeSlipPairs.length === 0) return;
+        if (drawnSlipThisFrame || state.mode !== 'sim') return;
 
         if (ctx.getTransform().a <= (window.devicePixelRatio || 2)) {
           drawnSlipThisFrame = true;
           const phase = (performance.now() * 0.08) % 16;
 
           ctx.save();
+          if (state.showSlipZone && Array.isArray(state.cars)) {
+            const zLen = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+            const zHalfW = Math.max(10, safeNum(state.slipHalfWidth, 38));
+            state.cars.forEach(car => {
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+              ctx.save();
+              ctx.translate(car.x, car.y);
+              ctx.rotate(car.angle);
+              ctx.beginPath();
+              ctx.moveTo(-8, -8);
+              ctx.lineTo(-zLen, -zHalfW);
+              ctx.lineTo(-zLen, zHalfW);
+              ctx.lineTo(-8, 8);
+              ctx.closePath();
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.38)';
+              ctx.lineWidth = 1;
+              ctx.setLineDash([4, 4]);
+              ctx.stroke();
+              ctx.restore();
+            });
+          }
+
           activeSlipPairs.forEach(pair => {
             const { from, to, strength } = pair;
             const dx = to.x - from.x, dy = to.y - from.y;
@@ -8248,9 +8264,98 @@
           ctx.restore();
         }
       };
+
+      // 右サイドバー「車両/台数」タブにスリップエリア調整UIを追加（横幅最大±80px）
+      function mountSlipstreamSettingsUI() {
+        const roster = document.getElementById('car-roster');
+        if (!roster || !roster.parentElement || document.getElementById('slipstream-settings-box')) return;
+
+        const box = document.createElement('div');
+        box.id = 'slipstream-settings-box';
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-2';
+        box.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold text-sky-300 uppercase tracking-wider"><i class="fa-solid fa-wind mr-1"></i>スリップストリームエリア調整</span>
+            <label class="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer">
+              <input id="chk-show-slipzone" type="checkbox" ${state.showSlipZone ? 'checked' : ''} class="accent-sky-400" />
+              <span>範囲表示</span>
+            </label>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効距離（後方）</span><span id="val-slip-dist" class="font-mono-tech text-sky-300 font-bold">${state.slipDistCars.toFixed(1)}台分</span></div>
+            <input id="inp-slip-dist" type="range" min="1.0" max="6.0" step="0.5" value="${state.slipDistCars}" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効横幅（判定幅）</span><span id="val-slip-width" class="font-mono-tech text-sky-300 font-bold">±${Math.round(state.slipHalfWidth)}px</span></div>
+            <input id="inp-slip-width" type="range" min="10" max="80" step="2" value="${state.slipHalfWidth}" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">トウ加速効果</span><span id="val-slip-boost" class="font-mono-tech text-sky-300 font-bold">+${Math.round(state.slipBoostPct)}%</span></div>
+            <input id="inp-slip-boost" type="range" min="0" max="20" step="1" value="${state.slipBoostPct}" class="w-full" />
+          </div>
+        `;
+        roster.parentElement.appendChild(box);
+
+        document.getElementById('chk-show-slipzone').onchange = (e) => {
+          state.showSlipZone = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        document.getElementById('inp-slip-dist').oninput = (e) => {
+          state.slipDistCars = parseFloat(e.target.value) || 3.5;
+          document.getElementById('val-slip-dist').textContent = `${state.slipDistCars.toFixed(1)}台分`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        document.getElementById('inp-slip-width').oninput = (e) => {
+          state.slipHalfWidth = parseFloat(e.target.value) || 38;
+          document.getElementById('val-slip-width').textContent = `±${Math.round(state.slipHalfWidth)}px`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        document.getElementById('inp-slip-boost').oninput = (e) => {
+          state.slipBoostPct = parseFloat(e.target.value) || 8;
+          document.getElementById('val-slip-boost').textContent = `+${Math.round(state.slipBoostPct)}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      setTimeout(mountSlipstreamSettingsUI, 500);
+      document.addEventListener('click', () => setTimeout(mountSlipstreamSettingsUI, 40));
+
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.slipDistCars = state.slipDistCars;
+          p.slipHalfWidth = state.slipHalfWidth;
+          p.slipBoostPct = state.slipBoostPct;
+          p.showSlipZone = state.showSlipZone;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data) {
+            if (typeof data.slipDistCars === 'number') state.slipDistCars = data.slipDistCars;
+            if (typeof data.slipHalfWidth === 'number') state.slipHalfWidth = data.slipHalfWidth;
+            if (typeof data.slipBoostPct === 'number') state.slipBoostPct = data.slipBoostPct;
+            if (typeof data.showSlipZone === 'boolean') state.showSlipZone = data.showSlipZone;
+          }
+          mountSlipstreamSettingsUI();
+          const dInp = document.getElementById('inp-slip-dist'), dVal = document.getElementById('val-slip-dist');
+          const wInp = document.getElementById('inp-slip-width'), wVal = document.getElementById('val-slip-width');
+          const bInp = document.getElementById('inp-slip-boost'), bVal = document.getElementById('val-slip-boost');
+          const zChk = document.getElementById('chk-show-slipzone');
+          if (dInp) dInp.value = String(state.slipDistCars);
+          if (dVal) dVal.textContent = `${state.slipDistCars.toFixed(1)}台分`;
+          if (wInp) wInp.value = String(state.slipHalfWidth);
+          if (wVal) wVal.textContent = `±${Math.round(state.slipHalfWidth)}px`;
+          if (bInp) bInp.value = String(state.slipBoostPct);
+          if (bVal) bVal.textContent = `+${Math.round(state.slipBoostPct)}%`;
+          if (zChk) zChk.checked = state.showSlipZone;
+        };
+      }
     })();
     // =========================================================================
-    // 【積極的スリップストリーム（2周目以降・テールトゥノーズ超接近版）】 ここまで
+    // 【積極的スリップストリーム（エリア横幅2倍・スライダー＆可視化対応版）】 ここまで
     // =========================================================================
 
   </script>
