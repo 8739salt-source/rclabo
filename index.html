@@ -8134,7 +8134,7 @@
         }).filter(Boolean);
 
         // 発動に必要な最低速度（記録された実測最高速の70%以上）
-        const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.70);
+        const activeSpeedThreshold = Math.max(80, observedSessionTopSpeed * 0.40);
 
         // 2. 2周目以降（slipLapCount >= 1）かつ高速域に達している車両のみスリップ実行
         carInfos.forEach(({ car, info }) => {
