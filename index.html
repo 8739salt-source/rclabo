@@ -9032,6 +9032,108 @@
     // =========================================================================
     // 【被スリップ減速の確実適用 ＆ 全開上書きブロックパッチ（v14.7）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【被スリップ減速の物理ベクトル(vx,vy)直結 ＆ 確実減速パッチ（v14.8）】
+    // =========================================================================
+    (function fixLeadCarVelocityVectorDrag() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 1. ヘッダーのバージョン表記を v14.8 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.8';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. 毎フレームの物理移動の直後に、速度ベクトル(vx, vy)と座標へ直接減速を適用
+      let lastTime = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isApplyingVectorDrag = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isApplyingVectorDrag || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        if (dt < 0.008) return;
+        lastTime = now;
+
+        const dragPct = Math.max(0, safeNum(state.slipLeadDragPct, 4));
+        if (dragPct === 0 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+        isApplyingVectorDrag = true;
+
+        const slipMaxDist = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+        const slipWidth = Math.max(10, safeNum(state.slipHalfWidth, 38));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const dragRatio = dragPct / 100;
+
+        state.cars.forEach(leadCar => {
+          if (!leadCar || !Number.isFinite(leadCar.x) || !Number.isFinite(leadCar.y) || !Number.isFinite(leadCar.angle)) return;
+          const curSpd = Math.hypot(safeNum(leadCar.vx, 0), safeNum(leadCar.vy, 0)) || safeNum(leadCar.speed, 0);
+          if (curSpd < 45) return;
+
+          const fx = Math.cos(leadCar.angle), fy = Math.sin(leadCar.angle);
+          const rx = -fy, ry = fx;
+          let maxCloseFactor = 0;
+
+          // 後続車がスリップ有効エリアに入っているか判定
+          state.cars.forEach(chaser => {
+            if (!chaser || chaser === leadCar || !Number.isFinite(chaser.x) || !Number.isFinite(chaser.y)) return;
+
+            let angDiff = Math.abs(leadCar.angle - chaser.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.78) return;
+
+            const dx = chaser.x - leadCar.x;
+            const dy = chaser.y - leadCar.y;
+            const fwd = dx * fx + dy * fy; // 後続車はマイナス
+            const lat = dx * rx + dy * ry;
+
+            if (fwd < -12 && fwd >= -slipMaxDist && Math.abs(lat) <= slipWidth) {
+              chaser.slipstreamActive = true;
+              const proximity = 1.0 - (Math.abs(fwd) / slipMaxDist);
+              const factor = 0.65 + 0.35 * proximity;
+              if (factor > maxCloseFactor) maxCloseFactor = factor;
+            }
+          });
+
+          // 被スリップ成立時：前走車の実速度ベクトル(vx, vy)と座標前進量を物理的に引き下げる
+          if (maxCloseFactor > 0) {
+            const isMain = (leadCar.id === 1 || leadCar.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(leadCar.randomSpecMult && leadCar.randomSpecMult.maxSpeed, 1.0);
+            const effectiveDrop = Math.min(0.65, dragRatio * maxCloseFactor);
+            const targetMax = Math.max(35, maxSpd * spdMult * (1.0 - effectiveDrop));
+
+            // 現在の速度が targetMax を超えていたら、vx・vy・speed を同時に減衰させる
+            if (curSpd > targetMax) {
+              const nextSpd = Math.max(targetMax, curSpd - (maxSpd * effectiveDrop * 3.0) * dt);
+              const scale = nextSpd / Math.max(1, curSpd);
+              if (Number.isFinite(leadCar.vx)) leadCar.vx *= scale;
+              if (Number.isFinite(leadCar.vy)) leadCar.vy *= scale;
+              leadCar.speed = nextSpd;
+
+              // 直線全開パッチ等が座標を余分に押し進めた分も引き戻して減速を確実に反映
+              const pullBack = (curSpd - nextSpd) * dt * 0.85;
+              if (Number.isFinite(pullBack) && pullBack > 0) {
+                leadCar.x -= fx * pullBack;
+                leadCar.y -= fy * pullBack;
+              }
+            }
+            leadCar.throttle = Math.max(0.1, 1.0 - effectiveDrop * 1.4);
+          }
+        });
+
+        isApplyingVectorDrag = false;
+      };
+    })();
+    // =========================================================================
+    // 【被スリップ減速の物理ベクトル(vx,vy)直結 ＆ 確実減速パッチ（v14.8）】 ここまで
+    // =========================================================================
 
 
   </script>
