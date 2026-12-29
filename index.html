@@ -7661,11 +7661,11 @@
     // 【「ライン編集」の :ON / :OFF 文字復活を完全ブロック ＆ 点灯式固定パッチ】 ここまで
     // -------------------------------------------------------------------------
         // =========================================================================
-    // 【ステップ1：ホームストレート＆ピット一体型ユニット（P1→P6・移動＆回転対応）】
+    // 【ステップ1完成版：スタートライン中心・完全直線・グリッド枠＆P1〜P6一体型ユニット】
     // =========================================================================
-    (function initHomeStraightPitUnit() {
+    (function initCompleteHomeStraightUnit() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-      const UNIT_LENGTH = 260; // ホームストレート＆ピットユニットの固定全長(px)
+      const HALF_UNIT_LEN = 135; // スタートライン(S/G)から前後135pxずつ（全長270px）
 
       // コースの周回向きから「イン側（内側）」の符号(+1 / -1)を自動判定
       function getInsideSign(pts) {
@@ -7678,157 +7678,226 @@
         return area2 < 0 ? 1 : -1;
       }
 
-      // ユニットの幾何データ（原点S/G・進行ベクトル・イン側法線・P1〜P6座標）を計算
-      function getPitUnitGeometry() {
+      // ユニット幾何データ（center = waypoints[0], exit = waypoints[1]）を計算
+      function getUnitGeometry() {
         const pts = state.waypoints;
         if (!Array.isArray(pts) || pts.length < 3) return null;
-        const p0 = pts[0]; // 入口/スタート基準
-        const p1 = pts[1]; // 出口基準
-        const dx = p1.x - p0.x, dy = p1.y - p0.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const tx = dx / len, ty = dy / len;
+        const center = pts[0]; // スタートライン(S/G) = ユニット中央
+        const exitPt = pts[1]; // 出口ハンドル = ユニット前方端
+        const dx = exitPt.x - center.x, dy = exitPt.y - center.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const tx = dx / dist, ty = dy / dist;
         const insideSign = getInsideSign(pts);
-        const nx = -ty * insideSign, ny = tx * insideSign; // 常にイン側を向く単位法線
+        const nx = -ty * insideSign, ny = tx * insideSign; // 常にイン側を向く法線
 
-        // ピットボックス P1〜P6（入口側から順に 1 → 6）のローカル座標を生成
+        const entryPt = {
+          x: center.x - tx * HALF_UNIT_LEN,
+          y: center.y - ty * HALF_UNIT_LEN
+        };
+
+        // ピットボックス P1〜P6（入口側 -95px から出口側 +80px まで 35px間隔で6枠）
         const pitLaneOffset = state.trackWidth * 0.5 + 14;
-        const pitBoxOffset = state.trackWidth * 0.5 + 30;
+        const pitBoxOffset = state.trackWidth * 0.5 + 31;
         const boxes = [];
         const colors = ['#38bdf8', '#f43f5e', '#a855f7', '#10b981', '#f97316', '#f8fafc'];
         for (let i = 0; i < 6; i++) {
-          const along = 48 + i * 33; // 入口から48px地点から33px間隔で6枠配置
+          const along = -95 + i * 35; // S/G(0)を中心に前後へ配置
           boxes.push({
             id: i + 1,
             color: colors[i],
             along,
-            x: p0.x + tx * along + nx * pitBoxOffset,
-            y: p0.y + ty * along + ny * pitBoxOffset,
-            laneX: p0.x + tx * along + nx * pitLaneOffset,
-            laneY: p0.y + ty * along + ny * pitLaneOffset
+            x: center.x + tx * along + nx * pitBoxOffset,
+            y: center.y + ty * along + ny * pitBoxOffset,
+            laneX: center.x + tx * along + nx * pitLaneOffset,
+            laneY: center.y + ty * along + ny * pitLaneOffset
+          });
+        }
+
+        // スターティンググリッド 1〜6番（スタートライン後方 -24px から千鳥配置）
+        const grids = [];
+        for (let i = 0; i < 6; i++) {
+          const row = Math.floor(i / 2);
+          const col = i % 2;
+          const along = -24 - row * 28 - (col === 1 ? 10 : 0); // 1・3・5が前側、2・4・6が半車身後ろの千鳥
+          const lat = (col === 0 ? -13 : 13) * insideSign; // イン側前列がポールポジション(1番)
+          grids.push({
+            pos: i + 1,
+            along,
+            lat,
+            x: center.x + tx * along + nx * lat,
+            y: center.y + ty * along + ny * lat
           });
         }
 
         return {
-          p0, p1, tx, ty, nx, ny, insideSign,
-          length: len,
+          center, entryPt, exitPt, tx, ty, nx, ny, insideSign,
+          halfLen: HALF_UNIT_LEN,
+          fullLen: HALF_UNIT_LEN * 2,
           angle: Math.atan2(ty, tx),
           pitLaneOffset,
           pitBoxOffset,
-          boxes
+          boxes,
+          grids
         };
       }
 
-      // ユニット（waypoints[0] と waypoints[1]）の距離と直線を常に固定維持する
-      function enforcePitUnitConstraint() {
+      // waypoints[0](S/G) と waypoints[1](出口) の距離を常に HALF_UNIT_LEN に固定
+      function enforceUnitConstraint() {
         const pts = state.waypoints;
         if (!Array.isArray(pts) || pts.length < 3) return;
         const p0 = pts[0], p1 = pts[1];
         const dx = p1.x - p0.x, dy = p1.y - p0.y;
         const len = Math.hypot(dx, dy);
         if (len < 1) {
-          p1.x = p0.x + UNIT_LENGTH;
+          p1.x = p0.x + HALF_UNIT_LEN;
           p1.y = p0.y;
-        } else if (Math.abs(len - UNIT_LENGTH) > 0.5) {
-          p1.x = p0.x + (dx / len) * UNIT_LENGTH;
-          p1.y = p0.y + (dy / len) * UNIT_LENGTH;
+        } else if (Math.abs(len - HALF_UNIT_LEN) > 0.5) {
+          p1.x = p0.x + (dx / len) * HALF_UNIT_LEN;
+          p1.y = p0.y + (dy / len) * HALF_UNIT_LEN;
         }
-        state.pitUnit = getPitUnitGeometry();
+        state.pitUnit = getUnitGeometry();
       }
 
-      // デザインモードのドラッグ操作に「S/Gドラッグでユニット平行移動」「1ドラッグでユニット回転」を組み込む
-      let prevUnitP0 = null;
+      // スプライン生成後の trackSamples のうち、ユニット区間を「1ピクセルの曲がりもない完全直線」に上書き補正
+      function flattenSamplesInUnit() {
+        const u = state.pitUnit;
+        const s = state.trackSamples;
+        if (!u || !Array.isArray(s) || s.length < 12) return;
+        const n = s.length;
+
+        for (let i = 0; i < n; i++) {
+          const pt = s[i];
+          const dx = pt.x - u.center.x;
+          const dy = pt.y - u.center.y;
+          const along = dx * u.tx + dy * u.ty;
+          const perp = dx * u.nx + dy * u.ny;
+
+          // ユニット範囲内（前後 HALF_UNIT_LEN 以内かつ近傍）のサンプルを完全直線上に投影
+          if (Math.abs(along) <= u.halfLen && Math.abs(perp) < state.trackWidth * 0.9) {
+            pt.x = u.center.x + u.tx * along;
+            pt.y = u.center.y + u.ty * along;
+            pt.tx = u.tx;
+            pt.ty = u.ty;
+            // 元の法線ベクトル系 (nx = -ty, ny = tx) を維持
+            pt.nx = -u.ty;
+            pt.ny = u.tx;
+          }
+        }
+        // 直線化に合わせてレーシングラインも再計算
+        if (typeof computeRacingLine === 'function') computeRacingLine(false);
+      }
+
+      // デザインモードでのドラッグ操作（S/Gドラッグで平行移動、1ドラッグで回転）
+      let prevUnitCenter = null;
       canvas.addEventListener('pointerdown', () => {
         if (state.mode === 'design' && state.waypoints.length >= 3) {
-          prevUnitP0 = { x: state.waypoints[0].x, y: state.waypoints[0].y };
+          prevUnitCenter = { x: state.waypoints[0].x, y: state.waypoints[0].y };
         }
       }, true);
 
       if (typeof rebuildTrackSamples === 'function') {
         const _origRebuild = rebuildTrackSamples;
         rebuildTrackSamples = function() {
-          // 0番(S/G)がドラッグされた場合は1番(ユニット出口)も同じ移動量だけ平行移動させる
-          if (state.mode === 'design' && state.dragIndex === 0 && prevUnitP0 && state.waypoints.length >= 3) {
-            const dx = state.waypoints[0].x - prevUnitP0.x;
-            const dy = state.waypoints[0].y - prevUnitP0.y;
+          if (state.mode === 'design' && state.dragIndex === 0 && prevUnitCenter && state.waypoints.length >= 3) {
+            const dx = state.waypoints[0].x - prevUnitCenter.x;
+            const dy = state.waypoints[0].y - prevUnitCenter.y;
             state.waypoints[1].x = Math.max(20, Math.min(canvasW - 20, state.waypoints[1].x + dx));
             state.waypoints[1].y = Math.max(20, Math.min(canvasH - 20, state.waypoints[1].y + dy));
-            prevUnitP0 = { x: state.waypoints[0].x, y: state.waypoints[0].y };
+            prevUnitCenter = { x: state.waypoints[0].x, y: state.waypoints[0].y };
           }
-          // 常にユニット長さと直線をロック（1番ドラッグ時は0番を軸に回転する）
-          enforcePitUnitConstraint();
+          enforceUnitConstraint();
           _origRebuild.apply(this, arguments);
+          flattenSamplesInUnit();
         };
       }
 
-      // 路面レイヤー（drawTrackの直後）に一体型ピットエリア＆P1〜P6を描画
-      function drawPitUnitSurface() {
-        const u = state.pitUnit || getPitUnitGeometry();
+      // 路面レイヤー（drawTrackの直後）にピットエリア・P1〜P6・グリッドマークを描画
+      function drawCompleteUnitSurface() {
+        const u = state.pitUnit || getUnitGeometry();
         if (!u) return;
 
         ctx.save();
-        ctx.translate(u.p0.x, u.p0.y);
+        ctx.translate(u.center.x, u.center.y);
         ctx.rotate(u.angle);
 
-        const s = u.insideSign; // +1 または -1（イン側方向）
+        const s = u.insideSign;
         const halfW = state.trackWidth * 0.5;
-        const outerPitEdge = (halfW + 42) * s; // ピットエリア最外端
-        const L = u.length;
+        const outerPitEdge = (halfW + 44) * s;
+        const H = u.halfLen;
 
-        // 1. ピットエリアのアスファルト舗装（出入口は斜めに本コースとシームレス接続）
+        // 1. ピットエリアのアスファルト舗装（スタートラインを中心に -H 〜 +H）
         ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(32, outerPitEdge);
-        ctx.lineTo(L - 32, outerPitEdge);
-        ctx.lineTo(L, 0);
+        ctx.moveTo(-H, 0);
+        ctx.lineTo(-H + 34, outerPitEdge);
+        ctx.lineTo(H - 34, outerPitEdge);
+        ctx.lineTo(H, 0);
         ctx.closePath();
         ctx.fillStyle = '#1e293b';
         ctx.fill();
 
-        // 内側のやや明るいアスファルト面
         ctx.beginPath();
-        ctx.moveTo(8, 0);
-        ctx.lineTo(35, (halfW + 38) * s);
-        ctx.lineTo(L - 35, (halfW + 38) * s);
-        ctx.lineTo(L - 8, 0);
+        ctx.moveTo(-H + 8, 0);
+        ctx.lineTo(-H + 37, (halfW + 40) * s);
+        ctx.lineTo(H - 37, (halfW + 40) * s);
+        ctx.lineTo(H - 8, 0);
         ctx.closePath();
         ctx.fillStyle = '#263348';
         ctx.fill();
 
-        // 2. ピット外周ウォール線（イン側の縁）
+        // 2. ピット外周ウォール線
         ctx.beginPath();
-        ctx.moveTo(0, halfW * s);
-        ctx.lineTo(32, outerPitEdge);
-        ctx.lineTo(L - 32, outerPitEdge);
-        ctx.lineTo(L, halfW * s);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.75)';
+        ctx.moveTo(-H, halfW * s);
+        ctx.lineTo(-H + 34, outerPitEdge);
+        ctx.lineTo(H - 34, outerPitEdge);
+        ctx.lineTo(H, halfW * s);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.78)';
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // 3. 本コースとピット通過レーンの境界白線（出入口は開けておく）
+        // 3. 本コースとピット通過レーンの境界白線
         ctx.beginPath();
-        ctx.moveTo(30, halfW * s);
-        ctx.lineTo(L - 30, halfW * s);
+        ctx.moveTo(-H + 32, halfW * s);
+        ctx.lineTo(H - 32, halfW * s);
         ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([6, 6]);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // 4. P1 〜 P6 のピットボックス枠（入口から順に 1 → 6）
+        // 4. スターティンググリッド枠（コ字型白線＋グリッド番号 1〜6）
+        u.grids.forEach(g => {
+          ctx.save();
+          ctx.translate(g.along, g.lat);
+          ctx.strokeStyle = 'rgba(248, 250, 252, 0.75)';
+          ctx.lineWidth = 1.5;
+          // フロント側（進行方向右向き）が閉じた「コ」の字型グリッドライン
+          ctx.beginPath();
+          ctx.moveTo(-8, -6);
+          ctx.lineTo(10, -6);
+          ctx.lineTo(10, 6);
+          ctx.lineTo(-8, 6);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.55)';
+          ctx.font = 'bold 7px JetBrains Mono';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(g.pos), 0, 0);
+          ctx.restore();
+        });
+
+        // 5. P1 〜 P6 のピットボックス枠（入口から順に 1 → 6）
         u.boxes.forEach(box => {
           const bx = box.along;
           const by = u.pitBoxOffset * s;
 
-          // ピット枠（車体サイズに合わせた作業ボックス）
           ctx.strokeStyle = box.color;
           ctx.lineWidth = 1.4;
           ctx.strokeRect(bx - 12, by - 7, 24, 14);
 
-          // 枠内の薄いカラー塗り
           ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
           ctx.fillRect(bx - 11, by - 6, 22, 12);
 
-          // ピット番号（P1〜P6）を枠のイン側に表記
           ctx.fillStyle = box.color;
           ctx.font = 'bold 8px JetBrains Mono';
           ctx.textAlign = 'center';
@@ -7843,20 +7912,19 @@
         const _origDrawTrack = drawTrack;
         drawTrack = function() {
           _origDrawTrack.apply(this, arguments);
-          drawPitUnitSurface();
+          drawCompleteUnitSurface();
         };
       }
 
-      // 初期適用
       setTimeout(() => {
         if (state.waypoints.length >= 3) {
-          enforcePitUnitConstraint();
+          enforceUnitConstraint();
           rebuildTrackSamples();
         }
       }, 350);
     })();
     // =========================================================================
-    // 【ステップ1：ホームストレート＆ピット一体型ユニット】 ここまで
+    // 【ステップ1完成版：一体型ユニット】 ここまで
     // =========================================================================
 
   </script>
