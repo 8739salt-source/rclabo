@@ -9273,6 +9273,101 @@
     // =========================================================================
     // 【追い越され反撃ブースト 青いオーラエフェクト表示ON/OFF切替パッチ（v14.10）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【集団・テールトゥノーズ時の車体めり込み完全防止パッチ（v14.11）】
+    // =========================================================================
+    (function preventCarOverlapsCompletely() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.11 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.11';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      // 2. 車体の前後（フロント・リア）2円カプセルによる多段階コリジョン解決
+      const NODE_OFFSET = 4.6;  // 車体中心から前後へのオフセット(px)
+      const NODE_RADIUS = 5.4;  // 各カプセル球の半径(px) → 全長約20px・横幅約10.8pxの車体輪郭に一致
+      const MIN_NODE_DIST = NODE_RADIUS * 2.04; // 約11.0px
+
+      function resolveCapsuleCollisions() {
+        const cars = state.cars;
+        if (!Array.isArray(cars) || cars.length < 2) return;
+        const count = cars.length;
+
+        // 集団密集時でも連鎖的に押し出せるよう4回反復計算
+        for (let iter = 0; iter < 4; iter++) {
+          for (let i = 0; i < count; i++) {
+            const a = cars[i];
+            if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y) || !Number.isFinite(a.angle)) continue;
+            const cosA = Math.cos(a.angle), sinA = Math.sin(a.angle);
+
+            for (let j = i + 1; j < count; j++) {
+              const b = cars[j];
+              if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y) || !Number.isFinite(b.angle)) continue;
+
+              // 粗い距離チェック（30px以上離れていればスキップして高速化）
+              if (Math.abs(b.x - a.x) > 30 || Math.abs(b.y - a.y) > 30) continue;
+
+              const cosB = Math.cos(b.angle), sinB = Math.sin(b.angle);
+
+              // Aの前後2点 × Bの前後2点 ＝ 計4通りの接触を厳密にチェック
+              const nodesA = [
+                { x: a.x + cosA * NODE_OFFSET, y: a.y + sinA * NODE_OFFSET },
+                { x: a.x - cosA * NODE_OFFSET, y: a.y - sinA * NODE_OFFSET }
+              ];
+              const nodesB = [
+                { x: b.x + cosB * NODE_OFFSET, y: b.y + sinB * NODE_OFFSET },
+                { x: b.x - cosB * NODE_OFFSET, y: b.y - sinB * NODE_OFFSET }
+              ];
+
+              for (let na = 0; na < 2; na++) {
+                for (let nb = 0; nb < 2; nb++) {
+                  const dx = nodesB[nb].x - nodesA[na].x;
+                  const dy = nodesB[nb].y - nodesA[na].y;
+                  const dist = Math.hypot(dx, dy);
+
+                  if (dist > 0.0001 && dist < MIN_NODE_DIST) {
+                    const overlap = (MIN_NODE_DIST - dist) * 0.52;
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+
+                    a.x -= nx * overlap;
+                    a.y -= ny * overlap;
+                    b.x += nx * overlap;
+                    b.y += ny * overlap;
+
+                    // 追突した側（後ろの車）が前の車にめり込み続けないよう速度も軽く同調
+                    const relFwdA = (b.x - a.x) * cosA + (b.y - a.y) * sinA;
+                    if (relFwdA > 6 && a.speed > b.speed) {
+                      a.speed = Math.max(b.speed, a.speed - (a.speed - b.speed) * 0.35);
+                    } else if (relFwdA < -6 && b.speed > a.speed) {
+                      b.speed = Math.max(a.speed, b.speed - (b.speed - a.speed) * 0.35);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // すべての移動・ブースト計算が終わった描画直前に実行して重なりをゼロ化
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isResolvingNow = false;
+      ctx.restore = function() {
+        _prevRestore();
+        if (isResolvingNow || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        isResolvingNow = true;
+        resolveCapsuleCollisions();
+        isResolvingNow = false;
+      };
+    })();
+    // =========================================================================
+    // 【集団・テールトゥノーズ時の車体めり込み完全防止パッチ（v14.11）】 ここまで
+    // =========================================================================
 
 
   </script>
