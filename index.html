@@ -7845,6 +7845,111 @@
     // =========================================================================
     // 【リスタート時 3・2・1・GO! カウントダウン＆自然発進】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【カウントダウン電子音（3・2・1・GO! サウンド＆ミュート切替）】
+    // =========================================================================
+    (function initCountdownAudio() {
+      state.soundEnabled = state.soundEnabled !== false; // デフォルトON
+      let audioCtx = null;
+
+      function ensureAudioContext() {
+        if (!audioCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) audioCtx = new AudioCtx();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+      }
+
+      // クリックやキー操作でブラウザの音声再生制限を自動解除
+      window.addEventListener('pointerdown', ensureAudioContext, { passive: true });
+      window.addEventListener('keydown', ensureAudioContext, { passive: true });
+
+      // レースシグナル電子音の合成再生
+      function playRaceBeep(isGo) {
+        if (!state.soundEnabled) return;
+        ensureAudioContext();
+        if (!audioCtx) return;
+
+        try {
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+
+          // 3・2・1は440Hz（ピッ）、GO!は880Hz（ピーッ！）
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
+
+          const duration = isGo ? 0.45 : 0.16;
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.exponentialRampToValueAtTime(0.22, now + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        } catch (e) {}
+      }
+
+      // カウントダウンの状態変化を監視して正確なタイミングで音を鳴らす
+      let prevCountdownActive = false;
+      let prevCountdownStep = -1;
+
+      setInterval(() => {
+        if (state.mode !== 'sim' || !state.isRunning) {
+          prevCountdownActive = false;
+          prevCountdownStep = -1;
+          return;
+        }
+
+        if (state.countdownActive) {
+          // 3 -> 2 -> 1 に切り替わった瞬間に鳴らす
+          if (!prevCountdownActive || state.countdownStep !== prevCountdownStep) {
+            if (state.countdownStep >= 1 && state.countdownStep <= 3) {
+              playRaceBeep(false);
+            }
+            prevCountdownActive = true;
+            prevCountdownStep = state.countdownStep;
+          }
+        } else if (prevCountdownActive) {
+          // 1 から GO!（countdownActive が false になった瞬間）に高い音を鳴らす
+          playRaceBeep(true);
+          prevCountdownActive = false;
+          prevCountdownStep = -1;
+        }
+      }, 25);
+
+      // ヘッダーに「音:ON/OFF」ボタンを追加
+      setTimeout(() => {
+        const btnCam = document.getElementById('btn-broadcast-cam');
+        const wrap = btnCam && btnCam.parentElement ? btnCam.parentElement : null;
+        if (!wrap || document.getElementById('btn-toggle-sound')) return;
+
+        const bSound = document.createElement('button');
+        bSound.id = 'btn-toggle-sound';
+        bSound.title = 'カウントダウン音のON/OFFを切り替えます';
+        const syncSoundUI = () => {
+          bSound.textContent = state.soundEnabled ? '音:ON' : '音:OFF';
+          bSound.className = state.soundEnabled
+            ? 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold transition border border-slate-700'
+            : 'px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-500 text-xs font-semibold transition border border-slate-800';
+        };
+        syncSoundUI();
+
+        bSound.onclick = () => {
+          state.soundEnabled = !state.soundEnabled;
+          syncSoundUI();
+          if (state.soundEnabled) playRaceBeep(false); // ONにした瞬間にテスト音
+        };
+        wrap.appendChild(bSound);
+      }, 450);
+    })();
+    // =========================================================================
+    // 【カウントダウン電子音】 ここまで
+    // =========================================================================
 
   </script>
 </body>
