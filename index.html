@@ -7845,110 +7845,218 @@
     // =========================================================================
     // 【リスタート時 3・2・1・GO! カウントダウン＆自然発進】 ここまで
     // =========================================================================
+       // =========================================================================
+    // 【コース＆全設定 複数スロット保存・切替システム（SLOT 1〜6）】
     // =========================================================================
-    // 【カウントダウン電子音（3・2・1・GO! サウンド＆ミュート切替）】
-    // =========================================================================
-    (function initCountdownAudio() {
-      state.soundEnabled = state.soundEnabled !== false; // デフォルトON
-      let audioCtx = null;
+    (function initMultiSlotSaveSystem() {
+      const SLOTS_STORAGE_KEY = 'rc_circuit_ai_lab_v13_slots';
+      const MAX_SLOTS = 6;
+      let selectedSlot = 0; // 0 〜 5
 
-      function ensureAudioContext() {
-        if (!audioCtx) {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) audioCtx = new AudioCtx();
-        }
-        if (audioCtx && audioCtx.state === 'suspended') {
-          audioCtx.resume().catch(() => {});
-        }
-      }
-
-      // クリックやキー操作でブラウザの音声再生制限を自動解除
-      window.addEventListener('pointerdown', ensureAudioContext, { passive: true });
-      window.addEventListener('keydown', ensureAudioContext, { passive: true });
-
-      // レースシグナル電子音の合成再生
-      function playRaceBeep(isGo) {
-        if (!state.soundEnabled) return;
-        ensureAudioContext();
-        if (!audioCtx) return;
-
+      function loadAllSlots() {
         try {
-          const now = audioCtx.currentTime;
-          const osc = audioCtx.createOscillator();
-          const gain = audioCtx.createGain();
-
-          // 3・2・1は440Hz（ピッ）、GO!は880Hz（ピーッ！）
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
-
-          const duration = isGo ? 0.45 : 0.16;
-          gain.gain.setValueAtTime(0.001, now);
-          gain.gain.exponentialRampToValueAtTime(0.22, now + 0.015);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
-
-          osc.connect(gain);
-          gain.connect(audioCtx.destination);
-
-          osc.start(now);
-          osc.stop(now + duration + 0.02);
-        } catch (e) {}
+          const raw = localStorage.getItem(SLOTS_STORAGE_KEY);
+          const arr = raw ? JSON.parse(raw) : [];
+          return Array.isArray(arr) ? arr : [];
+        } catch (e) {
+          return [];
+        }
       }
 
-      // カウントダウンの状態変化を監視して正確なタイミングで音を鳴らす
-      let prevCountdownActive = false;
-      let prevCountdownStep = -1;
-
-      setInterval(() => {
-        if (state.mode !== 'sim' || !state.isRunning) {
-          prevCountdownActive = false;
-          prevCountdownStep = -1;
-          return;
+      function saveAllSlots(slots) {
+        try {
+          localStorage.setItem(SLOTS_STORAGE_KEY, JSON.stringify(slots));
+        } catch (e) {
+          if (typeof showToast === 'function') showToast('保存容量の上限に達しました');
         }
+      }
 
-        if (state.countdownActive) {
-          // 3 -> 2 -> 1 に切り替わった瞬間に鳴らす
-          if (!prevCountdownActive || state.countdownStep !== prevCountdownStep) {
-            if (state.countdownStep >= 1 && state.countdownStep <= 3) {
-              playRaceBeep(false);
-            }
-            prevCountdownActive = true;
-            prevCountdownStep = state.countdownStep;
+      // 現在のコース・ピン・AI・車両・レース設定・ベストタイムを丸ごとパッケージ化
+      function captureFullSnapshot(customName) {
+        let baseData = {};
+        if (typeof createSavePayload === 'function') {
+          baseData = createSavePayload();
+        } else {
+          baseData = {
+            trackWidth: state.trackWidth,
+            surfaceGrip: state.surfaceGrip,
+            carCount: state.carCount,
+            showSensors: state.showSensors,
+            showRacingLine: state.showRacingLine,
+            showGhost: state.showGhost,
+            waypoints: state.waypoints,
+            customLinePins: state.customLinePins,
+            ai: state.ai,
+            carSpec: state.carSpec,
+            bestLapTime: state.bestLapTime,
+            bestGhostFrames: state.bestGhostFrames,
+            lastLapTime: state.lastLapTime
+          };
+        }
+        return {
+          name: customName,
+          savedAt: new Date().toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+          payload: JSON.parse(JSON.stringify(baseData))
+        };
+      }
+
+      // 選択スロットのデータを現在の画面・全設定へ即座に復元
+      function restoreFromSnapshot(slotObj) {
+        if (!slotObj || !slotObj.payload) return;
+        const data = JSON.parse(JSON.stringify(slotObj.payload));
+
+        if (typeof applySaveData === 'function') {
+          applySaveData(data, true);
+        } else {
+          Object.assign(state, {
+            trackWidth: data.trackWidth ?? state.trackWidth,
+            surfaceGrip: data.surfaceGrip ?? state.surfaceGrip,
+            carCount: data.carCount ?? state.carCount,
+            showSensors: data.showSensors ?? state.showSensors,
+            showRacingLine: data.showRacingLine ?? state.showRacingLine,
+            showGhost: data.showGhost ?? state.showGhost,
+            bestLapTime: data.bestLapTime ?? null,
+            lastLapTime: data.lastLapTime ?? null
+          });
+          if (data.ai) Object.assign(state.ai, data.ai);
+          if (data.carSpec) Object.assign(state.carSpec, data.carSpec);
+          state.customLinePins = Array.isArray(data.customLinePins) ? data.customLinePins : [];
+          if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
+            state.waypoints = data.waypoints;
+            if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
           }
-        } else if (prevCountdownActive) {
-          // 1 から GO!（countdownActive が false になった瞬間）に高い音を鳴らす
-          playRaceBeep(true);
-          prevCountdownActive = false;
-          prevCountdownStep = -1;
+          if (typeof resetCars === 'function') resetCars(false);
         }
-      }, 25);
 
-      // ヘッダーに「音:ON/OFF」ボタンを追加
-      setTimeout(() => {
-        const btnCam = document.getElementById('btn-broadcast-cam');
-        const wrap = btnCam && btnCam.parentElement ? btnCam.parentElement : null;
-        if (!wrap || document.getElementById('btn-toggle-sound')) return;
+        // 台数ボタンのハイライト表示も同期
+        document.querySelectorAll('.car-count-btn').forEach(btn => {
+          const cnt = parseInt(btn.dataset.count, 10);
+          const isAct = cnt === state.carCount;
+          btn.className = isAct
+            ? 'car-count-btn py-1.5 rounded-lg bg-cyan-600 border border-cyan-400 text-white text-xs font-mono-tech font-bold transition'
+            : 'car-count-btn py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-mono-tech font-bold transition';
+        });
 
-        const bSound = document.createElement('button');
-        bSound.id = 'btn-toggle-sound';
-        bSound.title = 'カウントダウン音のON/OFFを切り替えます';
-        const syncSoundUI = () => {
-          bSound.textContent = state.soundEnabled ? '音:ON' : '音:OFF';
-          bSound.className = state.soundEnabled
-            ? 'px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold transition border border-slate-700'
-            : 'px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-500 text-xs font-semibold transition border border-slate-800';
+        if (typeof saveLabData === 'function') saveLabData();
+        if (typeof showToast === 'function') {
+          showToast(`「${slotObj.name}」のコースと全設定を読み込みました`);
+        }
+      }
+
+      // 右サイドバー「コース」タブの一番上にスロットUIを構築
+      function mountSlotManagerUI() {
+        const tabCourse = document.getElementById('tab-course');
+        if (!tabCourse || document.getElementById('course-slot-manager')) return;
+
+        const container = document.createElement('div');
+        container.id = 'course-slot-manager';
+        container.className = 'bg-slate-950/75 border border-cyan-500/35 rounded-xl p-2.5 space-y-2 mb-3';
+        container.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-folder-open"></i>コース＆設定スロット
+            </span>
+            <span id="slot-saved-date" class="text-[9px] font-mono-tech text-slate-400">未保存</span>
+          </div>
+          <div id="slot-btn-grid" class="grid grid-cols-6 gap-1"></div>
+          <div class="flex items-center gap-1.5">
+            <input id="inp-slot-name" type="text" maxlength="16" placeholder="コース名を入力..." class="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs text-white focus:border-cyan-400 outline-none select-text" style="user-select:text;-webkit-user-select:text;" />
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-slot-save" class="py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold shadow transition">保存</button>
+            <button id="btn-slot-load" class="py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shadow transition">読込</button>
+            <button id="btn-slot-del" class="py-1.5 rounded-md bg-slate-800 hover:bg-rose-700 text-slate-300 hover:text-white text-[11px] font-semibold border border-slate-700 transition">消去</button>
+          </div>
+        `;
+
+        tabCourse.insertBefore(container, tabCourse.firstChild);
+
+        const gridEl = document.getElementById('slot-btn-grid');
+        const nameInp = document.getElementById('inp-slot-name');
+        const dateEl = document.getElementById('slot-saved-date');
+        const btnSave = document.getElementById('btn-slot-save');
+        const btnLoad = document.getElementById('btn-slot-load');
+        const btnDel = document.getElementById('btn-slot-del');
+
+        function renderSlots() {
+          const slots = loadAllSlots();
+          gridEl.innerHTML = '';
+
+          for (let i = 0; i < MAX_SLOTS; i++) {
+            const item = slots[i];
+            const isSel = i === selectedSlot;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = isSel
+              ? 'relative py-1.5 rounded-md bg-cyan-500 text-slate-950 font-mono-tech text-xs font-bold ring-2 ring-cyan-200 transition'
+              : 'relative py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono-tech text-xs font-semibold border border-slate-700 transition';
+            btn.textContent = String(i + 1);
+
+            // 保存済みスロットには右上に緑のドットを表示
+            if (item && item.payload) {
+              const dot = document.createElement('span');
+              dot.className = 'absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400';
+              btn.appendChild(dot);
+            }
+
+            btn.onclick = () => {
+              selectedSlot = i;
+              renderSlots();
+            };
+            gridEl.appendChild(btn);
+          }
+
+          const current = slots[selectedSlot];
+          if (current && current.payload) {
+            nameInp.value = current.name || `コース ${selectedSlot + 1}`;
+            dateEl.textContent = current.savedAt || '保存済';
+            btnLoad.disabled = false;
+            btnLoad.classList.remove('opacity-40', 'cursor-not-allowed');
+          } else {
+            nameInp.value = `コース ${selectedSlot + 1}`;
+            dateEl.textContent = '空きスロット';
+            btnLoad.disabled = true;
+            btnLoad.classList.add('opacity-40', 'cursor-not-allowed');
+          }
+        }
+
+        btnSave.onclick = () => {
+          const slots = loadAllSlots();
+          const title = (nameInp.value || '').trim() || `コース ${selectedSlot + 1}`;
+          slots[selectedSlot] = captureFullSnapshot(title);
+          saveAllSlots(slots);
+          renderSlots();
+          if (typeof showToast === 'function') {
+            showToast(`スロット${selectedSlot + 1}に「${title}」を保存しました`);
+          }
         };
-        syncSoundUI();
 
-        bSound.onclick = () => {
-          state.soundEnabled = !state.soundEnabled;
-          syncSoundUI();
-          if (state.soundEnabled) playRaceBeep(false); // ONにした瞬間にテスト音
+        btnLoad.onclick = () => {
+          const slots = loadAllSlots();
+          const target = slots[selectedSlot];
+          if (!target || !target.payload) return;
+          restoreFromSnapshot(target);
         };
-        wrap.appendChild(bSound);
-      }, 450);
+
+        btnDel.onclick = () => {
+          const slots = loadAllSlots();
+          if (!slots[selectedSlot]) return;
+          slots[selectedSlot] = null;
+          saveAllSlots(slots);
+          renderSlots();
+          if (typeof showToast === 'function') {
+            showToast(`スロット${selectedSlot + 1}を消去しました`);
+          }
+        };
+
+        renderSlots();
+      }
+
+      setTimeout(mountSlotManagerUI, 450);
+      document.addEventListener('click', () => setTimeout(mountSlotManagerUI, 40));
     })();
     // =========================================================================
-    // 【カウントダウン電子音】 ここまで
+    // 【コース＆全設定 複数スロット保存・切替システム】 ここまで
     // =========================================================================
 
   </script>
