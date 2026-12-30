@@ -13156,6 +13156,112 @@
     // =========================================================================
     // 【設定パネルに独立「実況」タブを新設＆実況関連UIを移動するパッチ（v14.54）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況セリフの複数バリエーション化（|区切りランダム発声・連続回避）パッチ（v14.55）】
+    // =========================================================================
+    (function enableCommentaryPhraseVariations() {
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      // 各イベントの複数バリエーション（| 区切りで複数登録・編集可能）
+      const RICH_VARIATION_TEMPLATES = {
+        tplStart: 'シグナル消灯、一斉にスタート！ | さあ、熱いバトルの幕開けだーっ！ | 全車一斉にスタートを切りました！',
+        tplPassTop: '抜いたーっ！{A}が{B}をかわしてトップ浮上！ | トップ交代！{A}が{B}を鮮やかにパスして先頭だーっ！ | 見事なオーバーテイク！{A}がトップに躍り出たーっ！',
+        tplPassNormal: '{A}、{B}をパスして{R}位へ！ | インを刺した！{A}が{B}をかわして{R}位浮上！ | 激しいバトルを制して{A}が{R}位に上がったーっ！',
+        tplCrash: 'うわっと接触！{A}がスピン！ | ああっと、{A}が姿勢を乱してコースアウトだーっ！ | 激しいアクシデント！{A}が大きくタイムロス！',
+        tplZone: '{A}、集中度アップでゾーン突入！ | キレキレの走り！{A}がゾーンに入ったーっ！ | {A}の走りが研ぎ澄まされた！ゾーン状態に突入！',
+        tplSlump: 'ああっと{A}、集中が切れてスランプだ！ | {A}、ピークを過ぎて一気にペースダウン！ | リズムが崩れたか、{A}の集中力が急落！',
+        tplLead: '独走の{A}、グリップが苦しくなってきたか！ | リードを広げた{A}、少しタイヤが厳しくなってきた！ | トップ独走の{A}に異変か、後続がじわじわ詰めてきます！'
+      };
+
+      // 旧単一テンプレートのままだった場合は自動的にバリエーション版へアップグレード
+      const LEGACY_SINGLES = new Set([
+        'シグナル消灯、一斉にスタート！',
+        '抜いたーっ！{A}が{B}をかわしてトップ浮上！',
+        '{A}、{B}をパスして{R}位へ！',
+        'うわっと接触！{A}がスピン！',
+        '{A}、集中度アップでゾーン突入！',
+        'ああっと{A}、集中が切れてスランプだ！',
+        '独走の{A}、グリップが苦しくなってきたか！'
+      ]);
+
+      if (state.voiceCfg) {
+        let updated = false;
+        Object.entries(RICH_VARIATION_TEMPLATES).forEach(([key, richVal]) => {
+          const cur = state.voiceCfg[key];
+          if (!cur || LEGACY_SINGLES.has(cur.trim())) {
+            state.voiceCfg[key] = richVal;
+            updated = true;
+          }
+        });
+        if (updated) {
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        }
+      }
+
+      // 1. 発話直前に「|（縦棒）」で区切られた候補からランダムに1つ選出（前回と同じ文は回避）
+      const lastPickedPhraseMap = new Map();
+
+      if ('speechSynthesis' in window) {
+        const _prevSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+        window.speechSynthesis.speak = function(utter) {
+          if (utter && typeof utter === 'object' && typeof utter.text === 'string' && utter.text.includes('|')) {
+            const parts = utter.text.split('|').map(s => s.trim()).filter(Boolean);
+            if (parts.length > 1) {
+              const bucketKey = parts[0];
+              const prevChoice = lastPickedPhraseMap.get(bucketKey);
+              const candidates = parts.filter(p => p !== prevChoice);
+              const chosen = candidates[Math.floor(Math.random() * candidates.length)] || parts[0];
+              lastPickedPhraseMap.set(bucketKey, chosen);
+              utter.text = chosen;
+            } else if (parts.length === 1) {
+              utter.text = parts[0];
+            }
+          }
+          return _prevSpeak(utter);
+        };
+      }
+
+      // 2. 「実況」タブの入力欄・注釈・初期文リセットボタンをバリエーション対応へ同期
+      function syncVariationEditorUI() {
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap) return;
+
+        // 注釈に「| 区切りで複数ランダム」を追記
+        const noteEl = wrap.querySelector('.text-slate-400');
+        if (noteEl && !noteEl.textContent.includes('|')) {
+          noteEl.innerHTML = '※ <code class="text-rose-300">{A}</code>=対象 / <code class="text-rose-300">{B}</code>=相手 / <code class="text-rose-300">{R}</code>=順位 / <code class="text-cyan-300">|</code>=複数ランダム';
+        }
+
+        // 入力欄の値が旧単一文のままなら最新のバリエーション文へ反映
+        wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+          const key = inp.dataset.vcTpl;
+          if (state.voiceCfg && state.voiceCfg[key] && inp.value !== state.voiceCfg[key] && document.activeElement !== inp) {
+            inp.value = state.voiceCfg[key];
+          }
+        });
+
+        // 「初期文に戻す」ボタンもバリエーション版へリセットするように更新
+        const resetBtn = document.getElementById('btn-vc-reset-tpl');
+        if (resetBtn && !resetBtn.dataset.varResetBound) {
+          resetBtn.dataset.varResetBound = 'true';
+          resetBtn.onclick = () => {
+            Object.assign(state.voiceCfg, RICH_VARIATION_TEMPLATES);
+            wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+              inp.value = state.voiceCfg[inp.dataset.vcTpl];
+            });
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          };
+        }
+      }
+
+      syncVariationEditorUI();
+      setTimeout(syncVariationEditorUI, 400);
+      document.addEventListener('click', () => setTimeout(syncVariationEditorUI, 50));
+    })();
+    // =========================================================================
+    // 【実況セリフの複数バリエーション化（|区切りランダム発声・連続回避）パッチ（v14.55）】 ここまで
+    // =========================================================================
+
 
   </script>
 </body>
