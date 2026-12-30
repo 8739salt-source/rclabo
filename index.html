@@ -13433,6 +13433,130 @@
     // =========================================================================
     // 【単独コースアウト実況 ＆ 実況タブ専用セリフ編集追加パッチ（v14.57）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況の途中カット(cancel)禁止 ＆ 一呼吸おいて1文ずつ綺麗に言い切るパッチ（v14.58）】
+    // =========================================================================
+    (function preventMidSentenceCutAndPaceCommentary() {
+      if (!('speechSynthesis' in window)) return;
+
+      const synth = window.speechSynthesis;
+      let lastUtteranceEndedAt = 0;
+      let isManualCancelAllowed = false;
+
+      // 1. 「実況OFFボタン」や「試聴ボタン」のクリック時だけ cancel() を許可する
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('#btn-toggle-voice-commentary, #btn-test-voice-names');
+        if (btn) {
+          isManualCancelAllowed = true;
+          setTimeout(() => { isManualCancelAllowed = false; }, 150);
+        }
+      }, true);
+
+      // レース中の自動イベントからの強制 cancel()（セリフの途中切断）をブロック
+      const _origCancel = synth.cancel.bind(synth);
+      synth.cancel = function() {
+        if (isManualCancelAllowed || !state.voiceCommentaryEnabled) {
+          return _origCancel();
+        }
+        // レース実況中の自動cancelは無視して、今のセリフを最後まで言い切らせる
+      };
+
+      // 2. speak() 呼び出し時に「現在発話中」または「言い終わった直後(0.65秒以内)」なら新しい発話を自然にスキップ
+      const _prevSpeak = synth.speak.bind(synth);
+      synth.speak = function(utter) {
+        if (!utter || typeof utter !== 'object') return;
+        if (!state.voiceCommentaryEnabled) return;
+
+        const now = performance.now();
+        // 手動操作（試聴・ON直後）以外は、発話中＆言い終わり直後の割り込みをブロックして1文ずつ完結させる
+        if (!isManualCancelAllowed) {
+          if (synth.speaking || synth.pending) {
+            return;
+          }
+          if (now - lastUtteranceEndedAt < 650) {
+            return;
+          }
+        }
+
+        const _origOnEnd = utter.onend;
+        utter.onend = function(ev) {
+          lastUtteranceEndedAt = performance.now();
+          if (typeof _origOnEnd === 'function') _origOnEnd.call(this, ev);
+        };
+
+        const _origOnError = utter.onerror;
+        utter.onerror = function(ev) {
+          lastUtteranceEndedAt = performance.now();
+          if (typeof _origOnError === 'function') _origOnError.call(this, ev);
+        };
+
+        return _prevSpeak(utter);
+      };
+    })();
+    // =========================================================================
+    // 【実況の途中カット(cancel)禁止 ＆ 一呼吸おいて1文ずつ綺麗に言い切るパッチ（v14.58）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【実況音声の日本語発音・読み仮名自動補正辞書パッチ（v14.59）】
+    // =========================================================================
+    (function fixJapaneseSpeechPronunciation() {
+      if (!('speechSynthesis' in window)) return;
+
+      // 音声合成エンジンが誤読しやすい単語・表現を自然な発音用かなへ変換（画面表示は変えない）
+      const PRONUNCIATION_RULES = [
+        // 「ああっと」「アッと」が「アート」と読まれる誤読を解消
+        [/ああっと[！!、。]?/g, 'ああっ、'],
+        [/アッと[！!、。]?/g, 'おっと、'],
+        [/あっと[！!、。]?/g, 'おっと、'],
+        [/あっ、/g, 'おっと、'],
+
+        // 「集中力」が「しゅうちゅうちから」と読まれる誤読を解消
+        [/集中力/g, 'しゅうちゅうりょく'],
+        [/集中度/g, 'しゅうちゅうど'],
+
+        // 語尾の長音「ーっ」の不自然な伸び・途切れを自然な勢いに補正
+        [/だーっ！/g, 'だ！'],
+        [/たーっ！/g, 'た！'],
+        [/ーっ！/g, '！'],
+
+        // その他、レース実況で読み間違いやすい漢字の読み固定
+        [/1位/g, 'いちい'],
+        [/2位/g, 'にい'],
+        [/3位/g, 'さんい'],
+        [/4位/g, 'よんい'],
+        [/5位/g, 'ごい'],
+        [/6位/g, 'ろくい'],
+        [/浮上/g, 'ふじょう'],
+        [/突入/g, 'とつにゅう'],
+        [/一斉/g, 'いっせい'],
+        [/痛恨/g, 'つうこん'],
+        [/異変/g, 'いへん'],
+        [/単独/g, 'たんどく'],
+        [/接触/g, 'せっしょく'],
+        [/姿勢/g, 'しせい']
+      ];
+
+      function convertToNaturalSpeechText(rawText) {
+        let result = String(rawText || '');
+        for (const [pattern, replacement] of PRONUNCIATION_RULES) {
+          result = result.replace(pattern, replacement);
+        }
+        return result;
+      }
+
+      const synth = window.speechSynthesis;
+      const _prevSpeak = synth.speak.bind(synth);
+
+      synth.speak = function(utter) {
+        if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+          utter.text = convertToNaturalSpeechText(utter.text);
+        }
+        return _prevSpeak(utter);
+      };
+    })();
+    // =========================================================================
+    // 【実況音声の日本語発音・読み仮名自動補正辞書パッチ（v14.59）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
