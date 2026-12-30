@@ -8337,10 +8337,21 @@
         }
       };
 
-      // 右サイドバー「車両/台数」タブにスリップエリア調整UIを追加（横幅最大±80px）
+      // 右サイドバー「車両/台数」タブにスリップエリア調整UIを追加（横幅最大±80px・縮尺完全同期版）
+      function syncSlipSliderTrack(inp) {
+        if (!inp) return;
+        const min = parseFloat(inp.min);
+        const max = parseFloat(inp.max);
+        const val = parseFloat(inp.value);
+        const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+        inp.style.background = `linear-gradient(to right, #38bdf8 0%, #38bdf8 ${pct}%, #1e293b ${pct}%, #1e293b 100%)`;
+      }
+
       function mountSlipstreamSettingsUI() {
         const roster = document.getElementById('car-roster');
         if (!roster || !roster.parentElement || document.getElementById('slipstream-settings-box')) return;
+
+        const sliderStyle = 'display:block;width:100%;height:6px;margin:4px 0 0 0;padding:0;box-sizing:border-box;border-radius:999px;accent-color:#38bdf8;';
 
         const box = document.createElement('div');
         box.id = 'slipstream-settings-box';
@@ -8355,36 +8366,50 @@
           </div>
           <div>
             <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効距離（後方）</span><span id="val-slip-dist" class="font-mono-tech text-sky-300 font-bold">${state.slipDistCars.toFixed(1)}台分</span></div>
-            <input id="inp-slip-dist" type="range" min="1.0" max="6.0" step="0.5" value="${state.slipDistCars}" class="w-full" />
+            <input id="inp-slip-dist" type="range" min="1.0" max="6.0" step="0.5" value="${state.slipDistCars}" style="${sliderStyle}" />
           </div>
           <div>
             <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効横幅（判定幅）</span><span id="val-slip-width" class="font-mono-tech text-sky-300 font-bold">±${Math.round(state.slipHalfWidth)}px</span></div>
-            <input id="inp-slip-width" type="range" min="10" max="80" step="2" value="${state.slipHalfWidth}" class="w-full" />
+            <input id="inp-slip-width" type="range" min="10" max="80" step="2" value="${state.slipHalfWidth}" style="${sliderStyle}" />
           </div>
           <div>
             <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">トウ加速効果</span><span id="val-slip-boost" class="font-mono-tech text-sky-300 font-bold">+${Math.round(state.slipBoostPct)}%</span></div>
-            <input id="inp-slip-boost" type="range" min="0" max="20" step="1" value="${state.slipBoostPct}" class="w-full" />
+            <input id="inp-slip-boost" type="range" min="0" max="20" step="1" value="${state.slipBoostPct}" style="${sliderStyle}" />
           </div>
         `;
         roster.parentElement.appendChild(box);
+
+        const dInp = document.getElementById('inp-slip-dist');
+        const wInp = document.getElementById('inp-slip-width');
+        const bInp = document.getElementById('inp-slip-boost');
+
+        syncSlipSliderTrack(dInp);
+        syncSlipSliderTrack(wInp);
+        syncSlipSliderTrack(bInp);
 
         document.getElementById('chk-show-slipzone').onchange = (e) => {
           state.showSlipZone = e.target.checked;
           if (typeof saveLabData === 'function') saveLabData();
         };
-        document.getElementById('inp-slip-dist').oninput = (e) => {
-          state.slipDistCars = parseFloat(e.target.value) || 3.5;
+        dInp.oninput = (e) => {
+          const v = parseFloat(e.target.value);
+          state.slipDistCars = Number.isFinite(v) ? v : 3.5;
           document.getElementById('val-slip-dist').textContent = `${state.slipDistCars.toFixed(1)}台分`;
+          syncSlipSliderTrack(dInp);
           if (typeof saveLabData === 'function') saveLabData();
         };
-        document.getElementById('inp-slip-width').oninput = (e) => {
-          state.slipHalfWidth = parseFloat(e.target.value) || 38;
+        wInp.oninput = (e) => {
+          const v = parseFloat(e.target.value);
+          state.slipHalfWidth = Number.isFinite(v) ? v : 38;
           document.getElementById('val-slip-width').textContent = `±${Math.round(state.slipHalfWidth)}px`;
+          syncSlipSliderTrack(wInp);
           if (typeof saveLabData === 'function') saveLabData();
         };
-        document.getElementById('inp-slip-boost').oninput = (e) => {
-          state.slipBoostPct = parseFloat(e.target.value) || 8;
+        bInp.oninput = (e) => {
+          const v = parseFloat(e.target.value);
+          state.slipBoostPct = Number.isFinite(v) ? v : 8;
           document.getElementById('val-slip-boost').textContent = `+${Math.round(state.slipBoostPct)}%`;
+          syncSlipSliderTrack(bInp);
           if (typeof saveLabData === 'function') saveLabData();
         };
       }
@@ -8416,16 +8441,17 @@
           const wInp = document.getElementById('inp-slip-width'), wVal = document.getElementById('val-slip-width');
           const bInp = document.getElementById('inp-slip-boost'), bVal = document.getElementById('val-slip-boost');
           const zChk = document.getElementById('chk-show-slipzone');
-          if (dInp) dInp.value = String(state.slipDistCars);
+          if (dInp) { dInp.value = String(state.slipDistCars); syncSlipSliderTrack(dInp); }
           if (dVal) dVal.textContent = `${state.slipDistCars.toFixed(1)}台分`;
-          if (wInp) wInp.value = String(state.slipHalfWidth);
+          if (wInp) { wInp.value = String(state.slipHalfWidth); syncSlipSliderTrack(wInp); }
           if (wVal) wVal.textContent = `±${Math.round(state.slipHalfWidth)}px`;
-          if (bInp) bInp.value = String(state.slipBoostPct);
+          if (bInp) { bInp.value = String(state.slipBoostPct); syncSlipSliderTrack(bInp); }
           if (bVal) bVal.textContent = `+${Math.round(state.slipBoostPct)}%`;
           if (zChk) zChk.checked = state.showSlipZone;
         };
       }
     })();
+
     // =========================================================================
     // 【積極的スリップストリーム（吸い込み防止・完全抜き切り・誤認防止版）】 ここまで
     // =========================================================================
