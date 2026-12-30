@@ -11904,6 +11904,92 @@
     // =========================================================================
     // 【走行モード自動表示阻止・1秒リードスライダー復活＆完全反映パッチ（v14.46）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【テレメトリー（情報データ）パネルの走行時自動収納 ＆ ボタン連動パッチ（v14.47）】
+    // =========================================================================
+    (function closeTelemetryOnSimStartCleanly() {
+      let userOpenedTelemetry = false;
+
+      // 対象がテレメトリー（情報データ）のフローティングウィンドウかどうかを判定
+      function isTelemetryFloatingBox(el) {
+        if (!el) return false;
+        if (el.id === 'sidebar' || el.closest('#sidebar')) return false;
+        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return false;
+        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return false;
+        // 下部操作バー（ボタンやチェックボックスを複数持つバー）は絶対に除外
+        if (el.querySelectorAll('button, input').length >= 2) return false;
+
+        const style = window.getComputedStyle(el);
+        if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+
+        const txt = (el.textContent || '').toUpperCase();
+        return (
+          txt.includes('TELEMETRY') ||
+          txt.includes('G-FORCE') ||
+          txt.includes('THROTTLE') ||
+          txt.includes('テレメトリ') ||
+          txt.includes('情報データ')
+        );
+      }
+
+      function hideTelemetryBoxIfNotManuallyOpened() {
+        if (userOpenedTelemetry) return;
+        document.querySelectorAll('.glass-panel, div').forEach(el => {
+          if (isTelemetryFloatingBox(el)) {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+          }
+        });
+      }
+
+      // 「情報データ」または「テレメトリ」ボタンが押されたら手動表示を許可して本来の表示へ戻す
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('button, label, input');
+        if (!btn) return;
+        const label = `${btn.id || ''} ${btn.textContent || ''}`;
+        if (label.includes('情報データ') || label.includes('テレメトリ') || label.toLowerCase().includes('telemetry')) {
+          userOpenedTelemetry = !userOpenedTelemetry;
+          setTimeout(() => {
+            document.querySelectorAll('.glass-panel, div').forEach(el => {
+              if (isTelemetryFloatingBox(el)) {
+                if (userOpenedTelemetry) {
+                  el.classList.remove('hidden');
+                  el.style.removeProperty('display');
+                } else {
+                  el.classList.add('hidden');
+                  el.style.display = 'none';
+                }
+              }
+            });
+          }, 20);
+        }
+      }, true);
+
+      // 走行シミュ(sim)への切替直後やUI再描画時に自動収納を実行
+      if (typeof setMode === 'function') {
+        const _origSetMode = setMode;
+        setMode = function(newMode) {
+          _origSetMode.apply(this, arguments);
+          if (newMode === 'sim') {
+            setTimeout(hideTelemetryBoxIfNotManuallyOpened, 15);
+            setTimeout(hideTelemetryBoxIfNotManuallyOpened, 80);
+          }
+        };
+      }
+
+      if (typeof refreshCleanUI === 'function') {
+        const _origRefresh = refreshCleanUI;
+        refreshCleanUI = function() {
+          _origRefresh.apply(this, arguments);
+          hideTelemetryBoxIfNotManuallyOpened();
+        };
+      }
+
+      setTimeout(hideTelemetryBoxIfNotManuallyOpened, 300);
+    })();
+    // =========================================================================
+    // 【テレメトリー（情報データ）パネルの走行時自動収納 ＆ ボタン連動パッチ（v14.47）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
