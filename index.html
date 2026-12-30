@@ -10028,6 +10028,145 @@
     // =========================================================================
     // 【赤いブレーキング目標マーカー非表示 ＆ 減速ポイント表示維持パッチ（v14.17）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【高速追い上げ時の追突防止 ＆「横並び進入 / ピタづけ待機」使い分けパッチ（v14.19）】
+    // =========================================================================
+    (function initSmartOvertakeDecisionSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 1. ヘッダーのバージョン表記を v14.19 に更新
+      const updateVerBadge = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v14.19';
+      };
+      updateVerBadge();
+      setTimeout(updateVerBadge, 300);
+
+      let lastTime = performance.now();
+      function stepSmartOvertakeDecision(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepSmartOvertakeDecision);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepSmartOvertakeDecision); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const stepDist = Math.max(3, safeNum(state.trackLength, n * 10) / n);
+
+        // 全車のコース位置と前方のコーナーきつさを事前取得
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 45 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          // 前方 160px 以内で最も近い前車を探索
+          let frontTarget = null;
+          let minFwd = Infinity;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 12 && fwd < 160 && Math.abs(lat) < trkWidth * 0.65) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.72 && fwd < minFwd) {
+                minFwd = fwd;
+                frontTarget = { other, oInfo, fwd, lat };
+              }
+            }
+          });
+
+          if (!frontTarget) return;
+
+          const { other, oInfo, fwd, lat } = frontTarget;
+          const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+          const closingSpeed = curSpd - otherSpd; // 相対接近速度（プラスなら自分が追い上げている）
+
+          // 前方15サンプル以内のコーナーのきつさを確認
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          let upcomingCurvMax = 0;
+          for (let k = 1; k <= 14; k++) {
+            const c = safeNum(s[(idx + k) % n]?.absCurv, 0) / maxCurv;
+            if (c > upcomingCurvMax) upcomingCurvMax = c;
+          }
+
+          // 左右それぞれの空きスペース幅を計算（+側と-側）
+          const spacePos = (halfTrack - 8) - oInfo.signedLat; // +側の空き幅
+          const spaceNeg = oInfo.signedLat - (-halfTrack + 8); // -側の空き幅
+          const bestSide = spacePos >= spaceNeg ? 1 : -1;
+          const maxSideSpace = Math.max(spacePos, spaceNeg);
+
+          // 状況判定：横並び進入できるスペース（22px以上）があり、急ヘアピン直前でないなら「横並び進入」を選択
+          const canSideBySide = (maxSideSpace >= 22) && (upcomingCurvMax < 0.68 || fwd > 52);
+
+          if (canSideBySide && closingSpeed > 15 && fwd < 95) {
+            // 【パターンA：横並びコーナー進入】追突する前に早めに横レーンへ並走ラインを取る
+            const targetSideLat = oInfo.signedLat + bestSide * 20;
+            const clampedLat = Math.max(-(halfTrack - 9), Math.min(halfTrack - 9, targetSideLat));
+            const latDiff = clampedLat - info.signedLat;
+            const sideSteer = Math.max(-0.38, Math.min(0.38, latDiff / Math.max(16, trkWidth * 0.30)));
+            car.angle += sideSteer * dt * 3.8;
+
+            // まだ横に出きっていない（横ズレが15px未満）かつ距離が近い(34px未満)間だけ、追突防止のため一瞬速度を合わせる
+            if (Math.abs(lat) < 15 && fwd < 34 && curSpd > otherSpd) {
+              const safeSpd = Math.max(otherSpd * 1.01, curSpd - baseBrake * 1.2 * dt);
+              const sc = safeSpd / Math.max(1, curSpd);
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = safeSpd;
+            }
+          } else if (Math.abs(lat) < 18) {
+            // 【パターンB：後ろにピタづけ待機】横が塞がっている or 急コーナー直前は追突防止してリア直前に張り付く
+            const idealTailDist = ONE_CAR_LEN * 1.08; // 約26px（バンパー直前）
+            if (fwd < 58 && closingSpeed > 0) {
+              // 距離に応じて前車の速度へ滑らかに減速同調（追突を完全に防ぐ）
+              const distRatio = Math.max(0, Math.min(1, (fwd - idealTailDist) / (58 - idealTailDist)));
+              const targetFollowSpd = otherSpd + closingSpeed * distRatio * 0.45;
+
+              if (curSpd > targetFollowSpd) {
+                const decel = Math.max(baseBrake * 0.9, closingSpeed * 4.5) * dt;
+                const nextSpd = Math.max(targetFollowSpd, curSpd - decel);
+                const sc = nextSpd / Math.max(1, curSpd);
+                if (Number.isFinite(car.vx)) car.vx *= sc;
+                if (Number.isFinite(car.vy)) car.vy *= sc;
+                car.speed = nextSpd;
+                if (closingSpeed > 35 && fwd < 42) {
+                  car.isBrakingNow = true;
+                  car.brake = 0.65;
+                }
+              }
+            }
+          }
+        });
+
+        requestAnimationFrame(stepSmartOvertakeDecision);
+      }
+      requestAnimationFrame(stepSmartOvertakeDecision);
+    })();
+    // =========================================================================
+    // 【高速追い上げ時の追突防止 ＆「横並び進入 / ピタづけ待機」使い分けパッチ（v14.19）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
