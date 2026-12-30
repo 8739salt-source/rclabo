@@ -11556,6 +11556,170 @@
     // =========================================================================
     // 【実車シンクロ・アナログ連続スライド＆重なりすれ違い集中度バー（v14.38）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【上位3台・2秒以上リード時の独走事故率上昇（グリップ＆操舵低下）パッチ（v14.39）】
+    // =========================================================================
+    (function initTop3BreakawayRiskSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 独走リーダー事故率（0%〜100%、デフォルト55%）
+      state.breakawayRiskPct = safeNum(state.breakawayRiskPct, 55);
+
+      function getContinuousProg(car, n) {
+        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+        if (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress)) return car.totalProgress;
+        const ratio = n > 0 ? (getNearestTrackInfo(car.x, car.y).index / n) : 0;
+        return lap + ratio;
+      }
+
+      let lastTime = performance.now();
+      function stepTop3BreakawayRisk(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepTop3BreakawayRisk);
+          return;
+        }
+
+        const riskScale = Math.max(0, safeNum(state.breakawayRiskPct, 55)) / 100;
+        if (riskScale === 0 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepTop3BreakawayRisk);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12 || state.cars.length < 2) {
+          requestAnimationFrame(stepTop3BreakawayRisk);
+          return;
+        }
+
+        const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+        const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+
+        // 進行度順にソートして現在の1位〜最下位を確定
+        const ranked = [...state.cars].filter(Boolean).map(car => ({
+          car,
+          prog: getContinuousProg(car, n)
+        })).sort((a, b) => b.prog - a.prog);
+
+        // 上位3台（1位・2位・3位）のみをチェック
+        const topCount = Math.min(3, ranked.length - 1);
+        for (let r = 0; r < topCount; r++) {
+          const leader = ranked[r].car;
+          const chaser = ranked[r + 1].car;
+          if (!leader || !chaser || safeNum(leader.crashNoControlTimer, 0) > 0) continue;
+
+          // コース上の距離差(px)と後続車の現在速度から「タイム差（秒）」を算出
+          const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
+          const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
+          const gapSeconds = distPx / refSpd;
+
+          // 2.0秒以上離れている場合に発動（離れるほど危険度が上昇）
+          if (gapSeconds >= 2.0) {
+            const excessSec = Math.min(3.0, gapSeconds - 2.0); // 2.0秒超〜5.0秒超まで段階強化
+            const dangerLevel = riskScale * (0.55 + excessSec * 0.30);
+
+            const curSpd = Math.hypot(safeNum(leader.vx, 0), safeNum(leader.vy, 0)) || safeNum(leader.speed, 0);
+            if (curSpd < 45) continue;
+
+            // 集中度も油断によってわずかに削られる
+            if (typeof leader.driverFocus === 'number') {
+              leader.driverFocus = Math.max(30, leader.driverFocus - 2.2 * dangerLevel * dt);
+            }
+
+            // 1. ステアリング制御低下（反応の遅れ＋フラつき・お釣り振動）
+            if (typeof leader.breakawayWobblePhase !== 'number') leader.breakawayWobblePhase = Math.random() * 6.28;
+            leader.breakawayWobblePhase += dt * (5.5 + dangerLevel * 3.0);
+            const wobbleYaw = Math.sin(leader.breakawayWobblePhase) * dangerLevel * 0.42 * dt;
+            leader.angle += wobbleYaw;
+
+            // 2. タイヤグリップ低下（コーナリング時の遠心力による外への膨らみ・コースアウト誘発）
+            const info = getNearestTrackInfo(leader.x, leader.y);
+            const pt = s[info.index];
+            if (pt) {
+              const curv = safeNum(pt.curvature, 0);
+              const relCurv = Math.min(1.0, Math.abs(curv) / maxCurv);
+
+              if (relCurv > 0.28 && curSpd > maxSpd * 0.45) {
+                const outSign = curv > 0 ? -1 : 1;
+                // グリップ抜けによるアウト側への滑り出し
+                const gripLossSlide = dangerLevel * relCurv * curSpd * 0.36;
+                leader.x += pt.nx * outSign * gripLossSlide * dt;
+                leader.y += pt.ny * outSign * gripLossSlide * dt;
+                leader.angle += (-Math.sign(curv)) * dangerLevel * relCurv * 0.48 * dt;
+
+                // 3. 突発的な大きなミス（危険度が高いカーブで確率的にハーフスピン・操舵乱れ発生）
+                if (relCurv > 0.62 && curSpd > maxSpd * 0.65 && Math.random() < (0.35 * dangerLevel * dt)) {
+                  leader.crashNoControlTimer = 0.55;
+                  leader.crashGripLossTimer = 0.75;
+                  leader.crashSpinVel = outSign * (3.2 + dangerLevel * 2.5);
+                  leader.crashSlideAngle = Math.atan2(pt.ny * outSign, pt.nx * outSign);
+                  leader.crashSlideSpeed = curSpd * 0.45;
+                }
+              }
+            }
+          }
+        }
+
+        requestAnimationFrame(stepTop3BreakawayRisk);
+      }
+      requestAnimationFrame(stepTop3BreakawayRisk);
+
+      // 右サイドバー「AI・ライン」タブに「独走リーダー事故率」調整スライダーを追加
+      function mountBreakawayRiskSlider() {
+        const tabAi = document.getElementById('tab-ai');
+        if (!tabAi || document.getElementById('inp-breakaway-risk')) return;
+
+        const box = document.createElement('div');
+        box.className = 'bg-slate-950/75 border border-rose-900/50 rounded-xl p-2.5 space-y-1 mt-2';
+        box.innerHTML = `
+          <div class="flex justify-between text-xs">
+            <span class="text-rose-300 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>上位3台・2秒独走時事故率</span>
+            <span id="val-breakaway-risk" class="font-mono-tech text-rose-300 font-bold">${Math.round(state.breakawayRiskPct)}%</span>
+          </div>
+          <input id="inp-breakaway-risk" type="range" min="0" max="100" step="5" value="${state.breakawayRiskPct}" class="w-full" />
+        `;
+        tabAi.appendChild(box);
+
+        const inp = document.getElementById('inp-breakaway-risk');
+        const val = document.getElementById('val-breakaway-risk');
+        inp.oninput = () => {
+          state.breakawayRiskPct = parseFloat(inp.value) ?? 55;
+          val.textContent = `${Math.round(state.breakawayRiskPct)}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      setTimeout(mountBreakawayRiskSlider, 500);
+      document.addEventListener('click', () => setTimeout(mountBreakawayRiskSlider, 45));
+
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.breakawayRiskPct = state.breakawayRiskPct;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.breakawayRiskPct === 'number') {
+            state.breakawayRiskPct = data.breakawayRiskPct;
+          }
+          mountBreakawayRiskSlider();
+          const inp = document.getElementById('inp-breakaway-risk');
+          const val = document.getElementById('val-breakaway-risk');
+          if (inp) inp.value = String(state.breakawayRiskPct);
+          if (val) val.textContent = `${Math.round(state.breakawayRiskPct)}%`;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【上位3台・2秒以上リード時の独走事故率上昇（グリップ＆操舵低下）パッチ（v14.39）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
