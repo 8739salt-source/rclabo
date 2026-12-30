@@ -13736,6 +13736,102 @@
     // 【コントロールライン通過時の順位実況 ＆ 実況タブ専用編集追加パッチ（v14.61）】 ここまで
     // =========================================================================
 
+    // =========================================================================
+    // 【5周ごとのスタートライン通過時・必ず全車順位コールパッチ（v14.62）】
+    // =========================================================================
+    (function enforceFiveLapMilestoneStandingCall() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      function getKanaName(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      // 5周ごとの節目発声時のみ、v14.58の「発話中スキップ」を一時解除して確実に割り込み発声させる
+      let isMilestoneForceSpeak = false;
+
+      if ('speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        const _prevSpeak = synth.speak.bind(synth);
+        synth.speak = function(utter) {
+          if (isMilestoneForceSpeak && utter && typeof utter === 'object') {
+            // 節目コール時は現在喋っている途中の別実況を一度クリアして確実に発声
+            try {
+              const rawCancel = SpeechSynthesis.prototype.cancel;
+              rawCancel.call(synth);
+            } catch (e) {}
+            // 発話中ガードを通過させて直接再生
+            return SpeechSynthesis.prototype.speak.call(synth, utter);
+          }
+          return _prevSpeak(utter);
+        };
+      }
+
+      let lastMilestoneLap = 0;
+      let prevTopProg = 0;
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          lastMilestoneLap = 0;
+          prevTopProg = 0;
+        };
+      }
+
+      function monitorFiveLapMilestone() {
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars) || state.cars.length === 0) {
+          requestAnimationFrame(monitorFiveLapMilestone);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(monitorFiveLapMilestone); return; }
+
+        const ranked = [...state.cars].filter(Boolean).map(car => {
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+          return { car, lap, prog };
+        }).sort((a, b) => b.prog - a.prog);
+
+        const top = ranked[0];
+        if (top) {
+          const completedLaps = Math.floor(Math.max(0, top.prog));
+
+          // 5周ごと（5, 10, 15, 20...周完了時）にスタートラインを通過した瞬間を検出
+          if (completedLaps >= 5 && (completedLaps % 5 === 0) && completedLaps > lastMilestoneLap && prevTopProg > 0.2) {
+            lastMilestoneLap = completedLaps;
+
+            if (state.voiceCommentaryEnabled && state.voiceCfg?.enLineCall !== false && 'speechSynthesis' in window) {
+              const standingListText = ranked
+                .map((item, idx) => `${idx + 1}位、${getKanaName(item.car.id)}`)
+                .join('、');
+
+              const milestoneMsg = `${completedLaps}周消化！スタートライン通過時の現在順位は、${standingListText}、となっています！`;
+
+              isMilestoneForceSpeak = true;
+              try {
+                const u = new SpeechSynthesisUtterance(milestoneMsg);
+                u.lang = 'ja-JP';
+                window.speechSynthesis.speak(u);
+              } finally {
+                isMilestoneForceSpeak = false;
+              }
+            }
+          }
+          prevTopProg = top.prog;
+        }
+
+        requestAnimationFrame(monitorFiveLapMilestone);
+      }
+      requestAnimationFrame(monitorFiveLapMilestone);
+    })();
+    // =========================================================================
+    // 【5周ごとのスタートライン通過時・必ず全車順位コールパッチ（v14.62）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
