@@ -10593,6 +10593,136 @@
     // =========================================================================
     // 【統合リアル接触システム：パーソナルスペース回避 ＆ 大事故スピン・操舵不能（v14.30）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【接触物理の発動感度アップ ＆ クラッシュ挙動検証調整パッチ（v14.31）】
+    // =========================================================================
+    (function tuneContactTriggerAndCrashSensitivity() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 大事故判定の相対速度しきい値（%: デフォルト12% ＝ 速度差12%以上の衝突でスピン＆操舵不能が発動）
+      state.crashImpactThresholdPct = safeNum(state.crashImpactThresholdPct, 12);
+
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isCheckingEnhancedContact = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isCheckingEnhancedContact || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        const cars = state.cars;
+        if (!Array.isArray(cars) || cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+        isCheckingEnhancedContact = true;
+
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const thresholdRatio = Math.max(0.03, safeNum(state.crashImpactThresholdPct, 12) / 100);
+
+        for (let i = 0; i < cars.length; i++) {
+          const a = cars[i];
+          if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+
+          for (let j = i + 1; j < cars.length; j++) {
+            const b = cars[j];
+            if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy);
+            // カプセル押し戻し(約20px)より手前の 24.5px 以内で確実に接触イベントを捕捉
+            if (dist > 24.5 || dist < 0.01) continue;
+
+            if (a.enhancedCrashCooldown && a.enhancedCrashCooldown.has(b.id)) continue;
+            if (!a.enhancedCrashCooldown) a.enhancedCrashCooldown = new Map();
+            if (!b.enhancedCrashCooldown) b.enhancedCrashCooldown = new Map();
+            a.enhancedCrashCooldown.set(b.id, 0.6);
+            b.enhancedCrashCooldown.set(a.id, 0.6);
+
+            const vax = Number.isFinite(a.vx) ? a.vx : Math.cos(a.angle) * safeNum(a.speed, 0);
+            const vay = Number.isFinite(a.vy) ? a.vy : Math.sin(a.angle) * safeNum(a.speed, 0);
+            const vbx = Number.isFinite(b.vx) ? b.vx : Math.cos(b.angle) * safeNum(b.speed, 0);
+            const vby = Number.isFinite(b.vy) ? b.vy : Math.sin(b.angle) * safeNum(b.speed, 0);
+
+            const nx = dx / dist, ny = dy / dist;
+            const rvx = vax - vbx, rvy = vay - vby;
+            const impactSpeed = Math.max(0, rvx * nx + rvy * ny);
+
+            const fwdA = dx * Math.cos(a.angle) + dy * Math.sin(a.angle);
+            const latA = dx * (-Math.sin(a.angle)) + dy * Math.cos(a.angle);
+
+            // 設定されたしきい値以上の衝撃、またはコーナリング中の強い側面ヒットで大事故挙動を発動
+            if (impactSpeed >= maxSpd * thresholdRatio) {
+              const aggressor = fwdA > 0 ? a : b;
+              const victim = fwdA > 0 ? b : a;
+              const hitSideSign = (fwdA > 0 ? latA : -latA) >= 0 ? 1 : -1;
+
+              // ぶつけられた側：スピン＋グリップ抜け（コースアウト）＋一時操舵不能(1.1秒)
+              victim.crashNoControlTimer = 1.1;
+              victim.crashGripLossTimer = 1.3;
+              victim.crashSpinVel = hitSideSign * Math.min(8.5, Math.max(3.8, (impactSpeed / maxSpd) * 18.0));
+              victim.crashSlideAngle = Math.atan2(ny, nx) + (fwdA > 0 ? 0 : Math.PI) + hitSideSign * 0.5;
+              victim.crashSlideSpeed = Math.min(maxSpd * 0.70, Math.max(70, impactSpeed * 1.1));
+
+              // ぶつけた側：減速＋ノーズ振られ＋操舵不能(0.75秒)
+              aggressor.crashNoControlTimer = 0.75;
+              aggressor.crashGripLossTimer = 0.9;
+              aggressor.crashSpinVel = -hitSideSign * Math.min(5.5, Math.max(2.5, (impactSpeed / maxSpd) * 11.0));
+              aggressor.crashSlideAngle = aggressor.angle - hitSideSign * 0.35;
+              aggressor.crashSlideSpeed = Math.min(maxSpd * 0.50, Math.max(45, impactSpeed * 0.75));
+
+              const slowAgg = Math.max(30, safeNum(aggressor.speed, 100) * 0.50);
+              if (Number.isFinite(aggressor.vx)) aggressor.vx = Math.cos(aggressor.angle) * slowAgg;
+              if (Number.isFinite(aggressor.vy)) aggressor.vy = Math.sin(aggressor.angle) * slowAgg;
+              aggressor.speed = slowAgg;
+            }
+          }
+        }
+
+        // クールダウン更新
+        cars.forEach(c => {
+          if (c && c.enhancedCrashCooldown) {
+            for (const [id, rem] of c.enhancedCrashCooldown.entries()) {
+              if (rem - dt <= 0) c.enhancedCrashCooldown.delete(id);
+              else c.enhancedCrashCooldown.set(id, rem - dt);
+            }
+          }
+        });
+
+        isCheckingEnhancedContact = false;
+      };
+
+      // 右サイドバー「車両/台数」タブにクラッシュ発生しきい値スライダーを追加
+      function mountCrashSensitivityUI() {
+        const roster = document.getElementById('car-roster');
+        if (!roster || !roster.parentElement || document.getElementById('inp-crash-threshold')) return;
+
+        const box = document.createElement('div');
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-1';
+        box.innerHTML = `
+          <div class="flex justify-between text-xs">
+            <span class="text-rose-300 font-semibold"><i class="fa-solid fa-car-burst mr-1"></i>大事故スピン発生速度差</span>
+            <span id="val-crash-threshold" class="font-mono-tech text-rose-300 font-bold">${Math.round(state.crashImpactThresholdPct)}%以上</span>
+          </div>
+          <input id="inp-crash-threshold" type="range" min="4" max="35" step="1" value="${state.crashImpactThresholdPct}" class="w-full" />
+        `;
+        roster.parentElement.appendChild(box);
+
+        const inp = document.getElementById('inp-crash-threshold');
+        const val = document.getElementById('val-crash-threshold');
+        inp.oninput = () => {
+          state.crashImpactThresholdPct = parseFloat(inp.value) || 12;
+          val.textContent = `${Math.round(state.crashImpactThresholdPct)}%以上`;
+        };
+      }
+
+      setTimeout(mountCrashSensitivityUI, 500);
+      document.addEventListener('click', () => setTimeout(mountCrashSensitivityUI, 45));
+    })();
+    // =========================================================================
+    // 【接触物理の発動感度アップ ＆ クラッシュ挙動検証調整パッチ（v14.31）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
