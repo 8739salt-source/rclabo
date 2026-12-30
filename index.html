@@ -13596,6 +13596,146 @@
     // =========================================================================
     // 【「実況」タブの各車両カラーアイコンを実際の車体色に同期するパッチ（v14.60）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【コントロールライン通過時の順位実況 ＆ 実況タブ専用編集追加パッチ（v14.61）】
+    // =========================================================================
+    (function addControlLineStandingCallCommentary() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+      const DEFAULT_LINE_PASS_TPL = 'コントロールライン通過！現在のトップは{1}、2位{2}、3位{3}！ | {L}周目突入！先頭は{1}、続いて{2}、3位に{3}！ | ストレート通過！現在1位{1}、2位{2}、3位{3}のオーダーです！';
+
+      if (!state.voiceCfg) state.voiceCfg = {};
+      if (typeof state.voiceCfg.enLineCall !== 'boolean') state.voiceCfg.enLineCall = true;
+      if (!state.voiceCfg.tplLineCall) state.voiceCfg.tplLineCall = DEFAULT_LINE_PASS_TPL;
+
+      function getKanaName(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      let lastAnnouncedLapNum = 0;
+      let prevLeaderProg = 0;
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          lastAnnouncedLapNum = 0;
+          prevLeaderProg = 0;
+        };
+      }
+
+      // 1. コントロールライン通過（周回数の切り替わり）を監視して順位をコール
+      function monitorControlLinePassage() {
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars) || state.cars.length === 0) {
+          requestAnimationFrame(monitorControlLinePassage);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(monitorControlLinePassage); return; }
+
+        const ranked = [...state.cars].filter(Boolean).map(car => {
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+          return { car, lap, prog };
+        }).sort((a, b) => b.prog - a.prog);
+
+        const top = ranked[0];
+        if (top) {
+          // 整数部（完了周回数）が増えた瞬間＝コントロールラインを通過した瞬間を検出
+          const completedLaps = Math.floor(Math.max(0, top.prog));
+          if (completedLaps >= 1 && completedLaps > lastAnnouncedLapNum && prevLeaderProg > 0.2) {
+            lastAnnouncedLapNum = completedLaps;
+
+            if (state.voiceCommentaryEnabled && state.voiceCfg.enLineCall && 'speechSynthesis' in window) {
+              const name1 = getKanaName(ranked[0].car.id);
+              const name2 = ranked[1] ? getKanaName(ranked[1].car.id) : '';
+              const name3 = ranked[2] ? getKanaName(ranked[2].car.id) : '';
+              const nextLapDisplay = completedLaps + 1;
+
+              let rawTpl = state.voiceCfg.tplLineCall || DEFAULT_LINE_PASS_TPL;
+              // 参加台数が2台以下の場合は「3位{3}」部分を自動で省略して自然に読み上げ
+              if (!name3) {
+                rawTpl = rawTpl.replace(/[、,]\s*3位(に)?\{3\}/g, '');
+              }
+              if (!name2) {
+                rawTpl = rawTpl.replace(/[、,]\s*(続いて)?(2位)?\{2\}/g, '');
+              }
+
+              const msg = rawTpl
+                .replace(/\{1\}/g, name1)
+                .replace(/\{2\}/g, name2)
+                .replace(/\{3\}/g, name3)
+                .replace(/\{L\}/g, String(nextLapDisplay));
+
+              const u = new SpeechSynthesisUtterance(msg);
+              u.lang = 'ja-JP';
+              window.speechSynthesis.speak(u);
+            }
+          }
+          prevLeaderProg = top.prog;
+        }
+
+        requestAnimationFrame(monitorControlLinePassage);
+      }
+      requestAnimationFrame(monitorControlLinePassage);
+
+      // 2. 「実況」タブのセリフ編集欄に「ライン通過時の順位コール」項目を追加
+      function mountLineCallEditorRow() {
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap || document.getElementById('vc-row-linecall')) return;
+
+        const startInput = wrap.querySelector('input[data-vc-tpl="tplStart"]');
+        const anchorRow = startInput ? startInput.closest('.space-y-0\\.5') : null;
+        if (!anchorRow) return;
+
+        const row = document.createElement('div');
+        row.id = 'vc-row-linecall';
+        row.className = 'space-y-0.5';
+        row.innerHTML = `
+          <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer">
+            <input type="checkbox" data-vc-chk="enLineCall" ${state.voiceCfg.enLineCall ? 'checked' : ''} class="accent-rose-400" />
+            <span>ライン通過時の順位コール（{1}{2}{3}=順位 / {L}=周回数）</span>
+          </label>
+          <input type="text" data-vc-tpl="tplLineCall" value="${state.voiceCfg.tplLineCall}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+        `;
+
+        anchorRow.insertAdjacentElement('afterend', row);
+
+        const chk = row.querySelector('input[data-vc-chk="enLineCall"]');
+        const inp = row.querySelector('input[data-vc-tpl="tplLineCall"]');
+
+        chk.onchange = () => {
+          state.voiceCfg.enLineCall = chk.checked;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+        inp.oninput = () => {
+          state.voiceCfg.tplLineCall = inp.value;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+
+        const resetBtn = document.getElementById('btn-vc-reset-tpl');
+        if (resetBtn && !resetBtn.dataset.linecallResetHooked) {
+          resetBtn.dataset.linecallResetHooked = 'true';
+          resetBtn.addEventListener('click', () => {
+            state.voiceCfg.tplLineCall = DEFAULT_LINE_PASS_TPL;
+            inp.value = DEFAULT_LINE_PASS_TPL;
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          });
+        }
+      }
+
+      setTimeout(mountLineCallEditorRow, 500);
+      document.addEventListener('click', () => setTimeout(mountLineCallEditorRow, 50));
+    })();
+    // =========================================================================
+    // 【コントロールライン通過時の順位実況 ＆ 実況タブ専用編集追加パッチ（v14.61）】 ここまで
+    // =========================================================================
+
 
   </script>
 </body>
