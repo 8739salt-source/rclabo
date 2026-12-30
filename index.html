@@ -10381,6 +10381,45 @@
     // =========================================================================
     // 【スリップストリーム範囲表示（四角形・長方形ゾーン化）パッチ（v14.21）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【バージョン表記の完全クリーン化＆上書き干渉ブロックパッチ（v14.22）】
+    // =========================================================================
+    (function fixAndLockCleanVersionDisplay() {
+      const FINAL_VERSION = 'v14.22';
+
+      // 1. 過去のパッチが仕込んだ古いバージョン番号への書き換えを完全にブロック
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = FINAL_VERSION;
+        const verObserver = new MutationObserver(() => {
+          if (badge.textContent !== FINAL_VERSION) {
+            badge.textContent = FINAL_VERSION;
+          }
+        });
+        verObserver.observe(badge, { childList: true, characterData: true, subtree: true });
+      }
+
+      // 2. 右サイドパネル・右上エリアに残っている古いバージョンテキストを完全除去
+      function cleanSidebarVersionInfo() {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+          sidebar.querySelectorAll('div, p, span').forEach(el => {
+            if (el.querySelector('input, button, select')) return;
+            const txt = (el.textContent || '').trim();
+            if (/^v\d+(\.\d+)?/.test(txt) || txt.includes('の進化点') || txt.includes('v13') || txt.includes('v12')) {
+              el.remove();
+            }
+          });
+        }
+      }
+
+      cleanSidebarVersionInfo();
+      setTimeout(cleanSidebarVersionInfo, 300);
+      setTimeout(cleanSidebarVersionInfo, 900);
+    })();
+    // =========================================================================
+    // 【バージョン表記の完全クリーン化＆上書き干渉ブロックパッチ（v14.22）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
