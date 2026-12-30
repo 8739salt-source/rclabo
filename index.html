@@ -11597,77 +11597,106 @@
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
         // =========================================================================
-    // 【競合ゼロ統合版：ウィンドウ表示制御 ＆ 1秒リード制御一本化（v14.44）】
+    // 【一瞬表示ゼロ化・全ウィンドウ初期非表示・ボタン完全連動・1秒リード統合版（v14.45）】
     // =========================================================================
-    (function initZeroConflictWindowAndLeadSystem() {
+    (function initInstantCleanHudAndLeadSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
 
       // -----------------------------------------------------------------------
-      // 1. ウィンドウ表示の競合完全防止（本体UI更新関数 refreshCleanUI 自体をフック）
+      // 1. リロードの瞬間(0ms)から古いHUDが一瞬も映らないようCSSクラスで即座に制御
       // -----------------------------------------------------------------------
-      let allowTimingPanel = false;
-      let allowTelemetryPanel = false;
-
-      // ユーザーがランキング等のボタンやチェックボックスを直接操作した時だけ許可
-      document.addEventListener('click', (e) => {
-        const el = e.target.closest('button, label, input');
-        if (!el) return;
-        const tag = `${el.id || ''} ${el.textContent || ''}`;
-        if (tag.includes('ランキング') || tag.includes('leaderboard') || tag.includes('timing')) {
-          allowTimingPanel = !allowTimingPanel;
+      const instantHideStyle = document.createElement('style');
+      instantHideStyle.textContent = `
+        body.boot-hide-huds .glass-panel:not(#driver-focus-window):not(#unified-speedzone-palette):not(.hud-user-opened) {
+          display: none !important;
+          opacity: 0 !important;
+          visibility: hidden !important;
         }
-        if (tag.includes('テレメトリ') || tag.includes('telemetry')) {
-          allowTelemetryPanel = !allowTelemetryPanel;
+        /* 下部ツールバー自体のglass-panelは常に表示 */
+        body.boot-hide-huds .glass-panel:has(#btn-toggle-sidebar),
+        body.boot-hide-huds .glass-panel:has(#chk-show-racingline) {
+          display: flex !important;
+          opacity: 1 !important;
+          visibility: visible !important;
+        }
+      `;
+      document.head.appendChild(instantHideStyle);
+      document.body.classList.add('boot-hide-huds');
+
+      function isBaseToolBar(el) {
+        if (!el) return true;
+        if (el.tagName === 'HEADER' || el.closest('header')) return true;
+        if (el.id === 'sidebar' || el.closest('#sidebar')) return true;
+        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return true;
+        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return true;
+        if (el.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors')) return true;
+        return false;
+      }
+
+      // 起動直後は関連チェックボックス・状態をすべてOFFに初期化
+      function resetHudTogglesToOff() {
+        const hudKeys = ['leaderboard', 'timing', 'telemetry', 'hud', 'minimap', 'chart', 'lap', 'stats', 'rankings'];
+        document.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+          const idLow = (chk.id || '').toLowerCase();
+          if (hudKeys.some(k => idLow.includes(k))) chk.checked = false;
+        });
+        if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
+        if (typeof state.showTelemetry === 'boolean') state.showTelemetry = false;
+        if (typeof state.showMinimap === 'boolean') state.showMinimap = false;
+      }
+
+      // 集中度ウィンドウの表示制御（走行モードのデフォルトはこれだけ表示）
+      function syncFocusBarOnly() {
+        const focusWin = document.getElementById('driver-focus-window');
+        if (!focusWin) return;
+        const show = (state.mode === 'sim' && !document.body.classList.contains('ui-course-only'));
+        focusWin.style.display = show ? 'flex' : 'none';
+      }
+
+      // 2. 下部バーのボタン・チェックボックスを押したときは確実に該当ウィンドウを開閉する
+      let lastBtnClick = 0;
+      document.addEventListener('click', (e) => {
+        const now = Date.now();
+        if (now - lastBtnClick < 120) return;
+
+        const btn = e.target.closest('button, label, input');
+        if (!btn || !isBaseToolBar(btn)) return;
+
+        const txt = `${btn.id || ''} ${btn.textContent || ''}`.toLowerCase();
+        const groups = [
+          ['ランキング', '順位', 'leaderboard', 'timing'],
+          ['テレメトリ', 'telemetry', '計器', 'hud'],
+          ['ラップ', 'lap', '履歴'],
+          ['ミニマップ', 'minimap', 'マップ'],
+          ['グラフ', 'チャート', 'chart', 'stats', '分析']
+        ];
+
+        for (const keys of groups) {
+          if (keys.some(k => txt.includes(k))) {
+            lastBtnClick = now;
+            setTimeout(() => {
+              document.querySelectorAll('.glass-panel').forEach(panel => {
+                if (isBaseToolBar(panel)) return;
+                const sig = `${panel.id || ''} ${(panel.textContent || '').slice(0, 80)}`.toLowerCase();
+                if (keys.some(k => sig.includes(k))) {
+                  const willOpen = !panel.classList.contains('hud-user-opened');
+                  panel.classList.toggle('hud-user-opened', willOpen);
+                  panel.classList.toggle('hidden', !willOpen);
+                  panel.style.display = willOpen ? 'block' : 'none';
+                }
+              });
+            }, 25);
+            break;
+          }
         }
       }, true);
 
-      function syncCleanWindowStates() {
-        const isSim = (state.mode === 'sim');
-        const isCourseOnly = document.body.classList.contains('ui-course-only');
-
-        // A. 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
-        const focusWin = document.getElementById('driver-focus-window');
-        if (focusWin) {
-          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
-        }
-
-        // B. ランキング（LIVE TIMING）パネル：初期＆走行デフォルトは非表示（手動で開いた時のみ表示）
-        if (!allowTimingPanel) {
-          if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
-          const chkLb = document.getElementById('chk-show-leaderboard');
-          if (chkLb) chkLb.checked = false;
-
-          // 左下などの順位表パネルを確実に非表示維持
-          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(p => {
-            p.classList.add('hidden');
-            p.style.display = 'none';
-          });
-          // LIVE TIMING という見出しを持つフローティング枠も対象
-          document.querySelectorAll('.glass-panel').forEach(panel => {
-            if (panel.id === 'driver-focus-window' || panel.id === 'unified-speedzone-palette') return;
-            const txt = panel.textContent || '';
-            if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
-              panel.style.display = 'none';
-            }
-          });
-        }
-
-        // C. テレメトリHUD：手動で開くまで非表示
-        if (!allowTelemetryPanel) {
-          document.querySelectorAll('#telemetry-panel, #hud-telemetry').forEach(p => {
-            p.classList.add('hidden');
-            p.style.display = 'none';
-          });
-        }
-      }
-
-      // 本体のUI更新関数 refreshCleanUI と applySaveData の直後に必ずフックして上書きを防ぐ
       if (typeof refreshCleanUI === 'function') {
         const _origRefresh = refreshCleanUI;
         refreshCleanUI = function() {
           _origRefresh.apply(this, arguments);
-          syncCleanWindowStates();
+          syncFocusBarOnly();
         };
       }
       if (typeof applySaveData === 'function') {
@@ -11677,13 +11706,14 @@
           if (data && typeof data.leadGripPGainPct === 'number') {
             state.leadGripPGainPct = Math.max(1, Math.min(100, data.leadGripPGainPct));
           }
+          resetHudTogglesToOff();
           mountOneSecLeadSlider();
-          syncCleanWindowStates();
+          syncFocusBarOnly();
         };
       }
 
       // -----------------------------------------------------------------------
-      // 2. 上位3台・1.0秒リード時「グリップ＆Pゲイン維持率」単一ループ制御
+      // 3. 上位3台・1.0秒リード時「グリップ＆Pゲイン維持率」単一制御
       // -----------------------------------------------------------------------
       let lastTime = performance.now();
       function stepSingleOneSecLeadLoop(now) {
@@ -11729,7 +11759,7 @@
       }
       requestAnimationFrame(stepSingleOneSecLeadLoop);
 
-      // 3. スライダーUI（つまみ位置ズレ補正済み・1%〜100%）
+      // 4. スライダーUI（1%〜100%）
       function mountOneSecLeadSlider() {
         const tabAi = document.getElementById('tab-ai');
         if (!tabAi || document.getElementById('inp-lead-grip-pgain')) return;
@@ -11754,142 +11784,13 @@
         };
       }
 
-      syncCleanWindowStates();
-      setTimeout(() => { mountOneSecLeadSlider(); syncCleanWindowStates(); }, 250);
-      setTimeout(syncCleanWindowStates, 800);
+      resetHudTogglesToOff();
+      syncFocusBarOnly();
+      setTimeout(() => { resetHudTogglesToOff(); mountOneSecLeadSlider(); syncFocusBarOnly(); }, 250);
       document.addEventListener('click', () => setTimeout(mountOneSecLeadSlider, 45));
     })();
     // =========================================================================
-    // 【競合ゼロ統合版：ウィンドウ表示制御 ＆ 1秒リード制御一本化（v14.44）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【全フローティングウィンドウ一括初期非表示 ＆ 走行時集中度のみ・ボタン完全連動パッチ（v14.46）】
-    // =========================================================================
-    (function enforceUniversalCleanWindowSystem() {
-      // 常に表示を許可する基本レイアウト要素の除外判定
-      function isProtectedBaseLayout(el) {
-        if (!el) return true;
-        if (el.tagName === 'HEADER' || el.closest('header')) return true;
-        if (el.id === 'sidebar' || el.closest('#sidebar')) return true;
-        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return true;
-        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return true;
-        // 画面一番下の操作ツールバー（ボタンが並んでいるバー）は除外
-        if (el.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors')) return true;
-        return false;
-      }
-
-      // 画面上のすべてのフローティングウィンドウ（HUD・ランキング・テレメトリ・ラップ・統計等）を収集
-      function getAllFloatingWindows() {
-        const list = new Set();
-        document.querySelectorAll('.glass-panel, [id*="panel"], [id*="hud"], [id*="board"], [id*="window"], [id*="modal"], [id*="chart"], [id*="stats"]').forEach(el => {
-          if (isProtectedBaseLayout(el)) return;
-          const style = window.getComputedStyle(el);
-          if (style.position === 'fixed' || style.position === 'absolute') {
-            list.add(el);
-          }
-        });
-        return Array.from(list);
-      }
-
-      // ユーザーが手動でONにしたウィンドウキーワードを記録
-      const unlockedKeywords = new Set();
-      let lastClickTime = 0;
-
-      // 1. リロード直後は全フローティングウィンドウを強制非表示
-      function hideAllOtherFloatingWindows() {
-        const isSim = (state.mode === 'sim');
-        const isCourseOnly = document.body.classList.contains('ui-course-only');
-
-        // 集中度ウィンドウのみ、走行モード(sim)かつ「コースのみ」でない時に表示
-        const focusWin = document.getElementById('driver-focus-window');
-        if (focusWin) {
-          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
-        }
-
-        // その他の全フローティングウィンドウを制御
-        getAllFloatingWindows().forEach(win => {
-          const sig = `${win.id || ''} ${(win.textContent || '').slice(0, 60)}`.toLowerCase();
-          let isUnlocked = false;
-          unlockedKeywords.forEach(kw => {
-            if (sig.includes(kw)) isUnlocked = true;
-          });
-
-          if (!isUnlocked) {
-            win.classList.add('hidden');
-            win.style.display = 'none';
-          }
-        });
-      }
-
-      // 初期起動時にチェックボックス類（ランキング・テレメトリ・グラフ・ミニマップ等）も一括OFF
-      function uncheckAllHudTogglesOnBoot() {
-        const hudKeywords = ['leaderboard', 'timing', 'telemetry', 'hud', 'minimap', 'chart', 'lap', 'stats', 'rankings'];
-        document.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-          const idLow = (chk.id || '').toLowerCase();
-          if (hudKeywords.some(k => idLow.includes(k))) {
-            chk.checked = false;
-          }
-        });
-        if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
-        if (typeof state.showTelemetry === 'boolean') state.showTelemetry = false;
-        if (typeof state.showMinimap === 'boolean') state.showMinimap = false;
-      }
-
-      // 2. 画面下部バー等のボタン・チェックボックスを押したときは確実に該当ウィンドウを開閉する
-      document.addEventListener('click', (e) => {
-        const now = Date.now();
-        if (now - lastClickTime < 120) return;
-        const btn = e.target.closest('button, label, input');
-        if (!btn || !isProtectedBaseLayout(btn)) return;
-
-        const labelTxt = `${btn.id || ''} ${btn.textContent || ''}`.toLowerCase();
-        const mapPairs = [
-          { keys: ['ランキング', '順位', 'leaderboard', 'timing'], match: 'timing' },
-          { keys: ['テレメトリ', 'telemetry', '計器', 'hud'], match: 'telemetry' },
-          { keys: ['ラップ', 'lap', '履歴'], match: 'lap' },
-          { keys: ['ミニマップ', 'minimap', 'マップ'], match: 'map' },
-          { keys: ['グラフ', 'チャート', 'chart', 'stats', '分析'], match: 'chart' }
-        ];
-
-        for (const pair of mapPairs) {
-          if (pair.keys.some(k => labelTxt.includes(k))) {
-            lastClickTime = now;
-            if (unlockedKeywords.has(pair.match)) {
-              unlockedKeywords.delete(pair.match);
-            } else {
-              unlockedKeywords.add(pair.match);
-            }
-            setTimeout(() => {
-              getAllFloatingWindows().forEach(win => {
-                const sig = `${win.id || ''} ${(win.textContent || '').slice(0, 60)}`.toLowerCase();
-                if (pair.keys.some(k => sig.includes(k))) {
-                  const shouldOpen = unlockedKeywords.has(pair.match);
-                  win.classList.toggle('hidden', !shouldOpen);
-                  win.style.display = shouldOpen ? 'block' : 'none';
-                }
-              });
-            }, 30);
-            break;
-          }
-        }
-      }, true);
-
-      if (typeof refreshCleanUI === 'function') {
-        const _prevRefresh = refreshCleanUI;
-        refreshCleanUI = function() {
-          _prevRefresh.apply(this, arguments);
-          hideAllOtherFloatingWindows();
-        };
-      }
-
-      uncheckAllHudTogglesOnBoot();
-      hideAllOtherFloatingWindows();
-      setTimeout(() => { uncheckAllHudTogglesOnBoot(); hideAllOtherFloatingWindows(); }, 200);
-      setTimeout(hideAllOtherFloatingWindows, 600);
-      setTimeout(hideAllOtherFloatingWindows, 1200);
-    })();
-    // =========================================================================
-    // 【全フローティングウィンドウ一括初期非表示 ＆ 走行時集中度のみ・ボタン完全連動パッチ（v14.46）】 ここまで
+    // 【一瞬表示ゼロ化・全ウィンドウ初期非表示・ボタン完全連動・1秒リード統合版（v14.45）】 ここまで
     // =========================================================================
 
   </script>
