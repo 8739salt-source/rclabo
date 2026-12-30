@@ -10197,32 +10197,34 @@
     // =========================================================================
     // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】 ここまで
     // =========================================================================
-       // =========================================================================
-    // 【1本化オーバーテイク：急加速なし・1回決定レーン維持パッチ（v14.28）】
+        // =========================================================================
+    // 【1本化オーバーテイク ＆ 車体1/5追突防止統合パッチ（v14.29）】
     // =========================================================================
-    (function initCleanSingleCommitOvertake() {
+    (function initCleanOvertakeWithSafeGap() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const ONE_CAR_LEN = 24;
-      const COMMIT_DIST = ONE_CAR_LEN * 2.0;   // 48px以内に近づいたら追い越しレーンを1回だけ決定
-      const COMPLETE_DIST = ONE_CAR_LEN * 1.25; // 30px前に出て完全に抜き切るまでレーンを維持
+      const COMMIT_DIST = ONE_CAR_LEN * 2.0;    // 48px以内に近づいたら追い越しレーンを1回決定
+      const COMPLETE_DIST = ONE_CAR_LEN * 1.25; // 30px前に出て抜き切るまでレーン維持
+      const SAFE_GAP_DIST = ONE_CAR_LEN * 1.2;  // 28.8px（バンパー間に車体1/5の安全空間を確保）
 
       let lastTime = performance.now();
-      function stepCleanSingleOvertake(now) {
+      function stepCleanOvertake(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
         if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepCleanSingleOvertake);
+          requestAnimationFrame(stepCleanOvertake);
           return;
         }
 
         const s = state.trackSamples;
         const n = s ? s.length : 0;
-        if (n < 12) { requestAnimationFrame(stepCleanSingleOvertake); return; }
+        if (n < 12) { requestAnimationFrame(stepCleanOvertake); return; }
 
         const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
         const halfTrack = trkWidth * 0.5;
         const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
 
         const carInfos = state.cars.map(car => {
           if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
@@ -10237,34 +10239,8 @@
           const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
           const rx = -fy, ry = fx;
 
-          // 1. すでに追い越しレーンを決定済み（コミット中）の場合：抜き切るまで左右を変えない（蛇行防止）
-          if (car.cleanPassTargetId !== undefined && car.cleanPassTargetId !== null) {
-            const oppObj = carInfos.find(item => item.car.id === car.cleanPassTargetId);
-            if (oppObj) {
-              const other = oppObj.car;
-              const dx = other.x - car.x, dy = other.y - car.y;
-              const fwd = dx * fx + dy * fy; // 自分が前へ出るとマイナスになる
-
-              // 相手より COMPLETE_DIST(30px) 前に出るか、逆に大きく離される(85px以上)まで決定レーンを滑らかに維持
-              if (fwd > -COMPLETE_DIST && fwd < 85) {
-                const targetLat = safeNum(car.cleanPassTargetLat, info.signedLat);
-                const latDiff = targetLat - info.signedLat;
-                // 急ハンドルを避け、穏やかでリアルなステアリング速度で横レーンを保持
-                const smoothSteer = Math.max(-0.26, Math.min(0.26, latDiff / Math.max(18, trkWidth * 0.35)));
-                car.angle += smoothSteer * dt * 2.8;
-                return;
-              }
-            }
-            // 完全に抜き切った、または離れたらコミット解除
-            car.cleanPassTargetId = null;
-          }
-
-          // 2. 新規の追い越し判断（急カーブ旋回中は無理に動かない）
-          const curPt = s[info.index];
-          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
-          if (curRelCurv > 0.38 || car.isBrakingNow) return;
-
-          let closestFront = null;
+          // 【A】常に最寄りの前車に対する「追突防止（車体1/5ギャップ維持）」をチェック
+          let nearestFront = null;
           let minFwd = Infinity;
 
           carInfos.forEach(({ car: other, info: oInfo }) => {
@@ -10273,40 +10249,80 @@
             const fwd = dx * fx + dy * fy;
             const lat = dx * rx + dy * ry;
 
-            if (fwd > 14 && fwd <= COMMIT_DIST && Math.abs(lat) < trkWidth * 0.65) {
+            if (fwd > 10 && fwd < 80 && Math.abs(lat) < trkWidth * 0.65) {
               let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
               if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
-              const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
-
-              // 48px以内に近づき、かつ自分の方が速い（追い上げている）場合のみ対象
-              if (angDiff < 0.65 && curSpd > otherSpd * 1.01 && fwd < minFwd) {
+              if (angDiff < 0.65 && fwd < minFwd) {
                 minFwd = fwd;
-                closestFront = { other, oInfo };
+                nearestFront = { other, oInfo, fwd, lat };
               }
             }
           });
 
-          if (closestFront) {
-            const { other, oInfo } = closestFront;
+          // 同じライン上（横ズレ ±14px以内）に前車がいて近づきすぎた場合のみ減速同調して追突を防ぐ
+          if (nearestFront && Math.abs(nearestFront.lat) < 14) {
+            const { other, fwd } = nearestFront;
+            const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+            const closingSpd = curSpd - otherSpd;
+
+            if (fwd < 46 && closingSpd > 0) {
+              const gapRatio = Math.max(0, Math.min(1, (fwd - SAFE_GAP_DIST) / (46 - SAFE_GAP_DIST)));
+              const safeLimit = otherSpd + closingSpd * gapRatio * 0.4;
+              if (curSpd > safeLimit) {
+                const decel = Math.max(baseBrake * 0.9, closingSpd * 4.5) * dt;
+                const nextSpd = Math.max(safeLimit, curSpd - decel);
+                const sc = nextSpd / Math.max(1, curSpd);
+                if (Number.isFinite(car.vx)) car.vx *= sc;
+                if (Number.isFinite(car.vy)) car.vy *= sc;
+                car.speed = nextSpd;
+              }
+            }
+          }
+
+          // 【B】すでに追い越しレーンを決定済み（コミット中）の場合：抜き切るまで左右を変えない
+          if (car.cleanPassTargetId !== undefined && car.cleanPassTargetId !== null) {
+            const oppObj = carInfos.find(item => item.car.id === car.cleanPassTargetId);
+            if (oppObj) {
+              const other = oppObj.car;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy;
+
+              if (fwd > -COMPLETE_DIST && fwd < 85) {
+                const targetLat = safeNum(car.cleanPassTargetLat, info.signedLat);
+                const latDiff = targetLat - info.signedLat;
+                const smoothSteer = Math.max(-0.26, Math.min(0.26, latDiff / Math.max(18, trkWidth * 0.35)));
+                car.angle += smoothSteer * dt * 2.8;
+                return;
+              }
+            }
+            car.cleanPassTargetId = null;
+          }
+
+          // 【C】新規の追い越し判断（48px以内・急カーブ旋回中を除く）
+          if (!nearestFront || nearestFront.fwd > COMMIT_DIST) return;
+          const curPt = s[info.index];
+          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+          if (curRelCurv > 0.38 || car.isBrakingNow) return;
+
+          const { other, oInfo } = nearestFront;
+          const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+          if (curSpd > otherSpd * 1.01) {
             const spacePos = (halfTrack - 7) - oInfo.signedLat;
             const spaceNeg = oInfo.signedLat - (-halfTrack + 7);
-
-            // 十分な空きスペース（14px以上）がある側を1回だけ選んでロックする
             if (Math.max(spacePos, spaceNeg) >= 14) {
               const side = spacePos >= spaceNeg ? 1 : -1;
-              const chosenLat = Math.max(-(halfTrack - 8), Math.min(halfTrack - 8, oInfo.signedLat + side * 19));
               car.cleanPassTargetId = other.id;
-              car.cleanPassTargetLat = chosenLat;
+              car.cleanPassTargetLat = Math.max(-(halfTrack - 8), Math.min(halfTrack - 8, oInfo.signedLat + side * 19));
             }
           }
         });
 
-        requestAnimationFrame(stepCleanSingleOvertake);
+        requestAnimationFrame(stepCleanOvertake);
       }
-      requestAnimationFrame(stepCleanSingleOvertake);
+      requestAnimationFrame(stepCleanOvertake);
     })();
     // =========================================================================
-    // 【1本化オーバーテイク：急加速なし・1回決定レーン維持パッチ（v14.28）】 ここまで
+    // 【1本化オーバーテイク ＆ 車体1/5追突防止統合パッチ（v14.29）】 ここまで
     // =========================================================================
 
   </script>
