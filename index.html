@@ -10420,6 +10420,135 @@
     // =========================================================================
     // 【バージョン表記の完全クリーン化＆上書き干渉ブロックパッチ（v14.22）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ピタづけ車間1/5確保 ＆ 非スリップ時のラインずらし追突防止パッチ（v14.23）】
+    // =========================================================================
+    (function initSafeGapAndOffsetLineSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      // 車体全長(24px) ＋ 車体1/5の隙間(4.8px) ＝ 中心間 28.8px（バンパー間に1/5車身分の空間を確保）
+      const SAFE_TAIL_CENTER_DIST = ONE_CAR_LEN * 1.2;
+
+      // 1. ヘッダーのバージョン表記を v14.23 に更新（v14.22のロックも含めて同期）
+      const applyVer23 = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge && badge.textContent !== 'v14.23') badge.textContent = 'v14.23';
+      };
+      applyVer23();
+      setTimeout(applyVer23, 200);
+      setTimeout(applyVer23, 600);
+
+      let lastTime = performance.now();
+      function stepSafeGapAndOffset(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepSafeGapAndOffset);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepSafeGapAndOffset); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+        const slipMaxDist = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 40 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          let nearestFront = null;
+          let minFwd = Infinity;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 10 && fwd < 130 && Math.abs(lat) < trkWidth * 0.70) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.72 && fwd < minFwd) {
+                minFwd = fwd;
+                nearestFront = { other, oInfo, fwd, lat };
+              }
+            }
+          });
+
+          if (!nearestFront) return;
+
+          const { other, oInfo, fwd, lat } = nearestFront;
+          const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+          const closingSpd = curSpd - otherSpd;
+
+          // 現在スリップストリームを狙って入っている状態かどうかを判定
+          const isUsingSlipstream = Boolean(car.slipstreamActive) && (fwd > SAFE_TAIL_CENTER_DIST) && (fwd <= slipMaxDist) && !car.isBrakingNow;
+
+          // 1. 【スリップ進入時以外のラインずらし走行】
+          // スリップで吸い寄せている最中以外は、前車と真後ろが重ならないよう空いている側へオフセット走行する
+          if (!isUsingSlipstream && fwd < 110 && Math.abs(oInfo.signedLat - info.signedLat) < 18) {
+            const spacePos = (halfTrack - 7) - oInfo.signedLat;
+            const spaceNeg = oInfo.signedLat - (-halfTrack + 7);
+            const dodgeSide = spacePos >= spaceNeg ? 1 : -1;
+            const targetOffsetLat = Math.max(-(halfTrack - 8), Math.min(halfTrack - 8, oInfo.signedLat + dodgeSide * 19));
+
+            const latDiff = targetOffsetLat - info.signedLat;
+            const offsetSteer = Math.max(-0.36, Math.min(0.36, latDiff / Math.max(15, trkWidth * 0.30)));
+            car.angle += offsetSteer * dt * 3.8;
+          }
+
+          // 2. 【追突防止 ＆ 車体1/5分の安全ギャップ維持】
+          // 前車と同じレーン上（横ズレ ±15px以内）にいる場合、車体1/5分の隙間（中心間 28.8px）より手前で確実に減速同調
+          if (Math.abs(lat) < 15 && fwd < 56 && closingSpd > 0) {
+            const gapRatio = Math.max(0, Math.min(1, (fwd - SAFE_TAIL_CENTER_DIST) / (56 - SAFE_TAIL_CENTER_DIST)));
+            const safeLimitSpd = otherSpd + closingSpd * gapRatio * 0.35;
+
+            if (curSpd > safeLimitSpd) {
+              const decel = Math.max(baseBrake * 1.1, closingSpd * 5.2) * dt;
+              const nextSpd = Math.max(safeLimitSpd, curSpd - decel);
+              const sc = nextSpd / Math.max(1, curSpd);
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = nextSpd;
+
+              if (fwd <= SAFE_TAIL_CENTER_DIST + 6 && closingSpd > 15) {
+                car.isBrakingNow = true;
+                car.brake = 0.75;
+              }
+            }
+          }
+
+          // 3. 万が一 28.8px（車体1/5隙間）未満まで近づきすぎた場合は即座に前車速度以下へ抑えて接触を防ぐ
+          if (Math.abs(lat) < 13 && fwd < SAFE_TAIL_CENTER_DIST && curSpd > otherSpd) {
+            const capSpd = otherSpd * 0.96;
+            const sc = capSpd / Math.max(1, curSpd);
+            if (Number.isFinite(car.vx)) car.vx *= sc;
+            if (Number.isFinite(car.vy)) car.vy *= sc;
+            car.speed = capSpd;
+          }
+        });
+
+        requestAnimationFrame(stepSafeGapAndOffset);
+      }
+      requestAnimationFrame(stepSafeGapAndOffset);
+    })();
+    // =========================================================================
+    // 【ピタづけ車間1/5確保 ＆ 非スリップ時のラインずらし追突防止パッチ（v14.23）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
