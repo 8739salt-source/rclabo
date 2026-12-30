@@ -11134,10 +11134,120 @@
         }
       }
 
-      setInterval(formatHorizontalFocusWindow, 120);
-    })();
+          })();
     // =========================================================================
     // 【集中度1秒急落(30%まで) ＆ 集中度ウィンドウ超スリム横一列化パッチ（v14.34）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【集中度ウィンドウ統合版：+_ボタン削除・順位順ソート・滑らかスライド（v14.35）】
+    // =========================================================================
+    (function initCleanRankedFocusBar() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 車両の現在順位（周回数＋コース進行度）でソート
+      function getSortedCarsByRaceRank() {
+        if (!Array.isArray(state.cars)) return [];
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+
+        return [...state.cars].filter(Boolean).sort((a, b) => {
+          const lapA = safeNum(a.raceCompletedLaps, safeNum(a.lap, 0));
+          const lapB = safeNum(b.raceCompletedLaps, safeNum(b.lap, 0));
+          if (lapB !== lapA) return lapB - lapA;
+
+          const progA = safeNum(a.totalProgress, n > 0 ? (getNearestTrackInfo(a.x, a.y).index / n) : 0);
+          const progB = safeNum(b.totalProgress, n > 0 ? (getNearestTrackInfo(b.x, b.y).index / n) : 0);
+          return progB - progA;
+        });
+      }
+
+      let prevOrderKey = '';
+
+      function renderSmoothRankedFocusBar() {
+        const win = document.getElementById('driver-focus-window');
+        const hdr = document.getElementById('focus-win-header');
+        const body = document.getElementById('focus-win-body');
+        if (!win || !hdr || !body) return;
+
+        // 集中度横の小さな「_ / +」ボタンを削除してさらにコンパクト化
+        const minBtn = document.getElementById('btn-toggle-focus-win');
+        if (minBtn) minBtn.remove();
+        body.classList.remove('hidden');
+
+        // ウィンドウ外観をスリム横一列に維持
+        win.className = 'glass-panel bg-slate-950/90 border border-cyan-500/40 rounded-lg shadow-lg flex items-center select-none overflow-hidden';
+        win.style.width = 'auto';
+        win.style.maxWidth = '94vw';
+        hdr.className = 'px-2 py-1 bg-slate-900/95 border-r border-slate-800 flex items-center cursor-grab active:cursor-grabbing shrink-0';
+        body.className = 'px-2 py-1 flex items-center gap-1.5 flex-nowrap overflow-x-auto relative';
+
+        const rankedCars = getSortedCarsByRaceRank();
+        if (rankedCars.length === 0) return;
+
+        // 現在の各車カードの画面X座標を記録（スライドアニメーション用）
+        const oldPositions = new Map();
+        body.querySelectorAll('[data-focus-car-id]').forEach(el => {
+          oldPositions.set(el.dataset.focusCarId, el.getBoundingClientRect().left);
+        });
+
+        const newOrderKey = rankedCars.map(c => c.id).join(',');
+        const orderChanged = (prevOrderKey !== '' && prevOrderKey !== newOrderKey);
+        prevOrderKey = newOrderKey;
+
+        const fragment = document.createDocumentFragment();
+        rankedCars.forEach((car, rankIdx) => {
+          const idStr = String(car.id);
+          let itemEl = body.querySelector(`[data-focus-car-id="${idStr}"]`);
+          if (!itemEl) {
+            itemEl = document.createElement('div');
+            itemEl.dataset.focusCarId = idStr;
+            itemEl.className = 'flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-800/80 text-[10px] font-mono-tech shrink-0';
+          }
+
+          const f = Math.round(safeNum(car.driverFocus, 70));
+          const isZone = f >= 90;
+          const txtColor = isZone ? '#22d3ee' : (f >= 70 ? '#10b981' : (f >= 50 ? '#f59e0b' : '#f43f5e'));
+          const zoneBadge = isZone
+            ? `<span class="px-1 rounded bg-cyan-500/25 border border-cyan-400/60 text-[8px] font-bold text-cyan-300">ZONE</span>`
+            : '';
+
+          itemEl.innerHTML = `
+            <span class="text-[9px] text-slate-500 font-bold">${rankIdx + 1}.</span>
+            <span class="w-1.5 h-1.5 rounded-full inline-block" style="background:${car.color}"></span>
+            <span class="text-slate-200 font-bold">#${car.id}</span>
+            <span class="font-bold" style="color:${txtColor}">${f}%</span>
+            ${zoneBadge}
+          `;
+          fragment.appendChild(itemEl);
+        });
+
+        body.innerHTML = '';
+        body.appendChild(fragment);
+
+        // 順位が入れ替わった場合、前の位置から新しい位置へ滑らかにスライド移動
+        if (orderChanged) {
+          body.querySelectorAll('[data-focus-car-id]').forEach(el => {
+            const oldX = oldPositions.get(el.dataset.focusCarId);
+            if (typeof oldX === 'number') {
+              const newX = el.getBoundingClientRect().left;
+              const deltaX = oldX - newX;
+              if (Math.abs(deltaX) > 1) {
+                el.style.transition = 'none';
+                el.style.transform = `translateX(${deltaX}px)`;
+                requestAnimationFrame(() => {
+                  el.style.transition = 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)';
+                  el.style.transform = 'translateX(0)';
+                });
+              }
+            }
+          });
+        }
+      }
+
+      setInterval(renderSmoothRankedFocusBar, 140);
+    })();
+    // =========================================================================
+    // 【集中度ウィンドウ統合版：+_ボタン削除・順位順ソート・滑らかスライド（v14.35）】 ここまで
     // =========================================================================
 
   </script>
