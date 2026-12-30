@@ -13058,6 +13058,104 @@
     // =========================================================================
     // 【実況音声の音量設定スライダー（0%〜100%・自動保存）追加パッチ（v14.53）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【設定パネルに独立「実況」タブを新設＆実況関連UIを移動するパッチ（v14.54）】
+    // =========================================================================
+    (function createDedicatedCommentaryTab() {
+      function setupCommentaryTab() {
+        const sidebar = document.getElementById('sidebar');
+        const tabAi = document.getElementById('tab-ai');
+        if (!sidebar || !tabAi || !tabAi.parentElement) return;
+
+        // 1. 既存のタブボタン群を探して「実況」タブボタンを追加
+        const tabBtns = Array.from(sidebar.querySelectorAll('button')).filter(b => b.dataset && b.dataset.tab);
+        if (tabBtns.length === 0) return;
+
+        const btnBar = tabBtns[0].parentElement;
+        let voiceTabBtn = document.getElementById('tab-btn-commentary');
+
+        if (!voiceTabBtn) {
+          voiceTabBtn = document.createElement('button');
+          voiceTabBtn.id = 'tab-btn-commentary';
+          voiceTabBtn.type = 'button';
+          voiceTabBtn.className = tabBtns[0].className;
+          voiceTabBtn.innerHTML = '<i class="fa-solid fa-microphone-lines mr-1"></i>実況';
+          btnBar.appendChild(voiceTabBtn);
+
+          // 4タブになっても1行に綺麗に収まるようボタンの文字サイズ・余白を微調整
+          [...tabBtns, voiceTabBtn].forEach(b => {
+            b.style.fontSize = '11px';
+            b.style.paddingLeft = '6px';
+            b.style.paddingRight = '6px';
+            b.style.whiteSpace = 'nowrap';
+          });
+        }
+
+        // 2. 「実況」タブの中身コンテナ（#tab-commentary）を作成
+        let voiceTabPane = document.getElementById('tab-commentary');
+        if (!voiceTabPane) {
+          voiceTabPane = document.createElement('div');
+          voiceTabPane.id = 'tab-commentary';
+          voiceTabPane.className = tabAi.className;
+          voiceTabPane.classList.add('hidden');
+          tabAi.parentElement.appendChild(voiceTabPane);
+        }
+
+        // 3. 「車両/台数」タブに生成された実況・ドライバー名設定ボックスを「実況」タブへ移動
+        const drvBox = document.getElementById('driver-names-config-box');
+        if (drvBox && drvBox.parentElement !== voiceTabPane) {
+          drvBox.classList.remove('mt-2.5', 'pt-2.5', 'border-t', 'border-slate-800');
+          voiceTabPane.appendChild(drvBox);
+        }
+
+        // 4. タブ切り替えの連動（初回のみバインド）
+        if (!voiceTabBtn.dataset.boundTabSwitch) {
+          voiceTabBtn.dataset.boundTabSwitch = 'true';
+
+          // 「実況」タブが押されたとき
+          voiceTabBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            // 他のタブの中身をすべて隠す
+            Array.from(tabAi.parentElement.children).forEach(pane => {
+              if (pane.id && pane.id.startsWith('tab-')) {
+                pane.classList.add('hidden');
+              }
+            });
+            voiceTabPane.classList.remove('hidden');
+
+            // 他のタブボタンのアクティブ色を解除し、「実況」タブをアクティブ表示にする
+            const activeSample = tabBtns.find(b => b.className.includes('bg-')) || tabBtns[0];
+            const inactiveSample = tabBtns.find(b => !b.className.includes('cyan') && !b.className.includes('sky')) || tabBtns[tabBtns.length - 1];
+            const activeCls = activeSample ? activeSample.className : '';
+            const inactiveCls = inactiveSample ? inactiveSample.className : '';
+
+            tabBtns.forEach(b => {
+              if (inactiveCls) b.className = inactiveCls;
+              b.classList.remove('bg-cyan-600', 'bg-sky-600', 'text-white', 'border-cyan-400');
+            });
+            voiceTabBtn.className = activeCls || 'flex-1 py-1.5 rounded-lg bg-rose-600 text-white font-bold text-xs transition';
+          });
+
+          // 既存の他タブが押されたときは「実況」タブを隠す
+          tabBtns.forEach(otherBtn => {
+            otherBtn.addEventListener('click', () => {
+              voiceTabPane.classList.add('hidden');
+              voiceTabBtn.className = otherBtn.className.replace(/bg-(cyan|sky|emerald|rose)-\d+/g, 'bg-slate-900/60').replace('text-white', 'text-slate-400');
+            }, true);
+          });
+        }
+      }
+
+      setupCommentaryTab();
+      setTimeout(setupCommentaryTab, 300);
+      setTimeout(setupCommentaryTab, 700);
+      setInterval(setupCommentaryTab, 400);
+    })();
+    // =========================================================================
+    // 【設定パネルに独立「実況」タブを新設＆実況関連UIを移動するパッチ（v14.54）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
