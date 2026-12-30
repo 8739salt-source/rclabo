@@ -13557,6 +13557,45 @@
     // =========================================================================
     // 【実況音声の日本語発音・読み仮名自動補正辞書パッチ（v14.59）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「実況」タブの各車両カラーアイコンを実際の車体色に同期するパッチ（v14.60）】
+    // =========================================================================
+    (function syncCommentaryCarColorsWithActualCars() {
+      function updateCommentaryColorDots() {
+        const drvBox = document.getElementById('driver-names-config-box');
+        if (!drvBox) return;
+
+        // 1. 「車両/台数」タブのロスター内の色表示、または state.cars の実際の車体色を取得
+        const rosterDots = document.querySelectorAll('#car-roster .rounded-full, #car-roster [style*="background"]');
+
+        for (let id = 1; id <= 6; id++) {
+          const inp = drvBox.querySelector(`input[data-drv-id="${id}"]`);
+          const row = inp ? inp.closest('.grid') : null;
+          const dot = row ? row.querySelector('span.rounded-full') : null;
+          if (!dot) continue;
+
+          let actualColor = '';
+          if (Array.isArray(state.cars)) {
+            const carObj = state.cars.find(c => c && c.id === id) || state.cars[id - 1];
+            if (carObj && carObj.color) actualColor = carObj.color;
+          }
+          if (!actualColor && rosterDots[id - 1]) {
+            actualColor = rosterDots[id - 1].style.backgroundColor || rosterDots[id - 1].style.background;
+          }
+
+          if (actualColor && dot.style.background !== actualColor) {
+            dot.style.background = actualColor;
+          }
+        }
+      }
+
+      updateCommentaryColorDots();
+      setTimeout(updateCommentaryColorDots, 300);
+      setInterval(updateCommentaryColorDots, 350);
+    })();
+    // =========================================================================
+    // 【「実況」タブの各車両カラーアイコンを実際の車体色に同期するパッチ（v14.60）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
