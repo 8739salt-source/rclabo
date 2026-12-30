@@ -11597,522 +11597,138 @@
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
         // =========================================================================
-    // 【一瞬表示ゼロ化・全ウィンドウ初期非表示・ボタン完全連動・1秒リード統合版（v14.45）】
+    // 【右下「理想ライン」「センサー」ボタン確実復活パッチ】
     // =========================================================================
-    (function initInstantCleanHudAndLeadSystem() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-      state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
+    (function restoreBottomRightLineAndSensorControls() {
+      function ensureBottomRightBarVisible() {
+        // 1. 既存のチェックボックス・ラベルが hidden や display:none になっていれば強制復旧
+        ['chk-show-racingline', 'chk-show-sensors'].forEach(id => {
+          const inp = document.getElementById(id);
+          if (inp) {
+            let parent = inp.parentElement;
+            for (let i = 0; i < 4 && parent && parent !== document.body; i++) {
+              parent.classList.remove('hidden');
+              parent.style.removeProperty('display');
+              parent.style.removeProperty('opacity');
+              parent.style.removeProperty('visibility');
+              parent = parent.parentElement;
+            }
+          }
+        });
 
-      // -----------------------------------------------------------------------
-      // 1. リロードの瞬間(0ms)から古いHUDが一瞬も映らないようCSSクラスで即座に制御
-      // -----------------------------------------------------------------------
-      const instantHideStyle = document.createElement('style');
-      instantHideStyle.textContent = `
-        body.boot-hide-huds .glass-panel:not(#driver-focus-window):not(#unified-speedzone-palette):not(.hud-user-opened) {
-          display: none !important;
-          opacity: 0 !important;
-          visibility: hidden !important;
-        }
-        /* 下部ツールバー自体のglass-panelは常に表示 */
-        body.boot-hide-huds .glass-panel:has(#btn-toggle-sidebar),
-        body.boot-hide-huds .glass-panel:has(#chk-show-racingline) {
-          display: flex !important;
-          opacity: 1 !important;
-          visibility: visible !important;
-        }
-      `;
-      document.head.appendChild(instantHideStyle);
-      document.body.classList.add('boot-hide-huds');
+        // 2. 万が一 DOM ごと消されていた場合は、画面右下に操作バーを再生成して機能を直結
+        if (!document.getElementById('chk-show-racingline') || !document.getElementById('chk-show-sensors')) {
+          let bar = document.getElementById('restored-bottom-right-controls');
+          if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'restored-bottom-right-controls';
+            bar.className = 'fixed bottom-3 right-3 z-30 glass-panel bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-1.5 shadow-lg flex items-center gap-3 text-xs';
+            bar.innerHTML = `
+              <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
+                <input id="chk-show-racingline" type="checkbox" ${state.showRacingLine !== false ? 'checked' : ''} class="accent-cyan-400" />
+                <span>理想ライン</span>
+              </label>
+              <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
+                <input id="chk-show-sensors" type="checkbox" ${state.showSensors ? 'checked' : ''} class="accent-emerald-400" />
+                <span>センサー</span>
+              </label>
+            `;
+            document.body.appendChild(bar);
 
-      function isBaseToolBar(el) {
-        if (!el) return true;
-        if (el.tagName === 'HEADER' || el.closest('header')) return true;
-        if (el.id === 'sidebar' || el.closest('#sidebar')) return true;
-        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return true;
-        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return true;
-        if (el.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors')) return true;
-        return false;
+            const chkLine = document.getElementById('chk-show-racingline');
+            const chkSens = document.getElementById('chk-show-sensors');
+            if (chkLine) {
+              chkLine.onchange = (e) => {
+                state.showRacingLine = e.target.checked;
+                if (typeof saveLabData === 'function') saveLabData();
+              };
+            }
+            if (chkSens) {
+              chkSens.onchange = (e) => {
+                state.showSensors = e.target.checked;
+                if (typeof saveLabData === 'function') saveLabData();
+              };
+            }
+          }
+        }
       }
 
-      // 起動直後は関連チェックボックス・状態をすべてOFFに初期化
-      function resetHudTogglesToOff() {
-        const hudKeys = ['leaderboard', 'timing', 'telemetry', 'hud', 'minimap', 'chart', 'lap', 'stats', 'rankings'];
-        document.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-          const idLow = (chk.id || '').toLowerCase();
-          if (hudKeys.some(k => idLow.includes(k))) chk.checked = false;
-        });
+      ensureBottomRightBarVisible();
+      setTimeout(ensureBottomRightBarVisible, 300);
+      setTimeout(ensureBottomRightBarVisible, 800);
+    })();
+    // =========================================================================
+    // 【右下「理想ライン」「センサー」ボタン確実復活パッチ】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】
+    // =========================================================================
+    (function initPinpointDefaultHiddenPanels() {
+      let bootApplied = false;
+
+      // 対象となる3つ（設定パネル・順位表・情報データ）だけをピンポイントで初期非表示にする
+      function closeTargetThreePanelsOnBoot() {
+        if (bootApplied) return;
+
+        // 1. 設定パネル（右サイドバー）を閉じる
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) {
+          sidebar.classList.add('hidden');
+          sidebar.style.display = 'none';
+        }
+        if (typeof state.sidebarOpen === 'boolean') state.sidebarOpen = false;
+
+        // 2. 順位表（LIVE TIMING）を非表示にする
         if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
+        const chkLb = document.getElementById('chk-show-leaderboard');
+        if (chkLb) chkLb.checked = false;
+        document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(el => {
+          el.classList.add('hidden');
+          el.style.display = 'none';
+        });
+
+        // 3. 情報データ（テレメトリHUD）を非表示にする
         if (typeof state.showTelemetry === 'boolean') state.showTelemetry = false;
-        if (typeof state.showMinimap === 'boolean') state.showMinimap = false;
-      }
-
-      // 集中度ウィンドウの表示制御（走行モードのデフォルトはこれだけ表示）
-      function syncFocusBarOnly() {
-        const focusWin = document.getElementById('driver-focus-window');
-        if (!focusWin) return;
-        const show = (state.mode === 'sim' && !document.body.classList.contains('ui-course-only'));
-        focusWin.style.display = show ? 'flex' : 'none';
-      }
-
-      // 2. 下部バーのボタン・チェックボックスを押したときは確実に該当ウィンドウを開閉する
-      let lastBtnClick = 0;
-      document.addEventListener('click', (e) => {
-        const now = Date.now();
-        if (now - lastBtnClick < 120) return;
-
-        const btn = e.target.closest('button, label, input');
-        if (!btn || !isBaseToolBar(btn)) return;
-
-        const txt = `${btn.id || ''} ${btn.textContent || ''}`.toLowerCase();
-        const groups = [
-          ['ランキング', '順位', 'leaderboard', 'timing'],
-          ['テレメトリ', 'telemetry', '計器', 'hud'],
-          ['ラップ', 'lap', '履歴'],
-          ['ミニマップ', 'minimap', 'マップ'],
-          ['グラフ', 'チャート', 'chart', 'stats', '分析']
-        ];
-
-        for (const keys of groups) {
-          if (keys.some(k => txt.includes(k))) {
-            lastBtnClick = now;
-            setTimeout(() => {
-              document.querySelectorAll('.glass-panel').forEach(panel => {
-                if (isBaseToolBar(panel)) return;
-                const sig = `${panel.id || ''} ${(panel.textContent || '').slice(0, 80)}`.toLowerCase();
-                if (keys.some(k => sig.includes(k))) {
-                  const willOpen = !panel.classList.contains('hud-user-opened');
-                  panel.classList.toggle('hud-user-opened', willOpen);
-                  panel.classList.toggle('hidden', !willOpen);
-                  panel.style.display = willOpen ? 'block' : 'none';
-                }
-              });
-            }, 25);
-            break;
-          }
-        }
-      }, true);
-
-      if (typeof refreshCleanUI === 'function') {
-        const _origRefresh = refreshCleanUI;
-        refreshCleanUI = function() {
-          _origRefresh.apply(this, arguments);
-          syncFocusBarOnly();
-        };
-      }
-      if (typeof applySaveData === 'function') {
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          if (data && typeof data.leadGripPGainPct === 'number') {
-            state.leadGripPGainPct = Math.max(1, Math.min(100, data.leadGripPGainPct));
-          }
-          resetHudTogglesToOff();
-          mountOneSecLeadSlider();
-          syncFocusBarOnly();
-        };
-      }
-
-      // -----------------------------------------------------------------------
-      // 3. 上位3台・1.0秒リード時「グリップ＆Pゲイン維持率」単一制御
-      // -----------------------------------------------------------------------
-      let lastTime = performance.now();
-      function stepSingleOneSecLeadLoop(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-        lastTime = now;
-
-        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars) && state.cars.length >= 2) {
-          const s = state.trackSamples;
-          const n = s ? s.length : 0;
-          if (n >= 12) {
-            const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
-            const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-            const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
-
-            const ranked = [...state.cars].filter(Boolean).map(car => {
-              const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-              const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
-                ? car.totalProgress
-                : lap + (getNearestTrackInfo(car.x, car.y).index / n);
-              return { car, prog };
-            }).sort((a, b) => b.prog - a.prog);
-
-            const activeLeaders = new Set();
-            const topCount = Math.min(3, ranked.length - 1);
-            for (let r = 0; r < topCount; r++) {
-              const leader = ranked[r].car;
-              const chaser = ranked[r + 1].car;
-              if (!leader || !chaser) continue;
-              const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
-              const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
-              if ((distPx / refSpd) >= 1.0) activeLeaders.add(leader.id);
-            }
-
-            state.cars.forEach(car => {
-              if (!car) return;
-              const goal = activeLeaders.has(car.id) ? targetRatio : 1.0;
-              const cur = safeNum(car.currentLeadScale, 1.0);
-              car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 3.0);
-            });
-          }
-        }
-        requestAnimationFrame(stepSingleOneSecLeadLoop);
-      }
-      requestAnimationFrame(stepSingleOneSecLeadLoop);
-
-      // 4. スライダーUI（1%〜100%）
-      function mountOneSecLeadSlider() {
-        const tabAi = document.getElementById('tab-ai');
-        if (!tabAi || document.getElementById('inp-lead-grip-pgain')) return;
-
-        const box = document.createElement('div');
-        box.className = 'bg-slate-950/75 border border-amber-500/40 rounded-xl p-2.5 space-y-1 mt-2';
-        box.innerHTML = `
-          <div class="flex justify-between text-xs">
-            <span class="text-amber-300 font-semibold"><i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン</span>
-            <span id="val-lead-grip-pgain" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.leadGripPGainPct)}%</span>
-          </div>
-          <input id="inp-lead-grip-pgain" type="range" min="1" max="100" step="1" value="${state.leadGripPGainPct}" style="display:block;width:100%;margin:4px 0 0 0;padding:0;accent-color:#fbbf24;" />
-        `;
-        tabAi.appendChild(box);
-
-        const inp = document.getElementById('inp-lead-grip-pgain');
-        const val = document.getElementById('val-lead-grip-pgain');
-        inp.oninput = () => {
-          state.leadGripPGainPct = Math.max(1, Math.min(100, parseInt(inp.value, 10) || 75));
-          val.textContent = `${state.leadGripPGainPct}%`;
-          if (typeof saveLabData === 'function') saveLabData();
-        };
-      }
-
-      resetHudTogglesToOff();
-      syncFocusBarOnly();
-      setTimeout(() => { resetHudTogglesToOff(); mountOneSecLeadSlider(); syncFocusBarOnly(); }, 250);
-      document.addEventListener('click', () => setTimeout(mountOneSecLeadSlider, 45));
-    })();
-    // =========================================================================
-    // 【一瞬表示ゼロ化・全ウィンドウ初期非表示・ボタン完全連動・1秒リード統合版（v14.45）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【1位と最下位が3.0秒以上離れた時にもグリップ＆Pゲイン低下を発動するパッチ（v14.46）】
-    // =========================================================================
-    (function addFirstToLastThreeSecGapRule() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      let lastTick = performance.now();
-      const _prevRestore = ctx.restore.bind(ctx);
-      let isCheckingPackSpread = false;
-
-      ctx.restore = function() {
-        _prevRestore();
-        if (isCheckingPackSpread || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
-        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
-
-        const now = performance.now();
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
-        if (dt < 0.008) return;
-        lastTick = now;
-        isCheckingPackSpread = true;
-
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-        if (n >= 12) {
-          const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
-          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-          const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
-
-          const ranked = [...state.cars].filter(Boolean).map(car => {
-            const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-            const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
-              ? car.totalProgress
-              : lap + (getNearestTrackInfo(car.x, car.y).index / n);
-            return { car, prog };
-          }).sort((a, b) => b.prog - a.prog);
-
-          const firstCar = ranked[0].car;
-          const lastCar = ranked[ranked.length - 1].car;
-
-          if (firstCar && lastCar && firstCar !== lastCar) {
-            const totalSpreadPx = Math.max(0, (ranked[0].prog - ranked[ranked.length - 1].prog) * trackLen);
-            const lastSpd = Math.max(80, safeNum(lastCar.speed, maxSpd * 0.75));
-            const firstToLastGapSec = totalSpreadPx / lastSpd;
-
-            // 1位と最下位の差が 3.0秒以上 離れたら、1位（先頭車）にグリップ＆Pゲイン低下を適用
-            if (firstToLastGapSec >= 3.0) {
-              const cur = safeNum(firstCar.currentLeadScale, 1.0);
-              firstCar.currentLeadScale = cur + (targetRatio - cur) * Math.min(1.0, dt * 3.5);
-            }
-          }
-        }
-
-        isCheckingPackSpread = false;
-      };
-    })();
-    // =========================================================================
-    // 【1位と最下位が3.0秒以上離れた時にもグリップ＆Pゲイン低下を発動するパッチ（v14.46）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【「減速ポイント」表示ON/OFF切替 ＆ レーシングライン連動パッチ（v14.47）】
-    // =========================================================================
-    (function linkSpeedZoneAndRacingLineVisibility() {
-      // 減速ポイント表示状態（初期値は理想ライン表示状態と同期）
-      state.showSpeedZones = (state.showRacingLine !== false);
-
-      function syncBothLineAndZones(isVisible) {
-        state.showSpeedZones = Boolean(isVisible);
-        state.showRacingLine = Boolean(isVisible);
-
-        const chkLine = document.getElementById('chk-show-racingline');
-        if (chkLine) chkLine.checked = state.showRacingLine;
-
-        const chkZone = document.getElementById('chk-show-speedzones');
-        if (chkZone) chkZone.checked = state.showSpeedZones;
-      }
-
-      // 1. 既存の「理想ライン」チェックボックス操作と連動させる
-      function bindExistingRacingLineCheckbox() {
-        const chkLine = document.getElementById('chk-show-racingline');
-        if (!chkLine || chkLine.dataset.zoneSynced === 'true') return;
-        chkLine.dataset.zoneSynced = 'true';
-
-        chkLine.addEventListener('change', (e) => {
-          syncBothLineAndZones(e.target.checked);
+        const chkTele = document.getElementById('chk-show-telemetry');
+        if (chkTele) chkTele.checked = false;
+        document.querySelectorAll('#telemetry-panel, #hud-telemetry').forEach(el => {
+          el.classList.add('hidden');
+          el.style.display = 'none';
         });
-      }
 
-      // 2. 下部操作バーの「理想ライン」のすぐ横に「減速ポイント」ON/OFFチェックボックスを追加
-      function mountSpeedZoneVisibilityToggle() {
-        const chkLine = document.getElementById('chk-show-racingline');
-        if (!chkLine || document.getElementById('chk-show-speedzones')) return;
-
-        const lineLabel = chkLine.closest('label') || chkLine.parentElement;
-        if (!lineLabel || !lineLabel.parentElement) return;
-
-        const zoneLabel = document.createElement('label');
-        zoneLabel.className = lineLabel.className || 'flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none';
-        zoneLabel.innerHTML = `<input id="chk-show-speedzones" type="checkbox" ${state.showSpeedZones ? 'checked' : ''} class="accent-rose-400" /><span>減速ポイント</span>`;
-
-        lineLabel.insertAdjacentElement('afterend', zoneLabel);
-
-        const chkZone = document.getElementById('chk-show-speedzones');
-        chkZone.onchange = (e) => {
-          syncBothLineAndZones(e.target.checked);
-        };
-      }
-
-      // 3. ヘッダーの「減速ポイント」編集ボタンを押したときは自動で両方ONにする
-      document.addEventListener('click', (e) => {
-        const btn = e.target.closest('#btn-speedzone-editor');
-        if (btn) {
-          setTimeout(() => {
-            if (state.editSpeedZoneMode) {
-              syncBothLineAndZones(true);
-            }
-          }, 20);
-        }
-      }, true);
-
-      bindExistingRacingLineCheckbox();
-      mountSpeedZoneVisibilityToggle();
-      setTimeout(() => {
-        bindExistingRacingLineCheckbox();
-        mountSpeedZoneVisibilityToggle();
-      }, 400);
-    })();
-    // =========================================================================
-    // 【「減速ポイント」表示ON/OFF切替 ＆ レーシングライン連動パッチ（v14.47）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【UI巻き添え非表示の完全復旧 ＆ 必要HUD正常表示パッチ（v14.48）】
-    // =========================================================================
-    (function restoreAccidentallyHiddenUI() {
-      // 1. v14.45が追加した「全.glass-panel一括非表示CSS(boot-hide-huds)」を即座に解除
-      document.body.classList.remove('boot-hide-huds');
-      document.querySelectorAll('style').forEach(st => {
-        if ((st.textContent || '').includes('boot-hide-huds')) {
-          st.remove();
-        }
-      });
-
-      // 2. 巻き添えで display:none や hidden にされていた操作バー・HUD・チェックボックスを復旧
-      function restoreEssentialControls() {
-        // 下部操作バー・ステータスバー・チェックボックス親枠を再表示
+        // タイトル文字で判定する順位表・情報データ枠（下部操作バーは絶対に対象外）
         document.querySelectorAll('.glass-panel').forEach(panel => {
-          if (panel.id === 'unified-speedzone-palette') return; // 減速パレットは編集時のみなので除外
-          if (panel.id === 'driver-focus-window') return;      // 集中度バーは走行時のみなので除外
-
-          const txt = panel.textContent || '';
-          // 順位表（LIVE TIMING）だけは初期デフォルト非表示を維持（手動で開かれた場合は表示）
-          if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
-            if (!panel.classList.contains('hud-user-opened')) {
-              panel.style.display = 'none';
-              return;
-            }
+          if (panel.id === 'driver-focus-window' || panel.id === 'unified-speedzone-palette') return;
+          if (panel.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors')) return;
+          const headText = (panel.firstElementChild?.textContent || '').trim();
+          if (headText.includes('LIVE TIMING') || headText.includes('順位表') || headText.includes('テレメトリ') || headText.includes('情報データ')) {
+            panel.classList.add('hidden');
+            panel.style.display = 'none';
           }
-
-          // それ以外の操作ボタン枠・チェックボックス枠・ステータスHUDは本来の表示へ戻す
-          panel.classList.remove('hidden');
-          panel.style.removeProperty('display');
-          panel.style.removeProperty('opacity');
-          panel.style.removeProperty('visibility');
         });
-
-        // 走行モード時は「集中度」ウィンドウを確実に表示
-        const focusWin = document.getElementById('driver-focus-window');
-        if (focusWin) {
-          const showFocus = (state.mode === 'sim' && !document.body.classList.contains('ui-course-only'));
-          focusWin.style.display = showFocus ? 'flex' : 'none';
-        }
       }
 
-      // 3. ランキング（LIVE TIMING）の表示ボタン・チェックボックスを正常連動させる
+      // 起動直後のDOM構築とデータ復元(applySaveData)が終わったタイミングで1回だけ適用
+      setTimeout(() => {
+        closeTargetThreePanelsOnBoot();
+        bootApplied = true;
+      }, 350);
+
+      // 「設定パネル」ボタンが押されたとき、inlineの display:none が残って開かないのを防止
       document.addEventListener('click', (e) => {
         const btn = e.target.closest('button, label, input');
         if (!btn) return;
-        const label = `${btn.id || ''} ${btn.textContent || ''}`;
-        if (label.includes('ランキング') || label.includes('順位') || label.includes('leaderboard') || label.includes('timing')) {
-          setTimeout(() => {
-            document.querySelectorAll('.glass-panel').forEach(panel => {
-              const txt = panel.textContent || '';
-              if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
-                const isNowOpen = !panel.classList.contains('hud-user-opened');
-                panel.classList.toggle('hud-user-opened', isNowOpen);
-                panel.classList.toggle('hidden', !isNowOpen);
-                panel.style.display = isNowOpen ? 'block' : 'none';
-              }
-            });
-          }, 20);
-        }
-      }, true);
-
-      if (typeof refreshCleanUI === 'function') {
-        const _prevRefresh = refreshCleanUI;
-        refreshCleanUI = function() {
-          _prevRefresh.apply(this, arguments);
-          restoreEssentialControls();
-        };
-      }
-
-      restoreEssentialControls();
-      setTimeout(restoreEssentialControls, 200);
-      setTimeout(restoreEssentialControls, 600);
-    })();
-    // =========================================================================
-    // 【UI巻き添え非表示の完全復旧 ＆ 必要HUD正常表示パッチ（v14.48）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【操作バー完全維持 ＆ 情報フローティングウィンドウのみ初期非表示化パッチ（v14.49）】
-    // =========================================================================
-    (function setupSelectiveDefaultHiddenWindows() {
-      // 1. 「常に表示すべき操作バー・基本枠」かどうかを厳密に判定
-      function isAlwaysVisibleControlBar(el) {
-        if (!el) return true;
-        if (el.tagName === 'HEADER' || el.closest('header')) return true;
-        if (el.id === 'sidebar' || el.closest('#sidebar')) return true;
-        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return true;
-        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return true;
-
-        // 画面下部の操作ツールバー（ボタンやチェックボックスを2個以上含む操作パネル）は絶対に消さない
-        const interactiveCount = el.querySelectorAll('button, input, select').length;
-        if (interactiveCount >= 2) return true;
-        if (el.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors, #chk-show-speedzones')) return true;
-
-        return false;
-      }
-
-      // 2. 「情報表示用のフローティングウィンドウ（テレメトリ・順位表・タイム表等）」だけを初期非表示にする
-      function applySelectiveWindowVisibility() {
-        const isSim = (state.mode === 'sim');
-        const isCourseOnly = document.body.classList.contains('ui-course-only');
-
-        // 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
-        const focusWin = document.getElementById('driver-focus-window');
-        if (focusWin) {
-          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
-        }
-
-        // 操作バー以外の .glass-panel（＝独立した情報HUDウィンドウ）を制御
-        document.querySelectorAll('.glass-panel').forEach(panel => {
-          if (isAlwaysVisibleControlBar(panel)) {
-            // 操作バーは絶対に表示を維持
-            panel.classList.remove('hidden');
-            panel.style.removeProperty('display');
-            return;
-          }
-
-          // 情報ウィンドウは、ユーザーが手動で開いた印(user-opened)がなければ非表示にする
-          if (!panel.classList.contains('user-opened')) {
-            panel.style.display = 'none';
-          } else {
-            panel.classList.remove('hidden');
-            panel.style.display = 'block';
-          }
-        });
-      }
-
-      // 3. 起動直後（リロード時）は情報ウィンドウ用のチェックボックスをOFFに揃える
-      function resetInfoWindowCheckboxesOnBoot() {
-        document.querySelectorAll('input[type="checkbox"]').forEach(chk => {
-          const id = (chk.id || '').toLowerCase();
-          // 走行表示のチェック（理想ライン・減速ポイント・センサー・気流線・範囲・オーラ）は維持し、HUD系だけOFF
-          const keepIds = ['chk-show-racingline', 'chk-show-speedzones', 'chk-show-sensors', 'chk-show-slipstream', 'chk-show-slipzone', 'chk-show-boostaura'];
-          if (!keepIds.includes(id) && (id.includes('hud') || id.includes('tele') || id.includes('board') || id.includes('timing') || id.includes('lap') || id.includes('stat') || id.includes('map'))) {
-            chk.checked = false;
-          }
-        });
-      }
-
-      // 4. 下部操作バーのボタン・チェックボックスを押したとき、該当する情報ウィンドウを開閉する
-      let lastToggleMs = 0;
-      document.addEventListener('click', (e) => {
-        const now = Date.now();
-        if (now - lastToggleMs < 100) return;
-
-        const ctrl = e.target.closest('button, label, input');
-        if (!ctrl || !isAlwaysVisibleControlBar(ctrl)) return;
-
-        const labelText = `${ctrl.id || ''} ${ctrl.textContent || ''}`.toLowerCase();
-        const topicGroups = [
-          ['ランキング', '順位', 'timing', 'leaderboard'],
-          ['テレメトリ', 'telemetry', '計器', '速度', 'hud'],
-          ['ラップ', 'タイム', 'lap', 'time', 'best'],
-          ['マップ', 'map', 'コース図']
-        ];
-
-        for (const keywords of topicGroups) {
-          if (keywords.some(k => labelText.includes(k))) {
-            lastToggleMs = now;
-            setTimeout(() => {
-              document.querySelectorAll('.glass-panel').forEach(panel => {
-                if (isAlwaysVisibleControlBar(panel)) return;
-                const panelSig = `${panel.id || ''} ${panel.textContent || ''}`.toLowerCase();
-                if (keywords.some(k => panelSig.includes(k))) {
-                  const nextOpen = !panel.classList.contains('user-opened');
-                  panel.classList.toggle('user-opened', nextOpen);
-                  panel.classList.toggle('hidden', !nextOpen);
-                  panel.style.display = nextOpen ? 'block' : 'none';
-                }
-              });
-            }, 25);
-            break;
+        const idTxt = `${btn.id || ''} ${btn.textContent || ''}`;
+        if (idTxt.includes('sidebar') || idTxt.includes('設定')) {
+          const sb = document.getElementById('sidebar');
+          if (sb && sb.style.display === 'none') {
+            sb.style.removeProperty('display');
           }
         }
       }, true);
-
-      if (typeof refreshCleanUI === 'function') {
-        const _origRefresh = refreshCleanUI;
-        refreshCleanUI = function() {
-          _origRefresh.apply(this, arguments);
-          applySelectiveWindowVisibility();
-        };
-      }
-
-      resetInfoWindowCheckboxesOnBoot();
-      applySelectiveWindowVisibility();
-      setTimeout(() => { resetInfoWindowCheckboxesOnBoot(); applySelectiveWindowVisibility(); }, 200);
-      setTimeout(applySelectiveWindowVisibility, 650);
     })();
     // =========================================================================
-    // 【操作バー完全維持 ＆ 情報フローティングウィンドウのみ初期非表示化パッチ（v14.49）】 ここまで
+    // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】 ここまで
     // =========================================================================
 
   </script>
