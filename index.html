@@ -11596,55 +11596,158 @@
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
-       // =========================================================================
-    // 【設定パネル復旧 ＆ 起動時「設定パネル・順位表・情報データ」ネイティブ収納パッチ】
+   
     // =========================================================================
-    (function cleanBootPanelsWithNativeButtons() {
-      // 1. 強制的に書き込まれていた inline の display:none を解除し、元のボタン操作を100%復旧
-      const sb = document.getElementById('sidebar');
-      if (sb) sb.style.removeProperty('display');
+    // 【最終クリーン統合版：1秒リード・3秒差ルール・右下ボタン・起動時収納（v14.45）】
+    // =========================================================================
+    (function initFinalConsolidatedSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
 
-      document.querySelectorAll('.glass-panel, div').forEach(el => {
-        if (el.id === 'driver-focus-window' || el.id === 'unified-speedzone-palette') return;
-        if (el.style && el.style.display === 'none') {
-          el.style.removeProperty('display');
+      // -----------------------------------------------------------------------
+      // 1. 判定統合：上位3台が1.0秒以上リード、または1位と最下位が3.0秒以上離れた時にグリップ＆Pゲイン低下
+      // -----------------------------------------------------------------------
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isSyncingLead = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isSyncingLead || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+        isSyncingLead = true;
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n >= 12) {
+          const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+          const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
+
+          const ranked = [...state.cars].filter(Boolean).map(car => {
+            const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+            const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+              ? car.totalProgress
+              : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+            return { car, prog };
+          }).sort((a, b) => b.prog - a.prog);
+
+          const penalizedIds = new Set();
+
+          // 条件A：上位3台（1位〜3位）がすぐ後ろと 1.0秒以上 リード
+          const topCount = Math.min(3, ranked.length - 1);
+          for (let r = 0; r < topCount; r++) {
+            const leader = ranked[r].car;
+            const chaser = ranked[r + 1].car;
+            if (!leader || !chaser) continue;
+            const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
+            const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
+            if ((distPx / refSpd) >= 1.0) penalizedIds.add(leader.id);
+          }
+
+          // 条件B：1位と最下位の差が 3.0秒以上 離れた場合（1位に適用）
+          const firstCar = ranked[0].car;
+          const lastCar = ranked[ranked.length - 1].car;
+          if (firstCar && lastCar && firstCar !== lastCar) {
+            const spreadPx = Math.max(0, (ranked[0].prog - ranked[ranked.length - 1].prog) * trackLen);
+            const lastSpd = Math.max(80, safeNum(lastCar.speed, maxSpd * 0.75));
+            if ((spreadPx / lastSpd) >= 3.0) penalizedIds.add(firstCar.id);
+          }
+
+          // v14.40の2.0秒判定を上書きして一意に決定
+          state.cars.forEach(car => {
+            if (!car) return;
+            const goal = penalizedIds.has(car.id) ? targetRatio : 1.0;
+            const cur = safeNum(car.currentLeadScale, 1.0);
+            car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 3.2);
+          });
         }
-      });
 
-      // 2. 起動直後（1回だけ）、開いている「設定パネル」「順位表」「情報データ」の元のボタンを押して閉じる
+        isSyncingLead = false;
+      };
+
+      // -----------------------------------------------------------------------
+      // 2. スライダー表記の「1秒リード時」更新 ＆ つまみ位置ズレ補正
+      // -----------------------------------------------------------------------
+      function fixLeadSliderAppearance() {
+        const inp = document.getElementById('inp-lead-grip-pgain');
+        const val = document.getElementById('val-lead-grip-pgain');
+        if (!inp) return;
+        inp.style.display = 'block';
+        inp.style.width = '100%';
+        inp.style.margin = '4px 0 0 0';
+        inp.style.padding = '0';
+        inp.style.accentColor = '#fbbf24';
+        if (val) val.textContent = `${Math.round(safeNum(state.leadGripPGainPct, 75))}%`;
+        const lbl = inp.parentElement?.querySelector('span.text-amber-300');
+        if (lbl && lbl.textContent.includes('2秒')) {
+          lbl.innerHTML = `<i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン`;
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 3. 右下「理想ライン」「センサー」ボタン表示維持 ＆ 減速ポイント表示連動
+      // -----------------------------------------------------------------------
+      function restoreBottomRightButtons() {
+        document.querySelectorAll('button, label').forEach(el => {
+          const txt = (el.textContent || '').trim();
+          if (txt === '理想ライン' || txt === 'センサー' || txt.includes('理想ライン') || txt.includes('センサー')) {
+            let curr = el;
+            for (let i = 0; i < 5 && curr && curr !== document.body; i++) {
+              if (curr.id !== 'sidebar' && curr.id !== 'unified-speedzone-palette') {
+                curr.classList.remove('hidden');
+                curr.style.removeProperty('display');
+                curr.style.removeProperty('opacity');
+                curr.style.removeProperty('visibility');
+              }
+              curr = curr.parentElement;
+            }
+          }
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // 4. 起動直後（1回だけ）開いている「設定パネル」「順位表」「情報データ」をネイティブボタンで収納
+      // -----------------------------------------------------------------------
       setTimeout(() => {
-        const allButtons = Array.from(document.querySelectorAll('button'));
+        fixLeadSliderAppearance();
+        restoreBottomRightButtons();
 
-        // A. 設定パネルが開いていれば閉じる
-        const sidebar = document.getElementById('sidebar');
+        const sb = document.getElementById('sidebar');
+        if (sb) sb.style.removeProperty('display');
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
         const btnSetting = allButtons.find(b => (b.textContent || '').trim().includes('設定パネル'));
-        if (sidebar && btnSetting && !sidebar.classList.contains('hidden') && window.getComputedStyle(sidebar).display !== 'none') {
+        if (sb && btnSetting && !sb.classList.contains('hidden') && window.getComputedStyle(sb).display !== 'none') {
           btnSetting.click();
         }
 
-        // B. 「順位表」「情報データ」のウィンドウが開いていれば、対応する元のボタンを押して閉じる
         ['順位表', '情報データ'].forEach(label => {
           const targetBtn = allButtons.find(b => (b.textContent || '').trim() === label);
           if (!targetBtn) return;
 
-          // その見出しを持つウィンドウが現在画面に表示されているか確認
           const isPanelVisible = Array.from(document.querySelectorAll('.glass-panel, div')).some(panel => {
             if (panel === targetBtn || panel.contains(targetBtn)) return false;
-            if (panel.querySelectorAll('button').length >= 3) return false; // 下部操作バー自体は除外
+            if (panel.querySelectorAll('button').length >= 3) return false;
             const style = window.getComputedStyle(panel);
             if (style.display === 'none' || panel.classList.contains('hidden')) return false;
             if (style.position !== 'fixed' && style.position !== 'absolute') return false;
             return (panel.textContent || '').includes(label);
           });
 
-          if (isPanelVisible) {
-            targetBtn.click();
-          }
+          if (isPanelVisible) targetBtn.click();
         });
       }, 350);
+
+      setInterval(fixLeadSliderAppearance, 400);
     })();
     // =========================================================================
-    // 【設定パネル復旧 ＆ 起動時「設定パネル・順位表・情報データ」ネイティブ収納パッチ】 ここまで
+    // 【最終クリーン統合版：1秒リード・3秒差ルール・右下ボタン・起動時収納（v14.45）】 ここまで
     // =========================================================================
 
   </script>
