@@ -10182,6 +10182,138 @@
     // =========================================================================
     // 【バージョン表記の最新固定ロック】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【積極オーバーテイク優先 ＆ ピタづけ待機最小化チューニングパッチ（v14.20）】
+    // =========================================================================
+    (function tuneAggressiveOvertakeBalance() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 1. ヘッダーのバージョン表記を v14.20 に統一更新
+      const syncVer20 = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge && badge.textContent !== 'v14.20') badge.textContent = 'v14.20';
+      };
+      syncVer20();
+      setInterval(syncVer20, 220);
+
+      // 2. 積極的に横へ出てスッパリ抜くための追い越し優先制御
+      let lastTime = performance.now();
+      function stepAggressiveOvertake(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepAggressiveOvertake);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepAggressiveOvertake); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 45 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          let frontTarget = null;
+          let minFwd = Infinity;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 12 && fwd < 140 && Math.abs(lat) < trkWidth * 0.65) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.72 && fwd < minFwd) {
+                minFwd = fwd;
+                frontTarget = { other, oInfo, fwd, lat };
+              }
+            }
+          });
+
+          if (!frontTarget) return;
+
+          const { other, oInfo, fwd, lat } = frontTarget;
+          const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+          const closingSpeed = curSpd - otherSpd;
+
+          // 前方10サンプル以内の超急ヘアピン判定
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          let upcomingCurvMax = 0;
+          for (let k = 1; k <= 10; k++) {
+            const c = safeNum(s[(idx + k) % n]?.absCurv, 0) / maxCurv;
+            if (c > upcomingCurvMax) upcomingCurvMax = c;
+          }
+
+          // 左右の空きスペース幅（車幅11px＋少しの余裕＝13pxあれば通過可能と判定）
+          const spacePos = (halfTrack - 6) - oInfo.signedLat;
+          const spaceNeg = oInfo.signedLat - (-halfTrack + 6);
+          const bestSide = spacePos >= spaceNeg ? 1 : -1;
+          const maxSideSpace = Math.max(spacePos, spaceNeg);
+
+          // 13px以上の隙間があり、かつ超急ヘアピン直前(88%超かつ至近距離)でなければ積極的に「スッパリ抜く」
+          const canPassCleanly = (maxSideSpace >= 13) && !(upcomingCurvMax >= 0.88 && fwd < 36);
+
+          if (canPassCleanly && closingSpeed > 5 && fwd < 120) {
+            // 【スッパリ抜きモード】120px手前から早めに空きスペースへ進路を振り、減速せず一気に抜く
+            const targetSideLat = oInfo.signedLat + bestSide * Math.min(22, maxSideSpace + 4);
+            const clampedLat = Math.max(-(halfTrack - 7), Math.min(halfTrack - 7, targetSideLat));
+            const latDiff = clampedLat - info.signedLat;
+            const sideSteer = Math.max(-0.42, Math.min(0.42, latDiff / Math.max(14, trkWidth * 0.28)));
+            car.angle += sideSteer * dt * 4.2;
+
+            // v14.19のピタづけ減速を打ち消し、抜き切るための加速力を維持
+            const isMain = (car.id === 1 || car.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+            const passTop = maxSpd * spdMult * 1.04;
+            if (!car.isBrakingNow && curSpd < passTop) {
+              const nextSpd = Math.min(passTop, curSpd + baseAccel * 0.35 * dt);
+              const sc = nextSpd / Math.max(1, curSpd);
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = nextSpd;
+              car.throttle = 1.0;
+            }
+          } else if (Math.abs(lat) < 14 && fwd < 38 && closingSpeed > 15) {
+            // 【本当に塞がっている時だけのピタづけ待機】追突回避のみ実行
+            const targetFollowSpd = otherSpd * 1.005;
+            if (curSpd > targetFollowSpd) {
+              const nextSpd = Math.max(targetFollowSpd, curSpd - baseBrake * 1.1 * dt);
+              const sc = nextSpd / Math.max(1, curSpd);
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = nextSpd;
+            }
+          }
+        });
+
+        requestAnimationFrame(stepAggressiveOvertake);
+      }
+      requestAnimationFrame(stepAggressiveOvertake);
+    })();
+    // =========================================================================
+    // 【積極オーバーテイク優先 ＆ ピタづけ待機最小化チューニングパッチ（v14.20）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
