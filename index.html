@@ -10687,6 +10687,211 @@
     // =========================================================================
     // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ピタづけ廃止 ＆ 必ず横並びで抜き去るまでフルスロットル維持パッチ（v14.26）】
+    // =========================================================================
+    (function enforceNoTailgatingFullThrottleOvertake() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      const CLEAR_PASS_MARGIN = ONE_CAR_LEN * 1.45; // 約35px（完全に前に出て抜き切る距離）
+
+      let lastTime = performance.now();
+      function stepFullThrottleSideBySide(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepFullThrottleSideBySide);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepFullThrottleSideBySide); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 40 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const myTop = maxSpd * spdMult;
+
+          // 1. すでに横並び・抜き切り中のターゲットがいるか確認
+          if (car.activePassOpponentId !== undefined && car.activePassOpponentId !== null) {
+            const oppObj = carInfos.find(item => item.car.id === car.activePassOpponentId);
+            if (oppObj) {
+              const other = oppObj.car;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy; // 自分が前に出るとマイナスになる
+
+              // 相手より CLEAR_PASS_MARGIN(35px) 以上前に出るまでは、並走レーンを維持しアクセルを緩めない
+              if (fwd > -CLEAR_PASS_MARGIN && fwd < 120) {
+                const latDiff = safeNum(car.activePassLat, info.signedLat) - info.signedLat;
+                const holdSteer = Math.max(-0.40, Math.min(0.40, latDiff / Math.max(14, trkWidth * 0.28)));
+                car.angle += holdSteer * dt * 4.0;
+
+                // コーナーの急減速中を除き、抜き去るまでフルスロットル＆加速力を維持（ピタづけ減速を打ち消す）
+                if (!car.isBrakingNow) {
+                  car.throttle = 1.0;
+                  const passTop = myTop * 1.05;
+                  if (curSpd < passTop) {
+                    const nextSpd = Math.min(passTop, Math.max(curSpd, other.speed * 1.03) + baseAccel * accMult * 0.50 * dt);
+                    const sc = nextSpd / Math.max(1, curSpd);
+                    if (Number.isFinite(car.vx)) car.vx *= sc;
+                    if (Number.isFinite(car.vy)) car.vy *= sc;
+                    car.speed = nextSpd;
+                  }
+                }
+                return;
+              }
+            }
+            // 完全に抜き切った（fwd <= -35px）または離れたら解除
+            car.activePassOpponentId = null;
+          }
+
+          // 2. 前方 150px 以内に自分より遅い他車（または同速で詰まりそうな他車）がいれば、即座に横並びオーバーテイク開始
+          let target = null;
+          let minFwd = Infinity;
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 10 && fwd < 150 && Math.abs(lat) < trkWidth * 0.70) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+              if (angDiff < 0.75 && curSpd >= otherSpd * 0.98 && fwd < minFwd) {
+                minFwd = fwd;
+                target = { other, oInfo, fwd };
+              }
+            }
+          });
+
+          if (target) {
+            const { other, oInfo } = target;
+            const spacePos = (halfTrack - 6) - oInfo.signedLat;
+            const spaceNeg = oInfo.signedLat - (-halfTrack + 6);
+            const side = spacePos >= spaceNeg ? 1 : -1;
+            const passLat = Math.max(-(halfTrack - 7), Math.min(halfTrack - 7, oInfo.signedLat + side * 21));
+
+            car.activePassOpponentId = other.id;
+            car.activePassLat = passLat;
+          }
+        });
+
+        requestAnimationFrame(stepFullThrottleSideBySide);
+      }
+      requestAnimationFrame(stepFullThrottleSideBySide);
+    })();
+    // =========================================================================
+    // 【ピタづけ廃止 ＆ 必ず横並びで抜き去るまでフルスロットル維持パッチ（v14.26）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【対車両ブレーキ完全オフ ＆ 横飛び出し100%全開オーバーテイクパッチ（v14.27）】
+    // =========================================================================
+    (function disableCarToCarBrakingCompletely() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 「コーナー減速」または「壁・コースアウト回避」のブレーキが必要かだけを判定
+      function isCornerOrWallBrakeNeeded(car) {
+        if (!car) return false;
+        if (car.isOffTrack) return true;
+
+        // 1. 壁への接近（前方センサーが極端に短い）
+        if (Array.isArray(car.sensors) && car.sensors.length >= 5) {
+          const frontWall = Math.min(
+            safeNum(car.sensors[2]?.norm, 1),
+            safeNum(car.sensors[3]?.norm, 1),
+            safeNum(car.sensors[4]?.norm, 1)
+          );
+          if (frontWall < 0.26) return true;
+        }
+
+        // 2. コーナー進入・減速ポイント（ステアリングが大きく切れている、または前方にきついカーブ/赤橙ゾーンがある）
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n >= 12) {
+          const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = ((Math.round(info.index) % n) + n) % n;
+
+          for (let k = 0; k <= 26; k += 2) {
+            const pt = s[(idx + k) % n];
+            if (!pt) continue;
+            // 手動の減速ゾーン(3:橙, 4:赤)
+            if (pt.manualZone === 3 || pt.manualZone === 4) return true;
+            // 曲率が一定以上のコーナー手前
+            const relCurv = safeNum(pt.absCurv, 0) / maxCurv;
+            if (relCurv > 0.36 && car.speed > safeNum(state.carSpec.maxSpeed, 340) * 0.62) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      // 描画直前（すべての旧パッチの追突防止減速が終わった後）に介入し、対車両ブレーキを無効化
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isCleaningBrakes = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isCleaningBrakes || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars)) return;
+
+        isCleaningBrakes = true;
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+
+          // 追い越し中（activePassOpponentIdあり）かつコーナー/壁ブレーキが不要なら、一切の減速を解除して全開維持
+          const isOvertaking = (car.activePassOpponentId !== null && car.activePassOpponentId !== undefined);
+          if (isOvertaking && !isCornerOrWallBrakeNeeded(car)) {
+            car.isBrakingNow = false;
+            car.brake = 0;
+            car.brakeIntensity = 0;
+            car.throttle = 1.0;
+
+            // 旧パッチ(v14.23/v14.24)によって速度が落とされていた場合も、本来の加速・最高速域へ即座に復帰させる
+            const isMain = (car.id === 1 || car.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+            const minPassSpd = maxSpd * spdMult * 0.96;
+            const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+
+            if (curSpd > 40 && curSpd < minPassSpd) {
+              const boostSpd = Math.min(maxSpd * spdMult * 1.05, curSpd + 6.5);
+              const sc = boostSpd / Math.max(1, curSpd);
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = boostSpd;
+            }
+          }
+        });
+
+        isCleaningBrakes = false;
+      };
+    })();
+    // =========================================================================
+    // 【対車両ブレーキ完全オフ ＆ 横飛び出し100%全開オーバーテイクパッチ（v14.27）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
