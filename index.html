@@ -13923,6 +13923,146 @@
     // =========================================================================
     // 【5周ごと順位コールの声質・音量・速度を通常実況と完全統一するパッチ（v14.64）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【プロソディ抑揚エンジン（文節ごとのピッチ＆テンポ動的変化）パッチ（v14.65）】
+    // =========================================================================
+    (function enableDynamicVoiceIntonation() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+      if (!('speechSynthesis' in window)) return;
+
+      if (!state.voiceCfg) state.voiceCfg = {};
+      if (typeof state.voiceCfg.intonationPct !== 'number') {
+        state.voiceCfg.intonationPct = 100; // デフォルト抑揚 100%
+      }
+
+      const synth = window.speechSynthesis;
+      const _prevSpeak = synth.speak.bind(synth);
+
+      // 文を「！」や「、」で自然なアナウンス文節に分割
+      function splitIntoSpeechChunks(text) {
+        const raw = String(text || '').trim();
+        if (!raw) return [];
+        // 「！」や「、」の後ろで区切る（短い助詞だけの断片は前の文節と結合）
+        const tokens = raw.split(/(?<=[！!、。])/).map(s => s.trim()).filter(Boolean);
+        const chunks = [];
+        for (const tk of tokens) {
+          if (chunks.length > 0 && tk.length <= 3) {
+            chunks[chunks.length - 1] += tk;
+          } else {
+            chunks.push(tk);
+          }
+        }
+        return chunks.length > 0 ? chunks : [raw];
+      }
+
+      // 1つの発話を抑揚付きの連続チャンク発話へ変換して再生
+      synth.speak = function(utter) {
+        if (!utter || typeof utter !== 'object' || typeof utter.text !== 'string') {
+          return _prevSpeak(utter);
+        }
+        if (utter.datasetIsChunked) {
+          return _prevSpeak(utter);
+        }
+
+        const fullText = utter.text.trim();
+        const cfg = state.voiceCfg || {};
+        const intoScale = Math.max(0, Math.min(1.5, safeNum(cfg.intonationPct, 100) / 100));
+
+        // 抑揚0%または極端に短い文はそのまま再生
+        const chunks = splitIntoSpeechChunks(fullText);
+        if (intoScale <= 0.05 || chunks.length <= 1) {
+          return _prevSpeak(utter);
+        }
+
+        const basePitch = Math.max(0.5, Math.min(2.0, safeNum(cfg.pitch, 1.12)));
+        const baseRate = Math.max(0.7, Math.min(1.8, safeNum(cfg.rate, 1.25)));
+
+        // イベントの雰囲気（事故系＝緊迫高め、順位報告＝落ち着いたトーン）を判定
+        const isIncident = fullText.includes('スピン') || fullText.includes('コースアウト') || fullText.includes('アクシデント') || fullText.includes('接触');
+        const isStandingReport = fullText.includes('現在順位') || fullText.includes('現在のトップ') || fullText.includes('周消化');
+
+        const eventPitchOffset = isIncident ? (0.10 * intoScale) : (isStandingReport ? (-0.04 * intoScale) : 0);
+
+        chunks.forEach((chunkText, idx) => {
+          const subUtter = new SpeechSynthesisUtterance(chunkText);
+          subUtter.lang = 'ja-JP';
+          subUtter.datasetIsChunked = true;
+
+          const isFirst = (idx === 0);
+          const isLast = (idx === chunks.length - 1);
+          const hasExclaim = chunkText.includes('！') || chunkText.includes('!');
+
+          let pMod = eventPitchOffset;
+          let rMod = 0;
+
+          if (isFirst && hasExclaim) {
+            // 冒頭の煽り（「抜いたーっ！」「うわっと接触！」）：高く速く勢いをつける
+            pMod += 0.14 * intoScale;
+            rMod += 0.08 * intoScale;
+          } else if (isLast && hasExclaim) {
+            // 語尾の決め（「トップ浮上！」「コースアウト！」）：力を込めて少し溜めつつ高く言い切る
+            pMod += 0.11 * intoScale;
+            rMod -= 0.05 * intoScale;
+          } else if (isStandingReport) {
+            // 順位読み上げの中盤：聞き取りやすい一定の抑揚リズム
+            pMod += (idx % 2 === 0 ? 0.04 : -0.02) * intoScale;
+          } else {
+            // 中盤の展開説明：わずかにピッチを上下させて単調さを消す
+            pMod += (idx % 2 === 1 ? 0.05 : -0.02) * intoScale;
+          }
+
+          subUtter.pitch = Math.max(0.5, Math.min(2.0, basePitch + pMod));
+          subUtter.rate = Math.max(0.7, Math.min(1.8, baseRate + rMod));
+
+          // 最後のチャンクが終わった時だけ元の onend コールバックを呼ぶ（v14.58の言い切り検知と連動）
+          if (isLast && typeof utter.onend === 'function') {
+            subUtter.onend = utter.onend;
+          }
+          if (typeof utter.onerror === 'function') {
+            subUtter.onerror = utter.onerror;
+          }
+
+          _prevSpeak(subUtter);
+        });
+      };
+
+      // 「実況」タブに「抑揚の強さ（感情表現）」スライダーを追加
+      function mountIntonationSlider() {
+        const volInp = document.getElementById('inp-vc-volume');
+        if (!volInp || document.getElementById('inp-vc-intonation')) return;
+
+        const volRow = volInp.closest('.pt-1');
+        if (!volRow) return;
+
+        const curPct = Math.round(safeNum(state.voiceCfg.intonationPct, 100));
+        const row = document.createElement('div');
+        row.className = 'pt-1';
+        row.innerHTML = `
+          <div class="flex justify-between mb-0.5 text-[10px]">
+            <span class="text-slate-300">抑揚の強さ（感情表現）</span>
+            <span id="val-vc-intonation" class="font-mono-tech text-rose-300 font-bold">${curPct}%</span>
+          </div>
+          <input id="inp-vc-intonation" type="range" min="0" max="150" step="10" value="${curPct}" style="display:block;width:100%;height:6px;margin:2px 0 0 0;padding:0;accent-color:#f43f5e;" />
+        `;
+        volRow.insertAdjacentElement('afterend', row);
+
+        const inp = document.getElementById('inp-vc-intonation');
+        const val = document.getElementById('val-vc-intonation');
+        inp.oninput = () => {
+          const pct = Math.max(0, Math.min(150, parseInt(inp.value, 10) || 0));
+          state.voiceCfg.intonationPct = pct;
+          val.textContent = `${pct}%`;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+      }
+
+      setTimeout(mountIntonationSlider, 500);
+      document.addEventListener('click', () => setTimeout(mountIntonationSlider, 50));
+    })();
+    // =========================================================================
+    // 【プロソディ抑揚エンジン（文節ごとのピッチ＆テンポ動的変化）パッチ（v14.65）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
