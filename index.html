@@ -13884,6 +13884,45 @@
     // 【実況チェックボックスOFFの100%確実反映（発話出口ブロック）パッチ（v14.63）】 ここまで
     // =========================================================================
 
+    // =========================================================================
+    // 【5周ごと順位コールの声質・音量・速度を通常実況と完全統一するパッチ（v14.64）】
+    // =========================================================================
+    (function unifyMilestoneVoiceAndVolume() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      if (!('speechSynthesis' in window)) return;
+
+      // ブラウザ最下層の SpeechSynthesis.prototype.speak 自体に、常に現在の声質・高さ・速さ・音量を保証する
+      const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object') {
+          const cfg = state.voiceCfg || {};
+          const voices = window.speechSynthesis.getVoices() || [];
+
+          if (cfg.voiceName) {
+            const found = voices.find(v => v.name === cfg.voiceName);
+            if (found) utter.voice = found;
+          }
+          utter.pitch = Math.max(0.5, Math.min(2.0, safeNum(cfg.pitch, 1.12)));
+          utter.rate = Math.max(0.7, Math.min(1.8, safeNum(cfg.rate, 1.25)));
+          utter.volume = Math.max(0, Math.min(1, safeNum(cfg.volume, 0.85)));
+
+          // 5周ごとコール特有の「1位・2位…」などの読み間違いも発話直前に自動補正
+          if (typeof utter.text === 'string') {
+            utter.text = utter.text
+              .replace(/1位/g, 'いちい')
+              .replace(/2位/g, 'にい')
+              .replace(/3位/g, 'さんい')
+              .replace(/4位/g, 'よんい')
+              .replace(/5位/g, 'ごい')
+              .replace(/6位/g, 'ろくい');
+          }
+        }
+        return rawProtoSpeak.call(this, utter);
+      };
+    })();
+    // =========================================================================
+    // 【5周ごと順位コールの声質・音量・速度を通常実況と完全統一するパッチ（v14.64）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
