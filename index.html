@@ -11402,6 +11402,160 @@
     // =========================================================================
     // 【スランプ期ハードペナルティ ＆ 車体シンクロゆっくり順位入れ替えパッチ（v14.37）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実車シンクロ・アナログ連続スライド＆重なりすれ違い集中度バー（v14.38）】
+    // =========================================================================
+    (function initAnalogCarSyncedFocusBar() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 各車の連続的な進行距離（周回数 + コース進行率 0.0〜1.0）を取得
+      function getContinuousProgress(car, samplesLen) {
+        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+        if (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress)) {
+          return car.totalProgress;
+        }
+        const ratio = samplesLen > 0 ? (getNearestTrackInfo(car.x, car.y).index / samplesLen) : 0;
+        return lap + ratio;
+      }
+
+      // 前フレームの滑らかな表示位置（X座標）を保持して、急激な飛びを完全に防ぐ
+      const smoothCardXMap = new Map();
+
+      function updateAnalogSyncedFocusBar() {
+        const win = document.getElementById('driver-focus-window');
+        const hdr = document.getElementById('focus-win-header');
+        const body = document.getElementById('focus-win-body');
+        if (!win || !hdr || !body) {
+          requestAnimationFrame(updateAnalogSyncedFocusBar);
+          return;
+        }
+
+        const shouldShow = (state.mode === 'sim' && !document.body.classList.contains('ui-course-only'));
+        win.style.display = shouldShow ? 'flex' : 'none';
+        if (!shouldShow || !Array.isArray(state.cars) || state.cars.length === 0) {
+          requestAnimationFrame(updateAnalogSyncedFocusBar);
+          return;
+        }
+
+        const cars = state.cars.filter(Boolean);
+        const count = cars.length;
+        const CARD_W = 74;  // 1枚あたりのカード幅(px)
+        const SLOT_GAP = 78; // 基本スロット間隔(px)
+        const totalWidth = count * SLOT_GAP + 6;
+
+        // ウィンドウ枠を固定幅の連続スライダーレーンに整形
+        win.className = 'glass-panel bg-slate-950/90 border border-cyan-500/40 rounded-lg shadow-lg flex items-center select-none overflow-hidden';
+        hdr.className = 'px-2 py-1.5 bg-slate-900/95 border-r border-slate-800 flex items-center cursor-grab active:cursor-grabbing shrink-0';
+        body.className = 'relative h-7 overflow-hidden shrink-0';
+        body.style.width = `${totalWidth}px`;
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+
+        // 1. 全車の連続進行度を取得し、順位ランクとともに相対差を計算
+        const items = cars.map(car => ({
+          car,
+          prog: getContinuousProgress(car, n)
+        }));
+        const sorted = [...items].sort((a, b) => b.prog - a.prog);
+
+        // 2. 各車の「基本スロット位置」に「実際の車間距離の微差（アナログオフセット）」を加算
+        // 2台が接近・並走すると targetX が近づき、重なり合いながらゆっくりすれ違う！
+        const targetPositions = new Map();
+        sorted.forEach((entry, rankIdx) => {
+          let baseX = 4 + rankIdx * SLOT_GAP;
+
+          // 前の車との実際のコース上距離(px)を計算
+          if (rankIdx > 0) {
+            const prevEntry = sorted[rankIdx - 1];
+            const distPx = Math.max(0, (prevEntry.prog - entry.prog) * trackLen);
+            // 車間が 90px 以内に近づくと、カードが前車のカードへ吸い寄せられて重なりながら並走する
+            if (distPx < 90) {
+              const overlapPull = (1.0 - distPx / 90) * (SLOT_GAP * 0.68);
+              baseX -= overlapPull;
+            }
+          }
+          // 後ろの車との距離も反映して、並走中の中間位置を滑らかに補間
+          if (rankIdx < sorted.length - 1) {
+            const nextEntry = sorted[rankIdx + 1];
+            const distBehindPx = Math.max(0, (entry.prog - nextEntry.prog) * trackLen);
+            if (distBehindPx < 90) {
+              const pushRight = (1.0 - distBehindPx / 90) * (SLOT_GAP * 0.34);
+              baseX += pushRight;
+            }
+          }
+
+          const clampedX = Math.max(2, Math.min(totalWidth - CARD_W - 2, baseX));
+          targetPositions.set(entry.car.id, { x: clampedX, rank: rankIdx + 1, prog: entry.prog });
+        });
+
+        // 3. 不要な古いDOMを掃除し、各車カードを絶対配置(transform: translateX)で毎フレーム滑らかに描画
+        const activeIds = new Set(cars.map(c => String(c.id)));
+        Array.from(body.children).forEach(el => {
+          if (!activeIds.has(el.dataset.analogCarId)) el.remove();
+        });
+
+        items.forEach(({ car }) => {
+          const idStr = String(car.id);
+          const info = targetPositions.get(car.id);
+          if (!info) return;
+
+          let card = body.querySelector(`[data-analog-car-id="${idStr}"]`);
+          if (!card) {
+            card = document.createElement('div');
+            card.dataset.analogCarId = idStr;
+            card.style.position = 'absolute';
+            card.style.top = '3px';
+            card.style.left = '0px';
+            card.style.width = `${CARD_W}px`;
+            card.className = 'h-[22px] px-1.5 rounded bg-slate-900/85 backdrop-blur-xs border border-slate-700/90 flex items-center justify-between text-[10px] font-mono-tech shadow-md';
+            body.appendChild(card);
+          }
+
+          // 現在座標から目標座標へダンピング補間（車体の動きとシンクロしつつパタパタしない滑らかさ）
+          const prevX = smoothCardXMap.has(car.id) ? smoothCardXMap.get(car.id) : info.x;
+          const nextX = prevX + (info.x - prevX) * 0.14;
+          smoothCardXMap.set(car.id, nextX);
+
+          // 前にいる車（progが高い車）ほど手前（z-index高）に表示して重なりすれ違いを立体的に表現
+          const zOrder = 10 + (count - info.rank);
+          const isOverlapping = Array.from(targetPositions.values()).some(
+            other => other !== info && Math.abs(other.x - info.x) < CARD_W * 0.85
+          );
+
+          card.style.transform = `translate3d(${nextX.toFixed(1)}px, 0, 0)`;
+          card.style.zIndex = String(zOrder);
+          card.style.opacity = isOverlapping ? '0.90' : '1.0';
+          card.style.borderColor = isOverlapping ? 'rgba(34, 211, 238, 0.75)' : 'rgba(51, 65, 85, 0.9)';
+
+          const f = Math.round(safeNum(car.driverFocus, 70));
+          const isZone = f >= 90;
+          const txtColor = isZone ? '#22d3ee' : (f >= 70 ? '#10b981' : (f >= 50 ? '#f59e0b' : '#f43f5e'));
+          const zoneTag = isZone
+            ? `<span class="px-0.5 rounded bg-cyan-500/25 text-[7px] font-bold text-cyan-300">Z</span>`
+            : '';
+
+          card.innerHTML = `
+            <div class="flex items-center gap-1 truncate">
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${car.color}"></span>
+              <span class="text-slate-200 font-bold">#${car.id}</span>
+            </div>
+            <div class="flex items-center gap-0.5 shrink-0">
+              <span class="font-bold" style="color:${txtColor}">${f}%</span>
+              ${zoneTag}
+            </div>
+          `;
+        });
+
+        requestAnimationFrame(updateAnalogSyncedFocusBar);
+      }
+
+      requestAnimationFrame(updateAnalogSyncedFocusBar);
+    })();
+    // =========================================================================
+    // 【実車シンクロ・アナログ連続スライド＆重なりすれ違い集中度バー（v14.38）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
