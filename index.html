@@ -11556,162 +11556,7 @@
     // =========================================================================
     // 【実車シンクロ・アナログ連続スライド＆重なりすれ違い集中度バー（v14.38）】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【上位3台・2秒以上リード時のグリップ＆Pゲイン維持率（1〜100%）調整パッチ（v14.40）】
-    // =========================================================================
-    (function initTop3LeadGripAndPGainScaler() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 2秒以上リード時の「タイヤグリップ ＆ Pゲイン」維持率（1%〜100%、デフォルト75%）
-      state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
-
-      function getContinuousProg(car, n) {
-        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-        if (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress)) return car.totalProgress;
-        const ratio = n > 0 ? (getNearestTrackInfo(car.x, car.y).index / n) : 0;
-        return lap + ratio;
-      }
-
-      // 1. 毎フレーム、上位3台が2.0秒以上リードしているか判定し、自然な性能係数(leadPerfMult)を更新
-      let lastTime = performance.now();
-      function stepLeadGripPGainControl(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-        lastTime = now;
-
-        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepLeadGripPGainControl);
-          return;
-        }
-
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-        if (n < 12 || state.cars.length < 2) {
-          requestAnimationFrame(stepLeadGripPGainControl);
-          return;
-        }
-
-        const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
-        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-        const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
-
-        // 進行度順にソート
-        const ranked = [...state.cars].filter(Boolean).map(car => ({
-          car,
-          prog: getContinuousProg(car, n)
-        })).sort((a, b) => b.prog - a.prog);
-
-        const activeLeadSet = new Set();
-        const topCount = Math.min(3, ranked.length - 1);
-
-        for (let r = 0; r < topCount; r++) {
-          const leader = ranked[r].car;
-          const chaser = ranked[r + 1].car;
-          if (!leader || !chaser) continue;
-
-          const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
-          const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
-          const gapSeconds = distPx / refSpd;
-
-          if (gapSeconds >= 2.0) {
-            activeLeadSet.add(leader.id);
-          }
-        }
-
-        // 各車の現在のグリップ＆Pゲイン維持率を滑らかに遷移させる（急変・ガクつき防止）
-        state.cars.forEach(car => {
-          if (!car) return;
-          if (typeof car.currentLeadScale !== 'number') car.currentLeadScale = 1.0;
-
-          const goalScale = activeLeadSet.has(car.id) ? targetRatio : 1.0;
-          car.currentLeadScale += (goalScale - car.currentLeadScale) * Math.min(1.0, dt * 2.5);
-
-          // 維持率が100%未満になっている間、タイヤの横グリップ減衰とPゲイン（追従操舵）の低下を自然に反映
-          const drop = 1.0 - car.currentLeadScale;
-          if (drop > 0.005 && safeNum(state.launchHoldTimer, 0) <= 0.5) {
-            const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
-            if (curSpd > 45 && Number.isFinite(car.vx) && Number.isFinite(car.vy)) {
-              // グリップ低下分：車体の向きと進行ベクトルの追従（横グリップ）を緩め、自然なアンダーステアを生む
-              const cosA = Math.cos(car.angle), sinA = Math.sin(car.angle);
-              const fwdVel = car.vx * cosA + car.vy * sinA;
-              const latVel = car.vx * (-sinA) + car.vy * cosA;
-              const gripKeep = Math.max(0.15, car.currentLeadScale);
-              const nextLatVel = latVel * (1.0 - drop * 0.35 * dt) + (latVel * (1.0 - gripKeep) * 0.18 * dt);
-
-              car.vx = cosA * fwdVel - sinA * nextLatVel;
-              car.vy = sinA * fwdVel + cosA * nextLatVel;
-
-              // Pゲイン低下分：ステアリングの戻りとライン修正力を割合に応じてマイルドに落とす
-              if (typeof car.steer === 'number') {
-                car.steer *= Math.max(0.25, 1.0 - drop * 0.45);
-              }
-            }
-          }
-        });
-
-        requestAnimationFrame(stepLeadGripPGainControl);
-      }
-      requestAnimationFrame(stepLeadGripPGainControl);
-
-      // 2. 右サイドバー「AI・ライン」タブの調整ゲージを「グリップ＆Pゲイン維持率（1%〜100%）」へ入れ替え
-      function mountLeadGripPGainSlider() {
-        const tabAi = document.getElementById('tab-ai');
-        if (!tabAi) return;
-
-        // 旧ゲージ(v14.39)が残っていれば削除
-        const oldInp = document.getElementById('inp-breakaway-risk');
-        if (oldInp && oldInp.closest('.rounded-xl')) {
-          oldInp.closest('.rounded-xl').remove();
-        }
-
-        if (document.getElementById('inp-lead-grip-pgain')) return;
-
-        const box = document.createElement('div');
-        box.className = 'bg-slate-950/75 border border-amber-500/40 rounded-xl p-2.5 space-y-1 mt-2';
-        box.innerHTML = `
-          <div class="flex justify-between text-xs">
-            <span class="text-amber-300 font-semibold"><i class="fa-solid fa-sliders mr-1"></i>上位3台・2秒リード時 グリップ＆Pゲイン</span>
-            <span id="val-lead-grip-pgain" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.leadGripPGainPct)}%</span>
-          </div>
-          <input id="inp-lead-grip-pgain" type="range" min="1" max="100" step="1" value="${state.leadGripPGainPct}" class="w-full" />
-        `;
-        tabAi.appendChild(box);
-
-        const inp = document.getElementById('inp-lead-grip-pgain');
-        const val = document.getElementById('val-lead-grip-pgain');
-        inp.oninput = () => {
-          state.leadGripPGainPct = Math.max(1, Math.min(100, parseInt(inp.value, 10) || 75));
-          val.textContent = `${state.leadGripPGainPct}%`;
-          if (typeof saveLabData === 'function') saveLabData();
-        };
-      }
-
-      setTimeout(mountLeadGripPGainSlider, 500);
-      document.addEventListener('click', () => setTimeout(mountLeadGripPGainSlider, 45));
-
-      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
-        const _origCreate = createSavePayload;
-        createSavePayload = function() {
-          const p = _origCreate();
-          p.leadGripPGainPct = state.leadGripPGainPct;
-          return p;
-        };
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          if (data && typeof data.leadGripPGainPct === 'number') {
-            state.leadGripPGainPct = Math.max(1, Math.min(100, data.leadGripPGainPct));
-          }
-          mountLeadGripPGainSlider();
-          const inp = document.getElementById('inp-lead-grip-pgain');
-          const val = document.getElementById('val-lead-grip-pgain');
-          if (inp) inp.value = String(state.leadGripPGainPct);
-          if (val) val.textContent = `${Math.round(state.leadGripPGainPct)}%`;
-        };
-      }
-    })();
-    // =========================================================================
-    // 【上位3台・2秒以上リード時のグリップ＆Pゲイン維持率（1〜100%）調整パッチ（v14.40）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】
     // =========================================================================
@@ -11751,50 +11596,97 @@
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【競合ゼロ統合版：ウィンドウ表示制御 ＆ 1秒リード制御一本化（v14.44）】
     // =========================================================================
-    // 【リード判定1.0秒化 ＆ スライダーつまみ位置・%数値一致修正パッチ（v14.42）】
-    // =========================================================================
-    (function updateLeadThresholdTo1SecAndFixSliderAlign() {
+    (function initZeroConflictWindowAndLeadSystem() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
 
-      // 1. スライダーの見た目（つまみ位置）と 1%〜100% の位置がズレないようCSSを統一補正
-      const sliderFixStyle = document.createElement('style');
-      sliderFixStyle.textContent = `
-        #inp-lead-grip-pgain {
-          display: block;
-          width: 100% !important;
-          margin: 4px 0 0 0 !important;
-          padding: 0 !important;
-          box-sizing: border-box !important;
-          accent-color: #fbbf24;
-        }
-      `;
-      document.head.appendChild(sliderFixStyle);
+      // -----------------------------------------------------------------------
+      // 1. ウィンドウ表示の競合完全防止（本体UI更新関数 refreshCleanUI 自体をフック）
+      // -----------------------------------------------------------------------
+      let allowTimingPanel = false;
+      let allowTelemetryPanel = false;
 
-      // 2. ラベル表記を「1秒リード時」へ更新し、スライダー属性(min=1, max=100)を確実に同期
-      function syncSliderLabelAndBounds() {
-        const inp = document.getElementById('inp-lead-grip-pgain');
-        const val = document.getElementById('val-lead-grip-pgain');
-        if (!inp) return;
+      // ユーザーがランキング等のボタンやチェックボックスを直接操作した時だけ許可
+      document.addEventListener('click', (e) => {
+        const el = e.target.closest('button, label, input');
+        if (!el) return;
+        const tag = `${el.id || ''} ${el.textContent || ''}`;
+        if (tag.includes('ランキング') || tag.includes('leaderboard') || tag.includes('timing')) {
+          allowTimingPanel = !allowTimingPanel;
+        }
+        if (tag.includes('テレメトリ') || tag.includes('telemetry')) {
+          allowTelemetryPanel = !allowTelemetryPanel;
+        }
+      }, true);
 
-        if (inp.min !== '1' || inp.max !== '100') {
-          inp.min = '1';
-          inp.max = '100';
-          inp.step = '1';
-          inp.value = String(Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75))));
+      function syncCleanWindowStates() {
+        const isSim = (state.mode === 'sim');
+        const isCourseOnly = document.body.classList.contains('ui-course-only');
+
+        // A. 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
+        const focusWin = document.getElementById('driver-focus-window');
+        if (focusWin) {
+          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
         }
-        if (val) {
-          val.textContent = `${Math.round(safeNum(state.leadGripPGainPct, 75))}%`;
+
+        // B. ランキング（LIVE TIMING）パネル：初期＆走行デフォルトは非表示（手動で開いた時のみ表示）
+        if (!allowTimingPanel) {
+          if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
+          const chkLb = document.getElementById('chk-show-leaderboard');
+          if (chkLb) chkLb.checked = false;
+
+          // 左下などの順位表パネルを確実に非表示維持
+          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(p => {
+            p.classList.add('hidden');
+            p.style.display = 'none';
+          });
+          // LIVE TIMING という見出しを持つフローティング枠も対象
+          document.querySelectorAll('.glass-panel').forEach(panel => {
+            if (panel.id === 'driver-focus-window' || panel.id === 'unified-speedzone-palette') return;
+            const txt = panel.textContent || '';
+            if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
+              panel.style.display = 'none';
+            }
+          });
         }
-        const labelSpan = inp.parentElement?.querySelector('span.text-amber-300');
-        if (labelSpan && labelSpan.textContent.includes('2秒')) {
-          labelSpan.innerHTML = `<i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン`;
+
+        // C. テレメトリHUD：手動で開くまで非表示
+        if (!allowTelemetryPanel) {
+          document.querySelectorAll('#telemetry-panel, #hud-telemetry').forEach(p => {
+            p.classList.add('hidden');
+            p.style.display = 'none';
+          });
         }
       }
 
-      // 3. 1.0秒〜2.0秒未満のリード区間でも確実に currentLeadScale を目標維持率へ移行させる
+      // 本体のUI更新関数 refreshCleanUI と applySaveData の直後に必ずフックして上書きを防ぐ
+      if (typeof refreshCleanUI === 'function') {
+        const _origRefresh = refreshCleanUI;
+        refreshCleanUI = function() {
+          _origRefresh.apply(this, arguments);
+          syncCleanWindowStates();
+        };
+      }
+      if (typeof applySaveData === 'function') {
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.leadGripPGainPct === 'number') {
+            state.leadGripPGainPct = Math.max(1, Math.min(100, data.leadGripPGainPct));
+          }
+          mountOneSecLeadSlider();
+          syncCleanWindowStates();
+        };
+      }
+
+      // -----------------------------------------------------------------------
+      // 2. 上位3台・1.0秒リード時「グリップ＆Pゲイン維持率」単一ループ制御
+      // -----------------------------------------------------------------------
       let lastTime = performance.now();
-      function stepOneSecondLeadCheck(now) {
+      function stepSingleOneSecLeadLoop(now) {
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
@@ -11814,156 +11706,61 @@
               return { car, prog };
             }).sort((a, b) => b.prog - a.prog);
 
+            const activeLeaders = new Set();
             const topCount = Math.min(3, ranked.length - 1);
             for (let r = 0; r < topCount; r++) {
               const leader = ranked[r].car;
               const chaser = ranked[r + 1].car;
               if (!leader || !chaser) continue;
-
               const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
               const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
-              const gapSeconds = distPx / refSpd;
-
-              // 1.0秒〜2.0秒の区間でも目標維持率(targetRatio)へ滑らかに引き下げる
-              if (gapSeconds >= 1.0 && gapSeconds < 2.0) {
-                const cur = safeNum(leader.currentLeadScale, 1.0);
-                leader.currentLeadScale = cur + (targetRatio - cur) * Math.min(1.0, dt * 3.2);
-              }
+              if ((distPx / refSpd) >= 1.0) activeLeaders.add(leader.id);
             }
+
+            state.cars.forEach(car => {
+              if (!car) return;
+              const goal = activeLeaders.has(car.id) ? targetRatio : 1.0;
+              const cur = safeNum(car.currentLeadScale, 1.0);
+              car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 3.0);
+            });
           }
         }
-        requestAnimationFrame(stepOneSecondLeadCheck);
+        requestAnimationFrame(stepSingleOneSecLeadLoop);
       }
-      requestAnimationFrame(stepOneSecondLeadCheck);
+      requestAnimationFrame(stepSingleOneSecLeadLoop);
 
-      setInterval(syncSliderLabelAndBounds, 250);
-    })();
-    // =========================================================================
-    // 【リード判定1.0秒化 ＆ スライダーつまみ位置・%数値一致修正パッチ（v14.42）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【統合安定版：初期全ウィンドウ非表示・走行時集中度のみ・1秒リード制御一本化（v14.43）】
-    // =========================================================================
-    (function applyCleanWindowsAndUnifiedOneSecLead() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      // 3. スライダーUI（つまみ位置ズレ補正済み・1%〜100%）
+      function mountOneSecLeadSlider() {
+        const tabAi = document.getElementById('tab-ai');
+        if (!tabAi || document.getElementById('inp-lead-grip-pgain')) return;
 
-      // -----------------------------------------------------------------------
-      // 1. リロード時「全ウィンドウ非表示」＆ 走行時「集中度のみ表示」
-      // -----------------------------------------------------------------------
-      let manualOpenedPanels = new Set();
+        const box = document.createElement('div');
+        box.className = 'bg-slate-950/75 border border-amber-500/40 rounded-xl p-2.5 space-y-1 mt-2';
+        box.innerHTML = `
+          <div class="flex justify-between text-xs">
+            <span class="text-amber-300 font-semibold"><i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン</span>
+            <span id="val-lead-grip-pgain" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.leadGripPGainPct)}%</span>
+          </div>
+          <input id="inp-lead-grip-pgain" type="range" min="1" max="100" step="1" value="${state.leadGripPGainPct}" style="display:block;width:100%;margin:4px 0 0 0;padding:0;accent-color:#fbbf24;" />
+        `;
+        tabAi.appendChild(box);
 
-      document.addEventListener('click', (e) => {
-        const target = e.target.closest('button, label, input');
-        if (!target) return;
-        const idAndText = `${target.id || ''} ${target.textContent || ''}`;
-        if (idAndText.includes('ランキング') || idAndText.includes('leaderboard') || idAndText.includes('timing')) {
-          manualOpenedPanels.add('timing');
-        }
-      }, true);
-
-      function enforceStrictWindowVisibility() {
-        const isSim = (state.mode === 'sim');
-        const isCourseOnly = document.body.classList.contains('ui-course-only');
-
-        // 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
-        const focusWin = document.getElementById('driver-focus-window');
-        if (focusWin) {
-          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
-        }
-
-        // 減速ポイントパレット：編集モードで手動ONにした時以外は非表示
-        const zonePal = document.getElementById('unified-speedzone-palette');
-        if (zonePal && !(state.mode === 'design' && state.editSpeedZoneMode)) {
-          zonePal.classList.add('hidden');
-          zonePal.style.display = 'none';
-        }
-
-        // ランキング（LIVE TIMING）等：手動で開くまでデフォルト非表示
-        if (!manualOpenedPanels.has('timing')) {
-          if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
-          const chkLb = document.getElementById('chk-show-leaderboard');
-          if (chkLb) chkLb.checked = false;
-
-          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(el => {
-            el.classList.add('hidden');
-            el.style.display = 'none';
-          });
-        }
-      }
-
-      if (typeof setMode === 'function') {
-        const _origSetMode = setMode;
-        setMode = function(newMode) {
-          _origSetMode.apply(this, arguments);
-          enforceStrictWindowVisibility();
+        const inp = document.getElementById('inp-lead-grip-pgain');
+        const val = document.getElementById('val-lead-grip-pgain');
+        inp.oninput = () => {
+          state.leadGripPGainPct = Math.max(1, Math.min(100, parseInt(inp.value, 10) || 75));
+          val.textContent = `${state.leadGripPGainPct}%`;
+          if (typeof saveLabData === 'function') saveLabData();
         };
       }
 
-      enforceStrictWindowVisibility();
-      setTimeout(enforceStrictWindowVisibility, 150);
-      setTimeout(enforceStrictWindowVisibility, 500);
-      setTimeout(enforceStrictWindowVisibility, 1000);
-
-      // -----------------------------------------------------------------------
-      // 2. 「上位3台・1.0秒リード時 グリップ＆Pゲイン維持率」の一本化制御（v14.40との拮抗解消）
-      // -----------------------------------------------------------------------
-      let lastTick = performance.now();
-      const _prevRestore = ctx.restore.bind(ctx);
-      let isSyncingLeadScale = false;
-
-      ctx.restore = function() {
-        _prevRestore();
-        if (isSyncingLeadScale || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
-        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
-
-        const now = performance.now();
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
-        if (dt < 0.008) return;
-        lastTick = now;
-        isSyncingLeadScale = true;
-
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-        if (n >= 12) {
-          const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
-          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
-          const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
-
-          const ranked = [...state.cars].filter(Boolean).map(car => {
-            const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-            const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
-              ? car.totalProgress
-              : lap + (getNearestTrackInfo(car.x, car.y).index / n);
-            return { car, prog };
-          }).sort((a, b) => b.prog - a.prog);
-
-          const leadOver1SecIds = new Set();
-          const topCount = Math.min(3, ranked.length - 1);
-          for (let r = 0; r < topCount; r++) {
-            const leader = ranked[r].car;
-            const chaser = ranked[r + 1].car;
-            if (!leader || !chaser) continue;
-
-            const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
-            const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
-            if ((distPx / refSpd) >= 1.0) {
-              leadOver1SecIds.add(leader.id);
-            }
-          }
-
-          state.cars.forEach(car => {
-            if (!car) return;
-            const goal = leadOver1SecIds.has(car.id) ? targetRatio : 1.0;
-            const cur = safeNum(car.currentLeadScale, 1.0);
-            car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 3.0);
-          });
-        }
-
-        isSyncingLeadScale = false;
-      };
+      syncCleanWindowStates();
+      setTimeout(() => { mountOneSecLeadSlider(); syncCleanWindowStates(); }, 250);
+      setTimeout(syncCleanWindowStates, 800);
+      document.addEventListener('click', () => setTimeout(mountOneSecLeadSlider, 45));
     })();
     // =========================================================================
-    // 【統合安定版：初期全ウィンドウ非表示・走行時集中度のみ・1秒リード制御一本化（v14.43）】 ここまで
+    // 【競合ゼロ統合版：ウィンドウ表示制御 ＆ 1秒リード制御一本化（v14.44）】 ここまで
     // =========================================================================
 
   </script>
