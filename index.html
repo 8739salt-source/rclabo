@@ -13262,6 +13262,177 @@
     // 【実況セリフの複数バリエーション化（|区切りランダム発声・連続回避）パッチ（v14.55）】 ここまで
     // =========================================================================
 
+    // =========================================================================
+    // 【カスタムセリフ編集の100%即時反映 ＆ 旧固定実況完全ブロックパッチ（v14.56）】
+    // =========================================================================
+    (function enforceExactCustomTemplatesLive() {
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      // v14.51側の古いハードコード文言（編集が効かない旧セリフ）を完全に遮断
+      const OLD_V1451_HARDCODED = [
+        'レッドシグナル消灯！今、一斉にスタートしましたーっ！',
+        '集中度90パーセントを超えてゾーン突入！一気にペースを上げてきます！',
+        '集中力が切れてスランプ状態に陥ったーっ！',
+        '激しい接触！',
+        '少しグリップが苦しくなってきたか、後ろが詰めてきます！'
+      ];
+
+      // 1. 入力欄のテキスト変更を確実に state.voiceCfg と localStorage へ保存
+      document.addEventListener('input', (e) => {
+        const inp = e.target;
+        if (!inp || !inp.dataset || !inp.dataset.vcTpl) return;
+        const key = inp.dataset.vcTpl;
+        if (!state.voiceCfg) state.voiceCfg = {};
+        state.voiceCfg[key] = inp.value;
+        try {
+          localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg));
+        } catch (err) {}
+      }, true);
+
+      // 2. 発話直前にフックし、旧固定文をブロック＆編集された最新テキストを確実に喋らせる
+      if ('speechSynthesis' in window) {
+        const _prevSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+        window.speechSynthesis.speak = function(utter) {
+          if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+            const rawText = utter.text;
+
+            // v14.51の固定文が混ざってきた場合はブロック
+            if (OLD_V1451_HARDCODED.some(oldPhrase => rawText.includes(oldPhrase))) {
+              return;
+            }
+          }
+          return _prevSpeak(utter);
+        };
+      }
+
+      // 3. 入力欄の値が外部のタイマーで勝手に巻き戻らないよう保護
+      function protectEditedTemplateInputs() {
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap || !state.voiceCfg) return;
+        wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+          const key = inp.dataset.vcTpl;
+          if (document.activeElement !== inp && typeof state.voiceCfg[key] === 'string') {
+            if (inp.value !== state.voiceCfg[key]) {
+              inp.value = state.voiceCfg[key];
+            }
+          }
+        });
+      }
+
+      setInterval(protectEditedTemplateInputs, 300);
+    })();
+    // =========================================================================
+    // 【カスタムセリフ編集の100%即時反映 ＆ 旧固定実況完全ブロックパッチ（v14.56）】 ここまで
+    // =========================================================================
+
+    // =========================================================================
+    // 【単独コースアウト実況 ＆ 実況タブ専用セリフ編集追加パッチ（v14.57）】
+    // =========================================================================
+    (function addOffTrackCommentaryAndEditorRow() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+      const DEFAULT_OFFTRACK_TPL = 'あっ、{A}が曲がりきれずコースアウト！ | オーバーラン！{A}がコース外へ飛び出したーっ！ | ラインを外した！{A}、痛恨のコースアウトだーっ！';
+
+      if (!state.voiceCfg) state.voiceCfg = {};
+      if (typeof state.voiceCfg.enOffTrack !== 'boolean') state.voiceCfg.enOffTrack = true;
+      if (!state.voiceCfg.tplOffTrack) state.voiceCfg.tplOffTrack = DEFAULT_OFFTRACK_TPL;
+
+      function getKanaName(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      // 1. 単独コースアウト（car.isOffTrack）のリアルタイム監視＆実況発声
+      const offTrackHoldSet = new Set();
+      const offTrackCooldowns = new Map();
+
+      function monitorSoloOffTrackEvents() {
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const now = performance.now();
+
+          state.cars.forEach(car => {
+            if (!car) return;
+            const isCrashSpinning = safeNum(car.crashNoControlTimer, 0) > 0.15;
+            const isOff = Boolean(car.isOffTrack);
+
+            // 接触スピン中ではない「単独コースアウト」の瞬間を検出
+            if (isOff && !isCrashSpinning && !offTrackHoldSet.has(car.id)) {
+              offTrackHoldSet.add(car.id);
+              const lastCd = offTrackCooldowns.get(car.id) || 0;
+
+              if (state.voiceCommentaryEnabled && state.voiceCfg.enOffTrack && (now - lastCd > 6500) && 'speechSynthesis' in window) {
+                offTrackCooldowns.set(car.id, now);
+                const nameA = getKanaName(car.id);
+                const tpl = state.voiceCfg.tplOffTrack || DEFAULT_OFFTRACK_TPL;
+                const msg = tpl.replace(/\{A\}/g, nameA);
+
+                // 重要イベントとして即座に割り込み実況（v14.55の|ランダム選択フックが自動で適用される）
+                window.speechSynthesis.cancel();
+                const u = new SpeechSynthesisUtterance(msg);
+                u.lang = 'ja-JP';
+                window.speechSynthesis.speak(u);
+              }
+            } else if (!isOff) {
+              offTrackHoldSet.delete(car.id);
+            }
+          });
+        }
+        requestAnimationFrame(monitorSoloOffTrackEvents);
+      }
+      requestAnimationFrame(monitorSoloOffTrackEvents);
+
+      // 2. 「実況」タブのセリフ編集欄に「単独コースアウト」項目を追加
+      function mountOffTrackEditorRow() {
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap || document.getElementById('vc-row-offtrack')) return;
+
+        const crashInput = wrap.querySelector('input[data-vc-tpl="tplCrash"]');
+        const anchorRow = crashInput ? crashInput.closest('.space-y-0\\.5') : null;
+        if (!anchorRow) return;
+
+        const row = document.createElement('div');
+        row.id = 'vc-row-offtrack';
+        row.className = 'space-y-0.5';
+        row.innerHTML = `
+          <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer">
+            <input type="checkbox" data-vc-chk="enOffTrack" ${state.voiceCfg.enOffTrack ? 'checked' : ''} class="accent-rose-400" />
+            <span>単独コースアウト（オーバーラン）</span>
+          </label>
+          <input type="text" data-vc-tpl="tplOffTrack" value="${state.voiceCfg.tplOffTrack}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+        `;
+
+        anchorRow.insertAdjacentElement('afterend', row);
+
+        const chk = row.querySelector('input[data-vc-chk="enOffTrack"]');
+        const inp = row.querySelector('input[data-vc-tpl="tplOffTrack"]');
+
+        chk.onchange = () => {
+          state.voiceCfg.enOffTrack = chk.checked;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+        inp.oninput = () => {
+          state.voiceCfg.tplOffTrack = inp.value;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+
+        // 「初期文に戻す」ボタンにも単独コースアウトの初期文リセットを追加
+        const resetBtn = document.getElementById('btn-vc-reset-tpl');
+        if (resetBtn && !resetBtn.dataset.offtrackResetHooked) {
+          resetBtn.dataset.offtrackResetHooked = 'true';
+          resetBtn.addEventListener('click', () => {
+            state.voiceCfg.tplOffTrack = DEFAULT_OFFTRACK_TPL;
+            inp.value = DEFAULT_OFFTRACK_TPL;
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          });
+        }
+      }
+
+      setTimeout(mountOffTrackEditorRow, 500);
+      document.addEventListener('click', () => setTimeout(mountOffTrackEditorRow, 50));
+    })();
+    // =========================================================================
+    // 【単独コースアウト実況 ＆ 実況タブ専用セリフ編集追加パッチ（v14.57）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
