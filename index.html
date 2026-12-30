@@ -10297,6 +10297,90 @@
     // =========================================================================
     // 【積極オーバーテイク優先 ＆ ピタづけ待機最小化チューニングパッチ（v14.20）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム範囲表示（四角形・長方形ゾーン化）パッチ（v14.21）】
+    // =========================================================================
+    (function makeSlipZoneRectangle() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 1. ヘッダーのバージョン表記を v14.21 に設定
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v14.21';
+
+      // 2. 元の台形（逆三角）スリップゾーン描画をスキップし、四角形（長方形）を描画する
+      const _origFill = ctx.fill.bind(ctx);
+      ctx.fill = function() {
+        if (state.showSlipZone && state.mode === 'sim') {
+          const fStyle = String(ctx.fillStyle || '').toLowerCase();
+          // 元の台形ゾーン特有の塗り色（rgba(56, 189, 248, 0.12) または 0.14）をスキップ
+          if (fStyle.includes('56, 189, 248') && (fStyle.includes('0.12') || fStyle.includes('0.14'))) {
+            return;
+          }
+        }
+        return _origFill();
+      };
+
+      const _origStroke = ctx.stroke.bind(ctx);
+      ctx.stroke = function() {
+        if (state.showSlipZone && state.mode === 'sim') {
+          const sStyle = String(ctx.strokeStyle || '').toLowerCase();
+          const dash = ctx.getLineDash();
+          // 元の台形ゾーン特有の枠線（0.35 / 0.38 ＋ 破線[4, 4]）をスキップ
+          if (sStyle.includes('56, 189, 248') && (sStyle.includes('0.35') || sStyle.includes('0.38')) &&
+              Array.isArray(dash) && dash.length === 2 && dash[0] === 4 && dash[1] === 4) {
+            return;
+          }
+        }
+        return _origStroke();
+      };
+
+      // 3. 車体後方に「長方形（四角）」のスリップストリーム有効エリアを描画（1フレーム1回）
+      let drawnRectZone = false;
+      const _origClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        _origClearRect.apply(this, arguments);
+        drawnRectZone = false;
+      };
+
+      const _prevRestore = ctx.restore.bind(ctx);
+      ctx.restore = function() {
+        _prevRestore();
+        if (drawnRectZone || !state.showSlipZone || state.mode !== 'sim') return;
+        if (!Array.isArray(state.cars) || state.cars.length === 0) return;
+
+        if (ctx.getTransform().a <= (window.devicePixelRatio || 2)) {
+          drawnRectZone = true;
+          const zLen = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+          const zHalfW = Math.max(10, safeNum(state.slipHalfWidth, 38));
+          const rectW = Math.max(8, zLen - 10);
+          const rectH = zHalfW * 2;
+
+          ctx.save();
+          state.cars.forEach(car => {
+            if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+            ctx.save();
+            ctx.translate(car.x, car.y);
+            ctx.rotate(car.angle);
+
+            // リアバンパー(-10px)から後方(-zLen)まで、横幅(±zHalfW)の綺麗な長方形を描画
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.13)';
+            ctx.fillRect(-zLen, -zHalfW, rectW, rectH);
+
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
+            ctx.lineWidth = 1.2;
+            ctx.setLineDash([5, 4]);
+            ctx.strokeRect(-zLen, -zHalfW, rectW, rectH);
+            ctx.restore();
+          });
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+      };
+    })();
+    // =========================================================================
+    // 【スリップストリーム範囲表示（四角形・長方形ゾーン化）パッチ（v14.21）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
