@@ -12190,13 +12190,40 @@
       fitFocusWindowVerticalHeight();
       setTimeout(() => { restoreFocusWinPosition(); fitFocusWindowVerticalHeight(); }, 250);
       setTimeout(() => { restoreFocusWinPosition(); fitFocusWindowVerticalHeight(); }, 700);
-      setInterval(fitFocusWindowVerticalHeight, 180);
+      
       window.addEventListener('resize', restoreFocusWinPosition);
     })();
     // =========================================================================
     // 【集中度ウィンドウ位置自動保存 ＆ 上下幅カードぴったりフィットパッチ（v14.49）】 ここまで
     // =========================================================================
 
+    // =========================================================================
+    // 【集中度カード上下振動の完全防止（CSS固定化）パッチ（v14.50）】
+    // =========================================================================
+    (function lockFocusCardVerticalPositionCSS() {
+      const fixStyle = document.createElement('style');
+      fixStyle.textContent = `
+        #driver-focus-window {
+          height: 26px !important;
+          min-height: 26px !important;
+          max-height: 26px !important;
+          align-items: stretch !important;
+        }
+        #focus-win-header, #focus-win-body {
+          height: 100% !important;
+          padding-top: 0 !important;
+          padding-bottom: 0 !important;
+        }
+        #focus-win-body [data-analog-car-id] {
+          top: 1px !important;
+          height: 22px !important;
+        }
+      `;
+      document.head.appendChild(fixStyle);
+    })();
+    // =========================================================================
+    // 【集中度カード上下振動の完全防止（CSS固定化）パッチ（v14.50）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
