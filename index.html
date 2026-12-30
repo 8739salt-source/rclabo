@@ -12224,6 +12224,437 @@
     // =========================================================================
     // 【集中度カード上下振動の完全防止（CSS固定化）パッチ（v14.50）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【熱血AI音声実況 ＆ ドライバー名（表示名・音声かな）設定システム（v14.51）】（1/2）
+    // =========================================================================
+    (function initHotBloodedVoiceCommentarySystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const DRIVER_NAME_KEY = 'rc_circuit_driver_names_v1';
+
+      // デフォルトの1号車〜6号車設定
+      const DEFAULT_DRIVERS = {
+        1: { display: '1号車', kana: 'いちごうしゃ' },
+        2: { display: '2号車', kana: 'にごうしゃ' },
+        3: { display: '3号車', kana: 'さんごうしゃ' },
+        4: { display: '4号車', kana: 'よんごうしゃ' },
+        5: { display: '5号車', kana: 'ごごうしゃ' },
+        6: { display: '6号車', kana: 'ろくごうしゃ' }
+      };
+
+      state.driverProfiles = state.driverProfiles || JSON.parse(JSON.stringify(DEFAULT_DRIVERS));
+      state.voiceCommentaryEnabled = Boolean(state.voiceCommentaryEnabled);
+      state.voiceCommentaryRate = safeNum(state.voiceCommentaryRate, 1.18); // 実況らしいテンポ
+
+      // 保存済みドライバー名の復元・保存
+      function loadDriverProfiles() {
+        try {
+          const raw = localStorage.getItem(DRIVER_NAME_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            for (let id = 1; id <= 6; id++) {
+              if (parsed[id]) {
+                state.driverProfiles[id] = {
+                  display: String(parsed[id].display || DEFAULT_DRIVERS[id].display),
+                  kana: String(parsed[id].kana || DEFAULT_DRIVERS[id].kana)
+                };
+              }
+            }
+          }
+        } catch (e) {}
+      }
+
+      function saveDriverProfiles() {
+        try {
+          localStorage.setItem(DRIVER_NAME_KEY, JSON.stringify(state.driverProfiles));
+        } catch (e) {}
+      }
+
+      loadDriverProfiles();
+
+      // 車両IDから「表示名」「音声用かな」を取得するヘルパー
+      function getCarDisplayName(car) {
+        if (!car) return '';
+        const p = state.driverProfiles[car.id];
+        return (p && p.display.trim()) ? p.display.trim() : `${car.id}号車`;
+      }
+      function getCarKanaName(car) {
+        if (!car) return '';
+        const p = state.driverProfiles[car.id];
+        return (p && p.kana.trim()) ? p.kana.trim() : (DEFAULT_DRIVERS[car.id]?.kana || `${car.id}ごうしゃ`);
+      }
+
+      // -----------------------------------------------------------------------
+      // 日本語音声合成（Web Speech API）＆ 熱血実況キュー制御
+      // -----------------------------------------------------------------------
+      let cachedJaVoice = null;
+      function pickJapaneseVoice() {
+        if (!('speechSynthesis' in window)) return null;
+        const voices = window.speechSynthesis.getVoices();
+        if (!voices || voices.length === 0) return null;
+        return voices.find(v => v.lang && v.lang.includes('ja') && (v.name.includes('Google') || v.name.includes('Microsoft') || v.name.includes('Keita') || v.name.includes('Nanami')))
+          || voices.find(v => v.lang && v.lang.includes('ja'))
+          || null;
+      }
+
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = () => { cachedJaVoice = pickJapaneseVoice(); };
+        cachedJaVoice = pickJapaneseVoice();
+      }
+
+      let lastSpokenTime = 0;
+      const eventCooldowns = new Map();
+
+      function speakCommentary(text, priority = 1, cooldownKey = '', cooldownSec = 4.0) {
+        if (!state.voiceCommentaryEnabled || !('speechSynthesis' in window)) return;
+        const now = performance.now();
+
+        if (cooldownKey) {
+          const lastCd = eventCooldowns.get(cooldownKey) || 0;
+          if (now - lastCd < cooldownSec * 1000) return;
+          eventCooldowns.set(cooldownKey, now);
+        }
+
+        const synth = window.speechSynthesis;
+        // 優先度が高い実況（スタート・クラッシュ・ゴール等）は前の発話をカットして即座に割り込む
+        if (priority >= 3) {
+          synth.cancel();
+        } else if (synth.speaking && (now - lastSpokenTime < 2600)) {
+          // まだ喋っている最中なら低い優先度の実況は間引いて渋滞を防ぐ
+          return;
+        }
+
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'ja-JP';
+        if (!cachedJaVoice) cachedJaVoice = pickJapaneseVoice();
+        if (cachedJaVoice) utter.voice = cachedJaVoice;
+
+        // 熱血テレビ中継風のハリとテンポ
+        utter.rate = Math.max(0.8, Math.min(1.6, safeNum(state.voiceCommentaryRate, 1.18)));
+        utter.pitch = priority >= 2 ? 1.16 : 1.08;
+        utter.volume = 1.0;
+
+        lastSpokenTime = now;
+        synth.speak(utter);
+      }
+
+      // -----------------------------------------------------------------------
+      // レース展開のリアルタイム監視＆実況トリガー
+      // -----------------------------------------------------------------------
+      let prevRanks = new Map();
+      let prevZoneSet = new Set();
+      let prevCrashSet = new Set();
+      let prevCountdownState = false;
+      let announcedFinalLap = false;
+      let announcedFinish = false;
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          prevRanks.clear();
+          prevZoneSet.clear();
+          prevCrashSet.clear();
+          announcedFinalLap = false;
+          announcedFinish = false;
+        };
+      }
+
+      function monitorRaceEventsForCommentary() {
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars) || state.cars.length === 0) {
+          prevCountdownState = Boolean(state.countdownActive);
+          requestAnimationFrame(monitorRaceEventsForCommentary);
+          return;
+        }
+
+        // 1. スタートシグナル消灯の瞬間
+        if (prevCountdownState && !state.countdownActive) {
+          speakCommentary('レッドシグナル消灯！今、一斉にスタートしましたーっ！', 3, 'race_start', 8);
+        }
+        prevCountdownState = Boolean(state.countdownActive);
+        if (state.countdownActive) {
+          requestAnimationFrame(monitorRaceEventsForCommentary);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(monitorRaceEventsForCommentary); return; }
+
+        const ranked = [...state.cars].filter(Boolean).map(car => {
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+          return { car, lap, prog };
+        }).sort((a, b) => b.prog - a.prog);
+
+        const totalLaps = Math.max(1, safeNum(state.totalLaps, 3));
+
+        // 2. ファイナルラップ＆ゴールチェッカー実況
+        const leaderEntry = ranked[0];
+        if (leaderEntry) {
+          if (!announcedFinalLap && leaderEntry.lap === totalLaps - 1 && totalLaps >= 2) {
+            announcedFinalLap = true;
+            speakCommentary(`さあレースはファイナルラップ突入！トップは${getCarKanaName(leaderEntry.car)}！`, 3, 'final_lap', 15);
+          }
+          if (!announcedFinish && leaderEntry.lap >= totalLaps) {
+            announcedFinish = true;
+            speakCommentary(`チェッカーフラッグが振られたーっ！優勝は${getCarKanaName(leaderEntry.car)}、見事な走りでしたーっ！`, 3, 'finish_race', 20);
+          }
+        }
+
+        // 3. 各車の順位変動（オーバーテイク）・ZONE突入・スランプ急落・クラッシュ検出
+        ranked.forEach((entry, idx) => {
+          const car = entry.car;
+          const rank = idx + 1;
+          const oldRank = prevRanks.get(car.id);
+
+          // オーバーテイク発生（順位が上がった瞬間）
+          if (typeof oldRank === 'number' && rank < oldRank && entry.prog > 0.12) {
+            const passedEntry = ranked[idx + 1];
+            const passerKana = getCarKanaName(car);
+            if (passedEntry) {
+              const passedKana = getCarKanaName(passedEntry.car);
+              if (rank === 1) {
+                speakCommentary(`並んだ並んだ！${passerKana}が${passedKana}をかわしてトップに躍り出たーっ！`, 2, `pass_${car.id}`, 4.5);
+              } else {
+                speakCommentary(`おっと、${passerKana}が${passedKana}の隙を突いてオーバーテイク！${rank}位に浮上だーっ！`, 2, `pass_${car.id}`, 5.0);
+              }
+            }
+          }
+          prevRanks.set(car.id, rank);
+
+          // 集中度 ZONE(90%以上) 突入 ＆ 30%スランプ急落
+          const focus = safeNum(car.driverFocus, 70);
+          const isZone = focus >= 90;
+          if (isZone && !prevZoneSet.has(car.id)) {
+            speakCommentary(`${getCarKanaName(car)}、集中度90パーセントを超えてゾーン突入！一気にペースを上げてきます！`, 1, `zone_${car.id}`, 9.0);
+          }
+          if (isZone) prevZoneSet.add(car.id);
+          else prevZoneSet.delete(car.id);
+
+          if (car.isFastDroppingTo30 && focus <= 32) {
+            speakCommentary(`ああっと！${getCarKanaName(car)}、集中力が切れてスランプ状態に陥ったーっ！`, 2, `slump_${car.id}`, 9.0);
+          }
+
+          // 大事故スピン・操舵不能発生
+          const isCrashing = safeNum(car.crashNoControlTimer, 0) > 0.2;
+          if (isCrashing && !prevCrashSet.has(car.id)) {
+            speakCommentary(`うわっと激しい接触！${getCarKanaName(car)}がスピンしてコースアウトだーっ！`, 3, `crash_${car.id}`, 5.0);
+          }
+          if (isCrashing) prevCrashSet.add(car.id);
+          else prevCrashSet.delete(car.id);
+
+          // 1秒リード・3秒差ハンデ発動時
+          if (rank <= 3 && safeNum(car.currentLeadScale, 1.0) < 0.85) {
+            speakCommentary(`リードを広げた${getCarKanaName(car)}、少しグリップが苦しくなってきたか、後ろが詰めてきます！`, 1, `lead_drop_${car.id}`, 14.0);
+          }
+        });
+
+        requestAnimationFrame(monitorRaceEventsForCommentary);
+      }
+      requestAnimationFrame(monitorRaceEventsForCommentary);
+
+      // -----------------------------------------------------------------------
+      // 4. 下部操作バーに「🎙️ 実況 ON/OFF」ボタンを追加
+      // -----------------------------------------------------------------------
+      function mountCommentaryToggleButton() {
+        if (document.getElementById('btn-toggle-voice-commentary')) return;
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        const anchor = document.getElementById('btn-toggle-telemetry-bar')
+          || allButtons.find(b => (b.textContent || '').trim().includes('設定パネル'))
+          || allButtons.find(b => (b.textContent || '').trim().includes('順位表'));
+
+        if (!anchor || !anchor.parentElement) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'btn-toggle-voice-commentary';
+        btn.type = 'button';
+        btn.title = '熱血AIレース実況音声のON/OFFを切り替えます';
+
+        const updateBtnStyle = () => {
+          btn.innerHTML = state.voiceCommentaryEnabled
+            ? '<i class="fa-solid fa-microphone-lines mr-1"></i>実況ON'
+            : '<i class="fa-solid fa-microphone-slash mr-1"></i>実況OFF';
+          btn.className = state.voiceCommentaryEnabled
+            ? 'px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold shadow-md shadow-rose-500/40 ring-1 ring-rose-300 transition shrink-0'
+            : 'px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-300 text-xs font-semibold border border-slate-700/80 transition shrink-0';
+        };
+
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          state.voiceCommentaryEnabled = !state.voiceCommentaryEnabled;
+          updateBtnStyle();
+
+          if (state.voiceCommentaryEnabled) {
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            speakCommentary('サーキット実況、オンになりました！熱いレースをお届けします！', 3, 'voice_on', 1);
+          } else {
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+          }
+        };
+
+        anchor.insertAdjacentElement('afterend', btn);
+        updateBtnStyle();
+      }
+
+      // -----------------------------------------------------------------------
+      // 5. 右サイドバー「車両/台数」タブに 1〜6号車「表示名 ＆ 音声用かな」設定欄を追加
+      // -----------------------------------------------------------------------
+      function mountDriverNameSettingsUI() {
+        const roster = document.getElementById('car-roster');
+        if (!roster || !roster.parentElement || document.getElementById('driver-names-config-box')) return;
+
+        const box = document.createElement('div');
+        box.id = 'driver-names-config-box';
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-2';
+
+        let rowsHtml = `
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold text-rose-300 uppercase tracking-wider"><i class="fa-solid fa-id-card mr-1"></i>ドライバー名（表示名 / 音声かな）</span>
+            <button id="btn-test-voice-names" type="button" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9px] text-rose-300 border border-slate-700">試聴</button>
+          </div>
+          <div class="space-y-1.5">
+        `;
+
+        const carColors = ['#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#ec4899'];
+        for (let id = 1; id <= 6; id++) {
+          const prof = state.driverProfiles[id] || DEFAULT_DRIVERS[id];
+          const dotColor = (Array.isArray(state.cars) && state.cars[id - 1]?.color) || carColors[id - 1];
+          rowsHtml += `
+            <div class="grid grid-cols-12 gap-1 items-center text-[10px]">
+              <div class="col-span-2 flex items-center gap-1 font-mono-tech text-slate-300 font-bold">
+                <span class="w-2 h-2 rounded-full inline-block shrink-0" style="background:${dotColor}"></span>#${id}
+              </div>
+              <input data-drv-id="${id}" data-drv-field="display" type="text" value="${prof.display}" placeholder="表示名" class="col-span-5 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 text-[10px] focus:border-rose-400 outline-none" />
+              <input data-drv-id="${id}" data-drv-field="kana" type="text" value="${prof.kana}" placeholder="音声かな" class="col-span-5 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-rose-200 text-[10px] focus:border-rose-400 outline-none" />
+            </div>
+          `;
+        }
+
+        rowsHtml += `
+          </div>
+          <div class="pt-1">
+            <div class="flex justify-between text-[10px] mb-0.5">
+              <span class="text-slate-300">実況スピード</span>
+              <span id="val-voice-rate" class="font-mono-tech text-rose-300 font-bold">${state.voiceCommentaryRate.toFixed(2)}x</span>
+            </div>
+            <input id="inp-voice-rate" type="range" min="0.85" max="1.50" step="0.05" value="${state.voiceCommentaryRate}" style="display:block;width:100%;height:6px;margin:2px 0 0 0;padding:0;accent-color:#f43f5e;" />
+          </div>
+        `;
+
+        box.innerHTML = rowsHtml;
+        roster.parentElement.appendChild(box);
+
+        // 入力イベント＆自動保存バインド
+        box.querySelectorAll('input[data-drv-id]').forEach(inp => {
+          inp.oninput = () => {
+            const id = parseInt(inp.dataset.drvId, 10);
+            const field = inp.dataset.drvField;
+            if (!state.driverProfiles[id]) state.driverProfiles[id] = { ...DEFAULT_DRIVERS[id] };
+            state.driverProfiles[id][field] = inp.value;
+            saveDriverProfiles();
+            if (typeof saveLabData === 'function') saveLabData();
+          };
+        });
+
+        const rateInp = document.getElementById('inp-voice-rate');
+        const rateVal = document.getElementById('val-voice-rate');
+        if (rateInp) {
+          rateInp.oninput = () => {
+            state.voiceCommentaryRate = parseFloat(rateInp.value) || 1.18;
+            if (rateVal) rateVal.textContent = `${state.voiceCommentaryRate.toFixed(2)}x`;
+          };
+        }
+
+        // 試聴ボタン（現在の1号車〜参加台数の名前をテスト読み上げ）
+        const btnTest = document.getElementById('btn-test-voice-names');
+        if (btnTest) {
+          btnTest.onclick = () => {
+            const prevEnabled = state.voiceCommentaryEnabled;
+            state.voiceCommentaryEnabled = true;
+            const count = Array.isArray(state.cars) ? state.cars.length : 3;
+            const names = [];
+            for (let i = 1; i <= Math.min(6, count); i++) {
+              names.push(state.driverProfiles[i]?.kana || DEFAULT_DRIVERS[i].kana);
+            }
+            speakCommentary(`出場マシンは、${names.join('、')}！以上、熱いバトルにご期待ください！`, 3, 'test_names', 0.5);
+            if (!prevEnabled) {
+              setTimeout(() => { state.voiceCommentaryEnabled = false; }, 100);
+            }
+          };
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // 6. 集中度バー（#focus-win-body）の表示名にもカスタムドライバー名をリアルタイム反映
+      // -----------------------------------------------------------------------
+      function syncCustomNamesToFocusBar() {
+        const body = document.getElementById('focus-win-body');
+        if (!body || !Array.isArray(state.cars)) return;
+
+        state.cars.forEach(car => {
+          if (!car) return;
+          const card = body.querySelector(`[data-analog-car-id="${car.id}"]`);
+          if (!card) return;
+          const nameSpan = card.querySelector('.text-slate-200.font-bold');
+          if (nameSpan) {
+            const customDisp = getCarDisplayName(car);
+            if (nameSpan.textContent !== customDisp) {
+              nameSpan.textContent = customDisp;
+              // 名前が長くなった場合はカード幅も少し広げる
+              if (customDisp.length >= 4) {
+                card.style.width = '88px';
+              }
+            }
+          }
+        });
+      }
+
+      // スロット保存（SLOT 1〜6）との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.driverProfiles = state.driverProfiles;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && data.driverProfiles) {
+            for (let id = 1; id <= 6; id++) {
+              if (data.driverProfiles[id]) {
+                state.driverProfiles[id] = { ...data.driverProfiles[id] };
+              }
+            }
+            saveDriverProfiles();
+          }
+          mountDriverNameSettingsUI();
+          for (let id = 1; id <= 6; id++) {
+            const dEl = document.querySelector(`input[data-drv-id="${id}"][data-drv-field="display"]`);
+            const kEl = document.querySelector(`input[data-drv-id="${id}"][data-drv-field="kana"]`);
+            if (dEl && state.driverProfiles[id]) dEl.value = state.driverProfiles[id].display;
+            if (kEl && state.driverProfiles[id]) kEl.value = state.driverProfiles[id].kana;
+          }
+        };
+      }
+
+      mountCommentaryToggleButton();
+      mountDriverNameSettingsUI();
+      setTimeout(() => { mountCommentaryToggleButton(); mountDriverNameSettingsUI(); }, 300);
+      setTimeout(() => { mountCommentaryToggleButton(); mountDriverNameSettingsUI(); }, 800);
+      setInterval(() => {
+        mountCommentaryToggleButton();
+        syncCustomNamesToFocusBar();
+      }, 220);
+      document.addEventListener('click', () => setTimeout(mountDriverNameSettingsUI, 45));
+    })();
+    // =========================================================================
+    // 【熱血AI音声実況 ＆ ドライバー名（表示名・音声かな）設定システム（v14.51）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
