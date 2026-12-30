@@ -11990,6 +11990,103 @@
     // =========================================================================
     // 【テレメトリー（情報データ）パネルの走行時自動収納 ＆ ボタン連動パッチ（v14.47）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「順位表」と「設定パネル」の間に「テレメトリー」再表示ボタンを追加するパッチ（v14.48）】
+    // =========================================================================
+    (function mountTelemetryButtonBetweenStandingsAndSettings() {
+      let isTelemetryShown = false;
+
+      function isTelemetryPanel(el) {
+        if (!el) return false;
+        if (el.id === 'sidebar' || el.closest('#sidebar')) return false;
+        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return false;
+        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return false;
+        if (el.querySelectorAll('button, input').length >= 2) return false;
+
+        const style = window.getComputedStyle(el);
+        if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+
+        const txt = (el.textContent || '').toUpperCase();
+        return (
+          txt.includes('TELEMETRY') ||
+          txt.includes('G-FORCE') ||
+          txt.includes('THROTTLE') ||
+          txt.includes('テレメトリ') ||
+          txt.includes('情報データ')
+        );
+      }
+
+      function syncTelemetryVisibility() {
+        document.querySelectorAll('.glass-panel, div').forEach(el => {
+          if (isTelemetryPanel(el)) {
+            if (isTelemetryShown) {
+              el.classList.remove('hidden');
+              el.style.removeProperty('display');
+            } else {
+              el.classList.add('hidden');
+              el.style.display = 'none';
+            }
+          }
+        });
+
+        const btn = document.getElementById('btn-toggle-telemetry-bar');
+        if (btn) {
+          btn.className = isTelemetryShown
+            ? 'px-2.5 py-1.5 rounded-lg bg-cyan-600 text-white text-xs font-bold shadow-md shadow-cyan-500/30 transition shrink-0'
+            : 'px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-300 text-xs font-semibold border border-slate-700/80 transition shrink-0';
+        }
+      }
+
+      function insertTelemetryButton() {
+        if (document.getElementById('btn-toggle-telemetry-bar')) return;
+
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        const btnStandings = allButtons.find(b => (b.textContent || '').trim().includes('順位表'));
+        const btnSettings = allButtons.find(b => (b.textContent || '').trim().includes('設定パネル'));
+
+        const anchorBtn = btnStandings || btnSettings;
+        if (!anchorBtn || !anchorBtn.parentElement) return;
+
+        const teleBtn = document.createElement('button');
+        teleBtn.id = 'btn-toggle-telemetry-bar';
+        teleBtn.type = 'button';
+        teleBtn.textContent = 'テレメトリー';
+        teleBtn.title = 'テレメトリー（情報データ）の表示／非表示を切り替えます';
+
+        teleBtn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          isTelemetryShown = !isTelemetryShown;
+          syncTelemetryVisibility();
+        };
+
+        if (btnStandings) {
+          btnStandings.insertAdjacentElement('afterend', teleBtn);
+        } else if (btnSettings) {
+          btnSettings.insertAdjacentElement('beforebegin', teleBtn);
+        }
+
+        syncTelemetryVisibility();
+      }
+
+      insertTelemetryButton();
+      setTimeout(insertTelemetryButton, 250);
+      setTimeout(insertTelemetryButton, 700);
+      setInterval(() => {
+        insertTelemetryButton();
+        if (!isTelemetryShown) {
+          document.querySelectorAll('.glass-panel, div').forEach(el => {
+            if (isTelemetryPanel(el) && el.style.display !== 'none') {
+              el.classList.add('hidden');
+              el.style.display = 'none';
+            }
+          });
+        }
+      }, 300);
+    })();
+    // =========================================================================
+    // 【「順位表」と「設定パネル」の間に「テレメトリー」再表示ボタンを追加するパッチ（v14.48）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
