@@ -13832,6 +13832,58 @@
     // =========================================================================
     // 【5周ごとのスタートライン通過時・必ず全車順位コールパッチ（v14.62）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況チェックボックスOFFの100%確実反映（発話出口ブロック）パッチ（v14.63）】
+    // =========================================================================
+    (function enforceCommentaryCheckboxGatesStrict() {
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      // 1. チェックボックスの操作を確実に state.voiceCfg と localStorage へ同期
+      document.addEventListener('change', (e) => {
+        const chk = e.target;
+        if (!chk || chk.type !== 'checkbox' || !chk.dataset || !chk.dataset.vcChk) return;
+        const key = chk.dataset.vcChk;
+        if (!state.voiceCfg) state.voiceCfg = {};
+        state.voiceCfg[key] = Boolean(chk.checked);
+        try {
+          localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg));
+        } catch (err) {}
+      }, true);
+
+      // 2. チェックが外れている項目のセリフが万が一飛んできても、発話の最終出口で確実にブロック
+      if ('speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        const _prevSpeak = synth.speak.bind(synth);
+
+        synth.speak = function(utter) {
+          if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+            const txt = utter.text;
+            const cfg = state.voiceCfg || {};
+
+            // DOM上のチェックボックス状態も直接確認（より確実）
+            const isChecked = (key) => {
+              const domChk = document.querySelector(`input[data-vc-chk="${key}"]`);
+              if (domChk) return Boolean(domChk.checked);
+              return cfg[key] !== false;
+            };
+
+            if (!isChecked('enStart') && (txt.includes('スタート') || txt.includes('幕開け'))) return;
+            if (!isChecked('enLineCall') && (txt.includes('ライン通過') || txt.includes('周目突入') || txt.includes('周消化') || txt.includes('現在順位は') || txt.includes('のオーダーです'))) return;
+            if (!isChecked('enPass') && (txt.includes('抜いた') || txt.includes('パスして') || txt.includes('トップ交代') || txt.includes('オーバーテイク') || txt.includes('浮上') || txt.includes('に上がった'))) return;
+            if (!isChecked('enCrash') && (txt.includes('スピン') || txt.includes('激しいアクシデント') || txt.includes('姿勢を乱して'))) return;
+            if (!isChecked('enOffTrack') && (txt.includes('コースアウト') || txt.includes('オーバーラン') || txt.includes('ラインを外した'))) return;
+            if (!isChecked('enZone') && (txt.includes('ゾーン') || txt.includes('研ぎ澄まされた'))) return;
+            if (!isChecked('enSlump') && (txt.includes('スランプ') || txt.includes('ペースダウン') || txt.includes('集中力が急落'))) return;
+            if (!isChecked('enLead') && (txt.includes('独走') || txt.includes('グリップが苦しく') || txt.includes('タイヤが厳しく') || txt.includes('異変か'))) return;
+          }
+          return _prevSpeak(utter);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【実況チェックボックスOFFの100%確実反映（発話出口ブロック）パッチ（v14.63）】 ここまで
+    // =========================================================================
+
 
   </script>
 </body>
