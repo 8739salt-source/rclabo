@@ -10641,6 +10641,52 @@
     // =========================================================================
     // 【前走車との常時ラインずらし走行（常時オフセット追突防止）パッチ（v14.24）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】
+    // =========================================================================
+    (function autoDetectLatestPatchVersion() {
+      // 1. 現在の <script> 内にある「v14.xx」表記をすべてスキャンし、一番大きい（最新の）番号を自動取得
+      function detectMaxVersion() {
+        let maxMinor = 0;
+        document.querySelectorAll('script').forEach(sc => {
+          const text = sc.textContent || '';
+          const matches = text.match(/v14\.(\d+)/g);
+          if (matches) {
+            matches.forEach(m => {
+              const num = parseInt(m.replace('v14.', ''), 10);
+              if (!Number.isNaN(num) && num > maxMinor) maxMinor = num;
+            });
+          }
+        });
+        return maxMinor > 0 ? `v14.${maxMinor}` : 'v14.25';
+      }
+
+      const AUTO_VERSION = detectMaxVersion();
+
+      // 2. 古いパッチのタイマー（v14.15 / v14.20 等）による書き戻しを無効化し、最新番号のみを維持
+      function applyAutoVersion() {
+        const badge = document.getElementById('header-version-badge');
+        if (!badge) return;
+        if (badge.textContent !== AUTO_VERSION) {
+          badge.textContent = AUTO_VERSION;
+        }
+        // 過去の MutationObserver 等との無限ループを防ぐため、Setter自体を最新値固定にラップ
+        if (!badge.dataset.autoVerLocked) {
+          badge.dataset.autoVerLocked = 'true';
+          Object.defineProperty(badge, 'textContent', {
+            get() { return AUTO_VERSION; },
+            set() { /* 古いパッチからの上書きを無視 */ }
+          });
+        }
+      }
+
+      applyAutoVersion();
+      setTimeout(applyAutoVersion, 200);
+      setTimeout(applyAutoVersion, 800);
+    })();
+    // =========================================================================
+    // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
