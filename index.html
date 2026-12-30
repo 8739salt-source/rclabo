@@ -12087,6 +12087,55 @@
     // =========================================================================
     // 【「順位表」と「設定パネル」の間に「テレメトリー」再表示ボタンを追加するパッチ（v14.48）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム関連＆全設定スライダーの縮尺・つまみ位置完全一致パッチ（v14.49）】
+    // =========================================================================
+    (function fixAllSlipstreamAndSettingsSliderScales() {
+      // 1. 設定パネル内の全 <input type="range"> の横幅・余白・box-sizingを完全統一して縮尺ズレを根絶
+      const uniformSliderStyle = document.createElement('style');
+      uniformSliderStyle.textContent = `
+        #sidebar input[type="range"] {
+          display: block !important;
+          width: 100% !important;
+          min-width: 100% !important;
+          max-width: 100% !important;
+          margin: 4px 0 2px 0 !important;
+          padding: 0 !important;
+          box-sizing: border-box !important;
+          border: none !important;
+          outline: none !important;
+        }
+      `;
+      document.head.appendChild(uniformSliderStyle);
+
+      // 2. スリップストリーム関連を含む全スライダーの min / max / step / value を最新stateと強制同期
+      function syncAllSliderThumbPositions() {
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar) return;
+
+        sidebar.querySelectorAll('input[type="range"]').forEach(inp => {
+          const min = parseFloat(inp.min);
+          const max = parseFloat(inp.max);
+          const curVal = parseFloat(inp.value);
+
+          if (!Number.isNaN(min) && !Number.isNaN(max) && max > min && !Number.isNaN(curVal)) {
+            const clamped = Math.max(min, Math.min(max, curVal));
+            // ブラウザの内部レンジ計算をリフレッシュしてつまみ位置を正確な割合へ再配置
+            inp.setAttribute('min', String(min));
+            inp.setAttribute('max', String(max));
+            inp.value = String(clamped);
+          }
+        });
+      }
+
+      syncAllSliderThumbPositions();
+      setTimeout(syncAllSliderThumbPositions, 200);
+      setTimeout(syncAllSliderThumbPositions, 600);
+      document.addEventListener('click', () => setTimeout(syncAllSliderThumbPositions, 40));
+    })();
+    // =========================================================================
+    // 【スリップストリーム関連＆全設定スライダーの縮尺・つまみ位置完全一致パッチ（v14.49）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
