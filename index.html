@@ -11921,6 +11921,84 @@
     // =========================================================================
     // 【「減速ポイント」表示ON/OFF切替 ＆ レーシングライン連動パッチ（v14.47）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【UI巻き添え非表示の完全復旧 ＆ 必要HUD正常表示パッチ（v14.48）】
+    // =========================================================================
+    (function restoreAccidentallyHiddenUI() {
+      // 1. v14.45が追加した「全.glass-panel一括非表示CSS(boot-hide-huds)」を即座に解除
+      document.body.classList.remove('boot-hide-huds');
+      document.querySelectorAll('style').forEach(st => {
+        if ((st.textContent || '').includes('boot-hide-huds')) {
+          st.remove();
+        }
+      });
+
+      // 2. 巻き添えで display:none や hidden にされていた操作バー・HUD・チェックボックスを復旧
+      function restoreEssentialControls() {
+        // 下部操作バー・ステータスバー・チェックボックス親枠を再表示
+        document.querySelectorAll('.glass-panel').forEach(panel => {
+          if (panel.id === 'unified-speedzone-palette') return; // 減速パレットは編集時のみなので除外
+          if (panel.id === 'driver-focus-window') return;      // 集中度バーは走行時のみなので除外
+
+          const txt = panel.textContent || '';
+          // 順位表（LIVE TIMING）だけは初期デフォルト非表示を維持（手動で開かれた場合は表示）
+          if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
+            if (!panel.classList.contains('hud-user-opened')) {
+              panel.style.display = 'none';
+              return;
+            }
+          }
+
+          // それ以外の操作ボタン枠・チェックボックス枠・ステータスHUDは本来の表示へ戻す
+          panel.classList.remove('hidden');
+          panel.style.removeProperty('display');
+          panel.style.removeProperty('opacity');
+          panel.style.removeProperty('visibility');
+        });
+
+        // 走行モード時は「集中度」ウィンドウを確実に表示
+        const focusWin = document.getElementById('driver-focus-window');
+        if (focusWin) {
+          const showFocus = (state.mode === 'sim' && !document.body.classList.contains('ui-course-only'));
+          focusWin.style.display = showFocus ? 'flex' : 'none';
+        }
+      }
+
+      // 3. ランキング（LIVE TIMING）の表示ボタン・チェックボックスを正常連動させる
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('button, label, input');
+        if (!btn) return;
+        const label = `${btn.id || ''} ${btn.textContent || ''}`;
+        if (label.includes('ランキング') || label.includes('順位') || label.includes('leaderboard') || label.includes('timing')) {
+          setTimeout(() => {
+            document.querySelectorAll('.glass-panel').forEach(panel => {
+              const txt = panel.textContent || '';
+              if (txt.includes('LIVE TIMING') || txt.includes('リアルタイム順位')) {
+                const isNowOpen = !panel.classList.contains('hud-user-opened');
+                panel.classList.toggle('hud-user-opened', isNowOpen);
+                panel.classList.toggle('hidden', !isNowOpen);
+                panel.style.display = isNowOpen ? 'block' : 'none';
+              }
+            });
+          }, 20);
+        }
+      }, true);
+
+      if (typeof refreshCleanUI === 'function') {
+        const _prevRefresh = refreshCleanUI;
+        refreshCleanUI = function() {
+          _prevRefresh.apply(this, arguments);
+          restoreEssentialControls();
+        };
+      }
+
+      restoreEssentialControls();
+      setTimeout(restoreEssentialControls, 200);
+      setTimeout(restoreEssentialControls, 600);
+    })();
+    // =========================================================================
+    // 【UI巻き添え非表示の完全復旧 ＆ 必要HUD正常表示パッチ（v14.48）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
