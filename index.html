@@ -11749,6 +11749,161 @@
     // =========================================================================
     // 【最終クリーン統合版：1秒リード・3秒差ルール・右下ボタン・起動時収納（v14.45）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【走行モード自動表示阻止・1秒リードスライダー復活＆完全反映パッチ（v14.46）】
+    // =========================================================================
+    (function fixSimModePanelsAndOneSecLeadComplete() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      state.leadGripPGainPct = Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75)));
+
+      // -----------------------------------------------------------------------
+      // 1. 「AI・ライン」タブに「上位3台・1秒リード時 グリップ＆Pゲイン（1%〜100%）」スライダーを生成
+      // -----------------------------------------------------------------------
+      function mountOneSecLeadSliderUI() {
+        const tabAi = document.getElementById('tab-ai');
+        if (!tabAi || document.getElementById('inp-lead-grip-pgain')) return;
+
+        const box = document.createElement('div');
+        box.className = 'bg-slate-950/75 border border-amber-500/40 rounded-xl p-2.5 space-y-1 mt-2';
+        box.innerHTML = `
+          <div class="flex justify-between text-xs">
+            <span class="text-amber-300 font-semibold"><i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン</span>
+            <span id="val-lead-grip-pgain" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.leadGripPGainPct)}%</span>
+          </div>
+          <input id="inp-lead-grip-pgain" type="range" min="1" max="100" step="1" value="${state.leadGripPGainPct}" style="display:block;width:100%;margin:4px 0 0 0;padding:0;accent-color:#fbbf24;" />
+        `;
+        tabAi.appendChild(box);
+
+        const inp = document.getElementById('inp-lead-grip-pgain');
+        const val = document.getElementById('val-lead-grip-pgain');
+        inp.oninput = () => {
+          state.leadGripPGainPct = Math.max(1, Math.min(100, parseInt(inp.value, 10) || 75));
+          val.textContent = `${state.leadGripPGainPct}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.leadGripPGainPct = state.leadGripPGainPct;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.leadGripPGainPct === 'number') {
+            state.leadGripPGainPct = Math.max(1, Math.min(100, data.leadGripPGainPct));
+          }
+          mountOneSecLeadSliderUI();
+          const inp = document.getElementById('inp-lead-grip-pgain');
+          const val = document.getElementById('val-lead-grip-pgain');
+          if (inp) inp.value = String(state.leadGripPGainPct);
+          if (val) val.textContent = `${Math.round(state.leadGripPGainPct)}%`;
+        };
+      }
+
+      // -----------------------------------------------------------------------
+      // 2. 「走行シミュ」モードに切り替えた瞬間、順位表・テレメトリーが自動で開くのを阻止
+      // -----------------------------------------------------------------------
+      function closeSimAutoOpenedPanels() {
+        const allButtons = Array.from(document.querySelectorAll('button'));
+        ['順位表', '情報データ', 'テレメトリ'].forEach(label => {
+          const targetBtn = allButtons.find(b => (b.textContent || '').trim().includes(label));
+          if (!targetBtn) return;
+
+          const isPanelVisible = Array.from(document.querySelectorAll('.glass-panel, div')).some(panel => {
+            if (panel === targetBtn || panel.contains(targetBtn)) return false;
+            if (panel.querySelectorAll('button').length >= 3) return false;
+            const style = window.getComputedStyle(panel);
+            if (style.display === 'none' || panel.classList.contains('hidden')) return false;
+            if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+            const txt = panel.textContent || '';
+            return txt.includes(label) || (label === '順位表' && txt.includes('LIVE TIMING'));
+          });
+
+          if (isPanelVisible) {
+            targetBtn.click();
+          }
+        });
+      }
+
+      if (typeof setMode === 'function') {
+        const _origSetMode = setMode;
+        setMode = function(newMode) {
+          _origSetMode.apply(this, arguments);
+          if (newMode === 'sim') {
+            setTimeout(closeSimAutoOpenedPanels, 10);
+            setTimeout(closeSimAutoOpenedPanels, 60);
+          }
+        };
+      }
+
+      // -----------------------------------------------------------------------
+      // 3. 「1.0秒リード」と「1位-最下位3.0秒差」の物理低下を毎フレーム確実に反映
+      // -----------------------------------------------------------------------
+      let lastTime = performance.now();
+      function stepAuthoritativeOneSecLead(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars) && state.cars.length >= 2) {
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+          if (n >= 12) {
+            const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+            const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+            const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
+
+            const ranked = [...state.cars].filter(Boolean).map(car => {
+              const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+              const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+                ? car.totalProgress
+                : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+              return { car, prog };
+            }).sort((a, b) => b.prog - a.prog);
+
+            const avgLapSpeed = Math.max(80, maxSpd * 0.72);
+            const penalizedIds = new Set();
+
+            // 条件A：上位3台（1位〜3位）がすぐ後ろと 1.0秒以上 リード
+            const topCount = Math.min(3, ranked.length - 1);
+            for (let r = 0; r < topCount; r++) {
+              const leader = ranked[r].car;
+              const chaser = ranked[r + 1].car;
+              if (!leader || !chaser) continue;
+              const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
+              if ((distPx / avgLapSpeed) >= 1.0) penalizedIds.add(leader.id);
+            }
+
+            // 条件B：1位と最下位の差が 3.0秒以上 離れた場合（1位に適用）
+            const firstCar = ranked[0].car;
+            const lastCar = ranked[ranked.length - 1].car;
+            if (firstCar && lastCar && firstCar !== lastCar) {
+              const spreadPx = Math.max(0, (ranked[0].prog - ranked[ranked.length - 1].prog) * trackLen);
+              if ((spreadPx / avgLapSpeed) >= 3.0) penalizedIds.add(firstCar.id);
+            }
+
+            state.cars.forEach(car => {
+              if (!car) return;
+              const goal = penalizedIds.has(car.id) ? targetRatio : 1.0;
+              const cur = safeNum(car.currentLeadScale, 1.0);
+              car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 4.5);
+            });
+          }
+        }
+        requestAnimationFrame(stepAuthoritativeOneSecLead);
+      }
+      requestAnimationFrame(stepAuthoritativeOneSecLead);
+
+      mountOneSecLeadSliderUI();
+      setTimeout(mountOneSecLeadSliderUI, 350);
+      document.addEventListener('click', () => setTimeout(mountOneSecLeadSliderUI, 45));
+    })();
+    // =========================================================================
+    // 【走行モード自動表示阻止・1秒リードスライダー復活＆完全反映パッチ（v14.46）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
