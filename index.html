@@ -11249,6 +11249,52 @@
     // =========================================================================
     // 【集中度ウィンドウ統合版：+_ボタン削除・順位順ソート・滑らかスライド（v14.35）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【集中度100%到達時の3秒間ピーク維持 ＆ その後30%急落パッチ（v14.36）】
+    // =========================================================================
+    (function holdPeakFocusForThreeSeconds() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      let lastTime = performance.now();
+      function stepPeakFocusHold(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          state.cars.forEach(car => {
+            if (!car || typeof car.driverFocus !== 'number') return;
+
+            // 1. 新たに100%（99.5%以上）に到達した瞬間、3.0秒間のピーク維持タイマーをセット
+            if (!car.isHoldingPeak100 && !car.isFastDroppingTo30 && car.driverFocus >= 99.5) {
+              car.isHoldingPeak100 = true;
+              car.peakHoldTimer = 3.0; // 3秒間 100% を維持
+            }
+
+            // 2. 3秒間のピーク維持中は、v14.34の即時落下をブロックして 100% に固定
+            if (car.isHoldingPeak100) {
+              car.peakHoldTimer = Math.max(0, safeNum(car.peakHoldTimer, 0) - dt);
+              car.driverFocus = 100.0;
+              car.focusDropTracked = 100.0;
+              car.isFastDroppingTo30 = false;
+              car.focusCooldownPhase = false;
+
+              // 3秒経過したらピーク維持終了 → v14.34の30%急落へバトンタッチ
+              if (car.peakHoldTimer <= 0) {
+                car.isHoldingPeak100 = false;
+                car.isFastDroppingTo30 = true;
+                car.focusDropTracked = 100.0;
+              }
+            }
+          });
+        }
+
+        requestAnimationFrame(stepPeakFocusHold);
+      }
+      requestAnimationFrame(stepPeakFocusHold);
+    })();
+    // =========================================================================
+    // 【集中度100%到達時の3秒間ピーク維持 ＆ その後30%急落パッチ（v14.36）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
