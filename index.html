@@ -4302,9 +4302,7 @@
             newMin = CUSTOM_RANGES[id].min;
             newMax = CUSTOM_RANGES[id].max;
             newStep = CUSTOM_RANGES[id].step;
-          } else if (Number.isFinite(origMax) && origMax !== 0) {
-            newMax = Number((origMax * 2.5).toFixed(2));
-          }
+          } 
 
           inp.setAttribute('min', String(newMin));
           inp.setAttribute('max', String(newMax));
