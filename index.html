@@ -14092,6 +14092,110 @@
     // =========================================================================
     // 【プロソディ抑揚エンジン（全チャンク完全発声・言い切り保証版）パッチ（v14.65）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ラップ更新を現在のトップ車両基準に変更 ＆ 5周ごと順位コール最優先発声パッチ（v14.66）】
+    // =========================================================================
+    (function syncLapWithRaceLeaderAndForceMilestone() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      function getKanaName(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      // 全車の進行度を取得して1位〜最下位を確定する共通関数
+      function getLiveRankedCars() {
+        if (!Array.isArray(state.cars) || state.cars.length === 0) return [];
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) return [];
+
+        return [...state.cars].filter(Boolean).map(car => {
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+          return { car, lap, prog };
+        }).sort((a, b) => b.prog - a.prog);
+      }
+
+      let lastTopCompletedLaps = 0;
+      let prevTopProg = 0;
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          lastTopCompletedLaps = 0;
+          prevTopProg = 0;
+        };
+      }
+
+      // 1. 現在の「トップ（1位）」の車両がスタート／ゴールラインを通過した瞬間にラップ表示を更新＆5周ごと順位を最優先コール
+      function stepLeaderLapAndMilestone() {
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive) {
+          requestAnimationFrame(stepLeaderLapAndMilestone);
+          return;
+        }
+
+        const ranked = getLiveRankedCars();
+        const leader = ranked[0];
+        if (leader) {
+          const completedLaps = Math.floor(Math.max(0, leader.prog));
+          const currentRaceLap = completedLaps + 1;
+
+          // 画面上のラップ表示（#lap-display や state.currentLap 等）を1号車ではなく「現在のトップ」の周回数に同期
+          if (typeof state.currentLap === 'number') state.currentLap = currentRaceLap;
+          const lapEl = document.getElementById('lap-display') || document.getElementById('hud-lap');
+          if (lapEl) {
+            const txt = lapEl.textContent || '';
+            if (txt.includes('/')) {
+              const totalPart = txt.split('/')[1] || '∞';
+              lapEl.textContent = `${currentRaceLap} / ${totalPart.trim()}`;
+            } else if (/^\d+$/.test(txt.trim())) {
+              lapEl.textContent = String(currentRaceLap);
+            }
+          }
+
+          // トップ車両が新たにスタート／ゴールラインを通過した瞬間を検出
+          if (completedLaps >= 1 && completedLaps > lastTopCompletedLaps && prevTopProg > 0.2) {
+            lastTopCompletedLaps = completedLaps;
+
+            // 【5周ごと（5, 10, 15, 20...周完了時）】は他の実況が喋っていても最優先で割り込み発声！
+            if (completedLaps % 5 === 0) {
+              const domChk = document.querySelector('input[data-vc-chk="enLineCall"]');
+              const isLineCallOn = domChk ? domChk.checked : (state.voiceCfg?.enLineCall !== false);
+
+              if (state.voiceCommentaryEnabled && isLineCallOn && 'speechSynthesis' in window) {
+                const synth = window.speechSynthesis;
+                // 喋りかけの別実況があれば即座にクリアして5周目の順位コールを確実に優先再生
+                try { SpeechSynthesis.prototype.cancel.call(synth); } catch (e) {}
+
+                const standingText = ranked
+                  .map((item, idx) => `${idx + 1}位、${getKanaName(item.car.id)}`)
+                  .join('、');
+
+                const milestoneMsg = `${completedLaps}周消化！スタートライン通過時の現在順位は、${standingText}、となっています！`;
+
+                // 少し間を置いて（80ms後）最下層プロトタイプで確実に発声（v14.65のスキップガードをバイパス）
+                setTimeout(() => {
+                  const u = new SpeechSynthesisUtterance(milestoneMsg);
+                  u.lang = 'ja-JP';
+                  SpeechSynthesis.prototype.speak.call(synth, u);
+                }, 80);
+              }
+            }
+          }
+          prevTopProg = leader.prog;
+        }
+
+        requestAnimationFrame(stepLeaderLapAndMilestone);
+      }
+      requestAnimationFrame(stepLeaderLapAndMilestone);
+    })();
+    // =========================================================================
+    // 【ラップ更新を現在のトップ車両基準に変更 ＆ 5周ごと順位コール最優先発声パッチ（v14.66）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
