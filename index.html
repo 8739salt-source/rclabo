@@ -9771,9 +9771,7 @@
 
       // ヘッダーの「ライン編集」のすぐ右隣に「減速ポイント」ボタンを配置＆パレット管理
       function syncHeaderAndPaletteUI() {
-        const badge = document.getElementById('header-version-badge');
-        if (badge && badge.textContent !== 'v14.15') badge.textContent = 'v14.15';
-
+        
         const btnLine = document.getElementById('btn-edit-racingline');
         if (btnLine && btnLine.parentElement) {
           let btnZone = document.getElementById('btn-speedzone-editor');
