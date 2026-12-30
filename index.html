@@ -11751,6 +11751,96 @@
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【リード判定1.0秒化 ＆ スライダーつまみ位置・%数値一致修正パッチ（v14.42）】
+    // =========================================================================
+    (function updateLeadThresholdTo1SecAndFixSliderAlign() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. スライダーの見た目（つまみ位置）と 1%〜100% の位置がズレないようCSSを統一補正
+      const sliderFixStyle = document.createElement('style');
+      sliderFixStyle.textContent = `
+        #inp-lead-grip-pgain {
+          display: block;
+          width: 100% !important;
+          margin: 4px 0 0 0 !important;
+          padding: 0 !important;
+          box-sizing: border-box !important;
+          accent-color: #fbbf24;
+        }
+      `;
+      document.head.appendChild(sliderFixStyle);
+
+      // 2. ラベル表記を「1秒リード時」へ更新し、スライダー属性(min=1, max=100)を確実に同期
+      function syncSliderLabelAndBounds() {
+        const inp = document.getElementById('inp-lead-grip-pgain');
+        const val = document.getElementById('val-lead-grip-pgain');
+        if (!inp) return;
+
+        if (inp.min !== '1' || inp.max !== '100') {
+          inp.min = '1';
+          inp.max = '100';
+          inp.step = '1';
+          inp.value = String(Math.max(1, Math.min(100, safeNum(state.leadGripPGainPct, 75))));
+        }
+        if (val) {
+          val.textContent = `${Math.round(safeNum(state.leadGripPGainPct, 75))}%`;
+        }
+        const labelSpan = inp.parentElement?.querySelector('span.text-amber-300');
+        if (labelSpan && labelSpan.textContent.includes('2秒')) {
+          labelSpan.innerHTML = `<i class="fa-solid fa-sliders mr-1"></i>上位3台・1秒リード時 グリップ＆Pゲイン`;
+        }
+      }
+
+      // 3. 1.0秒〜2.0秒未満のリード区間でも確実に currentLeadScale を目標維持率へ移行させる
+      let lastTime = performance.now();
+      function stepOneSecondLeadCheck(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars) && state.cars.length >= 2) {
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+          if (n >= 12) {
+            const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+            const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+            const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
+
+            const ranked = [...state.cars].filter(Boolean).map(car => {
+              const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+              const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+                ? car.totalProgress
+                : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+              return { car, prog };
+            }).sort((a, b) => b.prog - a.prog);
+
+            const topCount = Math.min(3, ranked.length - 1);
+            for (let r = 0; r < topCount; r++) {
+              const leader = ranked[r].car;
+              const chaser = ranked[r + 1].car;
+              if (!leader || !chaser) continue;
+
+              const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
+              const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
+              const gapSeconds = distPx / refSpd;
+
+              // 1.0秒〜2.0秒の区間でも目標維持率(targetRatio)へ滑らかに引き下げる
+              if (gapSeconds >= 1.0 && gapSeconds < 2.0) {
+                const cur = safeNum(leader.currentLeadScale, 1.0);
+                leader.currentLeadScale = cur + (targetRatio - cur) * Math.min(1.0, dt * 3.2);
+              }
+            }
+          }
+        }
+        requestAnimationFrame(stepOneSecondLeadCheck);
+      }
+      requestAnimationFrame(stepOneSecondLeadCheck);
+
+      setInterval(syncSliderLabelAndBounds, 250);
+    })();
+    // =========================================================================
+    // 【リード判定1.0秒化 ＆ スライダーつまみ位置・%数値一致修正パッチ（v14.42）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
