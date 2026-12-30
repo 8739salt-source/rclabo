@@ -11841,6 +11841,130 @@
     // =========================================================================
     // 【リード判定1.0秒化 ＆ スライダーつまみ位置・%数値一致修正パッチ（v14.42）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【統合安定版：初期全ウィンドウ非表示・走行時集中度のみ・1秒リード制御一本化（v14.43）】
+    // =========================================================================
+    (function applyCleanWindowsAndUnifiedOneSecLead() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // -----------------------------------------------------------------------
+      // 1. リロード時「全ウィンドウ非表示」＆ 走行時「集中度のみ表示」
+      // -----------------------------------------------------------------------
+      let manualOpenedPanels = new Set();
+
+      document.addEventListener('click', (e) => {
+        const target = e.target.closest('button, label, input');
+        if (!target) return;
+        const idAndText = `${target.id || ''} ${target.textContent || ''}`;
+        if (idAndText.includes('ランキング') || idAndText.includes('leaderboard') || idAndText.includes('timing')) {
+          manualOpenedPanels.add('timing');
+        }
+      }, true);
+
+      function enforceStrictWindowVisibility() {
+        const isSim = (state.mode === 'sim');
+        const isCourseOnly = document.body.classList.contains('ui-course-only');
+
+        // 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
+        const focusWin = document.getElementById('driver-focus-window');
+        if (focusWin) {
+          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
+        }
+
+        // 減速ポイントパレット：編集モードで手動ONにした時以外は非表示
+        const zonePal = document.getElementById('unified-speedzone-palette');
+        if (zonePal && !(state.mode === 'design' && state.editSpeedZoneMode)) {
+          zonePal.classList.add('hidden');
+          zonePal.style.display = 'none';
+        }
+
+        // ランキング（LIVE TIMING）等：手動で開くまでデフォルト非表示
+        if (!manualOpenedPanels.has('timing')) {
+          if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
+          const chkLb = document.getElementById('chk-show-leaderboard');
+          if (chkLb) chkLb.checked = false;
+
+          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(el => {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+          });
+        }
+      }
+
+      if (typeof setMode === 'function') {
+        const _origSetMode = setMode;
+        setMode = function(newMode) {
+          _origSetMode.apply(this, arguments);
+          enforceStrictWindowVisibility();
+        };
+      }
+
+      enforceStrictWindowVisibility();
+      setTimeout(enforceStrictWindowVisibility, 150);
+      setTimeout(enforceStrictWindowVisibility, 500);
+      setTimeout(enforceStrictWindowVisibility, 1000);
+
+      // -----------------------------------------------------------------------
+      // 2. 「上位3台・1.0秒リード時 グリップ＆Pゲイン維持率」の一本化制御（v14.40との拮抗解消）
+      // -----------------------------------------------------------------------
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isSyncingLeadScale = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isSyncingLeadScale || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+        isSyncingLeadScale = true;
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n >= 12) {
+          const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+          const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
+
+          const ranked = [...state.cars].filter(Boolean).map(car => {
+            const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+            const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+              ? car.totalProgress
+              : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+            return { car, prog };
+          }).sort((a, b) => b.prog - a.prog);
+
+          const leadOver1SecIds = new Set();
+          const topCount = Math.min(3, ranked.length - 1);
+          for (let r = 0; r < topCount; r++) {
+            const leader = ranked[r].car;
+            const chaser = ranked[r + 1].car;
+            if (!leader || !chaser) continue;
+
+            const distPx = Math.max(0, (ranked[r].prog - ranked[r + 1].prog) * trackLen);
+            const refSpd = Math.max(80, safeNum(chaser.speed, maxSpd * 0.75));
+            if ((distPx / refSpd) >= 1.0) {
+              leadOver1SecIds.add(leader.id);
+            }
+          }
+
+          state.cars.forEach(car => {
+            if (!car) return;
+            const goal = leadOver1SecIds.has(car.id) ? targetRatio : 1.0;
+            const cur = safeNum(car.currentLeadScale, 1.0);
+            car.currentLeadScale = cur + (goal - cur) * Math.min(1.0, dt * 3.0);
+          });
+        }
+
+        isSyncingLeadScale = false;
+      };
+    })();
+    // =========================================================================
+    // 【統合安定版：初期全ウィンドウ非表示・走行時集中度のみ・1秒リード制御一本化（v14.43）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
