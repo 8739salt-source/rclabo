@@ -11596,161 +11596,55 @@
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
-   
+       // =========================================================================
+    // 【設定パネル復旧 ＆ 起動時「設定パネル・順位表・情報データ」ネイティブ収納パッチ】
     // =========================================================================
-    // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】
-    // =========================================================================
-    (function initPinpointDefaultHiddenPanels() {
-      let bootApplied = false;
+    (function cleanBootPanelsWithNativeButtons() {
+      // 1. 強制的に書き込まれていた inline の display:none を解除し、元のボタン操作を100%復旧
+      const sb = document.getElementById('sidebar');
+      if (sb) sb.style.removeProperty('display');
 
-      // 対象となる3つ（設定パネル・順位表・情報データ）だけをピンポイントで初期非表示にする
-      function closeTargetThreePanelsOnBoot() {
-        if (bootApplied) return;
-
-        // 1. 設定パネル（右サイドバー）を閉じる
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) {
-          sidebar.classList.add('hidden');
-          sidebar.style.display = 'none';
+      document.querySelectorAll('.glass-panel, div').forEach(el => {
+        if (el.id === 'driver-focus-window' || el.id === 'unified-speedzone-palette') return;
+        if (el.style && el.style.display === 'none') {
+          el.style.removeProperty('display');
         }
-        if (typeof state.sidebarOpen === 'boolean') state.sidebarOpen = false;
+      });
 
-        // 2. 順位表（LIVE TIMING）を非表示にする
-        if (typeof state.showLeaderboard === 'boolean') state.showLeaderboard = false;
-        const chkLb = document.getElementById('chk-show-leaderboard');
-        if (chkLb) chkLb.checked = false;
-        document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard').forEach(el => {
-          el.classList.add('hidden');
-          el.style.display = 'none';
-        });
-
-        // 3. 情報データ（テレメトリHUD）を非表示にする
-        if (typeof state.showTelemetry === 'boolean') state.showTelemetry = false;
-        const chkTele = document.getElementById('chk-show-telemetry');
-        if (chkTele) chkTele.checked = false;
-        document.querySelectorAll('#telemetry-panel, #hud-telemetry').forEach(el => {
-          el.classList.add('hidden');
-          el.style.display = 'none';
-        });
-
-        // タイトル文字で判定する順位表・情報データ枠（下部操作バーは絶対に対象外）
-        document.querySelectorAll('.glass-panel').forEach(panel => {
-          if (panel.id === 'driver-focus-window' || panel.id === 'unified-speedzone-palette') return;
-          if (panel.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors')) return;
-          const headText = (panel.firstElementChild?.textContent || '').trim();
-          if (headText.includes('LIVE TIMING') || headText.includes('順位表') || headText.includes('テレメトリ') || headText.includes('情報データ')) {
-            panel.classList.add('hidden');
-            panel.style.display = 'none';
-          }
-        });
-      }
-
-      // 起動直後のDOM構築とデータ復元(applySaveData)が終わったタイミングで1回だけ適用
+      // 2. 起動直後（1回だけ）、開いている「設定パネル」「順位表」「情報データ」の元のボタンを押して閉じる
       setTimeout(() => {
-        closeTargetThreePanelsOnBoot();
-        bootApplied = true;
-      }, 350);
+        const allButtons = Array.from(document.querySelectorAll('button'));
 
-      // 「設定パネル」ボタンが押されたとき、inlineの display:none が残って開かないのを防止
-      document.addEventListener('click', (e) => {
-        const btn = e.target.closest('button, label, input');
-        if (!btn) return;
-        const idTxt = `${btn.id || ''} ${btn.textContent || ''}`;
-        if (idTxt.includes('sidebar') || idTxt.includes('設定')) {
-          const sb = document.getElementById('sidebar');
-          if (sb && sb.style.display === 'none') {
-            sb.style.removeProperty('display');
-          }
+        // A. 設定パネルが開いていれば閉じる
+        const sidebar = document.getElementById('sidebar');
+        const btnSetting = allButtons.find(b => (b.textContent || '').trim().includes('設定パネル'));
+        if (sidebar && btnSetting && !sidebar.classList.contains('hidden') && window.getComputedStyle(sidebar).display !== 'none') {
+          btnSetting.click();
         }
-      }, true);
-    })();
-    // =========================================================================
-    // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【元の右下「理想ライン」「センサー」ボタンの見た目・機能 そのまま復旧パッチ】
-    // =========================================================================
-    (function restoreOriginalBottomRightButtons() {
-      function unhideOriginalControls() {
-        // 画面上のすべてのボタン・ラベルから「理想ライン」「センサー」を持つ本来の要素を探す
-        document.querySelectorAll('button, label').forEach(el => {
-          const txt = (el.textContent || '').trim();
-          if (txt === '理想ライン' || txt === 'センサー' || txt.includes('理想ライン') || txt.includes('センサー')) {
-            // その要素自身と、親のツールバー枠(最大4階層上まで)の hidden / display:none を解除
-            let curr = el;
-            for (let i = 0; i < 5 && curr && curr !== document.body; i++) {
-              if (curr.id !== 'sidebar' && curr.id !== 'unified-speedzone-palette') {
-                curr.classList.remove('hidden');
-                curr.style.removeProperty('display');
-                curr.style.removeProperty('opacity');
-                curr.style.removeProperty('visibility');
-              }
-              curr = curr.parentElement;
-            }
-          }
-        });
-      }
 
-      unhideOriginalControls();
-      setTimeout(unhideOriginalControls, 200);
-      setTimeout(unhideOriginalControls, 600);
-    })();
-    // =========================================================================
-    // 【元の右下「理想ライン」「センサー」ボタンの見た目・機能 そのまま復旧パッチ】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【順位表（LIVE TIMING / ランキング）のみ初期非表示化パッチ】
-    // =========================================================================
-    (function hideLeaderboardOnlyOnBoot() {
-      let userOpenedLeaderboard = false;
+        // B. 「順位表」「情報データ」のウィンドウが開いていれば、対応する元のボタンを押して閉じる
+        ['順位表', '情報データ'].forEach(label => {
+          const targetBtn = allButtons.find(b => (b.textContent || '').trim() === label);
+          if (!targetBtn) return;
 
-      // 順位表の要素だけを特定して隠す（下部ボタンバーや右サイドバーは絶対に対象外）
-      function hideLeaderboardPanel() {
-        if (userOpenedLeaderboard) return;
-
-        // 1. 既知の順位表ID・データ属性
-        document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard, #standings-panel').forEach(el => {
-          el.classList.add('hidden');
-          el.style.display = 'none';
-        });
-
-        // 2. 「LIVE TIMING」または「順位」の見出しを持つ独立パネル（ボタン2個以上を含む操作バーは除外）
-        document.querySelectorAll('div').forEach(div => {
-          if (div.id === 'sidebar' || div.closest('#sidebar')) return;
-          if (div.id === 'driver-focus-window' || div.closest('#driver-focus-window')) return;
-          if (div.querySelectorAll('button, input').length >= 2) return;
-
-          const style = window.getComputedStyle(div);
-          if (style.position === 'fixed' || style.position === 'absolute') {
-            const firstLine = (div.firstElementChild?.textContent || '').trim();
-            if (firstLine === 'LIVE TIMING' || firstLine.includes('LIVE TIMING') || firstLine === '順位表') {
-              div.classList.add('hidden');
-              div.style.display = 'none';
-            }
-          }
-        });
-      }
-
-      // 順位表を開くボタンが押されたら手動表示を許可してロック解除
-      document.addEventListener('click', (e) => {
-        const btn = e.target.closest('button, label, input');
-        if (!btn) return;
-        const txt = `${btn.id || ''} ${btn.textContent || ''}`;
-        if (txt.includes('順位') || txt.includes('ランキング') || txt.includes('timing') || txt.includes('leaderboard')) {
-          userOpenedLeaderboard = true;
-          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard, #standings-panel').forEach(el => {
-            el.style.removeProperty('display');
+          // その見出しを持つウィンドウが現在画面に表示されているか確認
+          const isPanelVisible = Array.from(document.querySelectorAll('.glass-panel, div')).some(panel => {
+            if (panel === targetBtn || panel.contains(targetBtn)) return false;
+            if (panel.querySelectorAll('button').length >= 3) return false; // 下部操作バー自体は除外
+            const style = window.getComputedStyle(panel);
+            if (style.display === 'none' || panel.classList.contains('hidden')) return false;
+            if (style.position !== 'fixed' && style.position !== 'absolute') return false;
+            return (panel.textContent || '').includes(label);
           });
-        }
-      }, true);
 
-      hideLeaderboardPanel();
-      setTimeout(hideLeaderboardPanel, 150);
-      setTimeout(hideLeaderboardPanel, 450);
-      setTimeout(hideLeaderboardPanel, 900);
+          if (isPanelVisible) {
+            targetBtn.click();
+          }
+        });
+      }, 350);
     })();
     // =========================================================================
-    // 【順位表（LIVE TIMING / ランキング）のみ初期非表示化パッチ】 ここまで
+    // 【設定パネル復旧 ＆ 起動時「設定パネル・順位表・情報データ」ネイティブ収納パッチ】 ここまで
     // =========================================================================
 
   </script>
