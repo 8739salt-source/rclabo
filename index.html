@@ -11999,6 +11999,121 @@
     // =========================================================================
     // 【UI巻き添え非表示の完全復旧 ＆ 必要HUD正常表示パッチ（v14.48）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【操作バー完全維持 ＆ 情報フローティングウィンドウのみ初期非表示化パッチ（v14.49）】
+    // =========================================================================
+    (function setupSelectiveDefaultHiddenWindows() {
+      // 1. 「常に表示すべき操作バー・基本枠」かどうかを厳密に判定
+      function isAlwaysVisibleControlBar(el) {
+        if (!el) return true;
+        if (el.tagName === 'HEADER' || el.closest('header')) return true;
+        if (el.id === 'sidebar' || el.closest('#sidebar')) return true;
+        if (el.id === 'driver-focus-window' || el.closest('#driver-focus-window')) return true;
+        if (el.id === 'unified-speedzone-palette' || el.closest('#unified-speedzone-palette')) return true;
+
+        // 画面下部の操作ツールバー（ボタンやチェックボックスを2個以上含む操作パネル）は絶対に消さない
+        const interactiveCount = el.querySelectorAll('button, input, select').length;
+        if (interactiveCount >= 2) return true;
+        if (el.querySelector('#btn-toggle-sidebar, #chk-show-racingline, #chk-show-sensors, #chk-show-speedzones')) return true;
+
+        return false;
+      }
+
+      // 2. 「情報表示用のフローティングウィンドウ（テレメトリ・順位表・タイム表等）」だけを初期非表示にする
+      function applySelectiveWindowVisibility() {
+        const isSim = (state.mode === 'sim');
+        const isCourseOnly = document.body.classList.contains('ui-course-only');
+
+        // 集中度ウィンドウ：走行モード(sim)かつ「コースのみ」でない時だけ表示
+        const focusWin = document.getElementById('driver-focus-window');
+        if (focusWin) {
+          focusWin.style.display = (isSim && !isCourseOnly) ? 'flex' : 'none';
+        }
+
+        // 操作バー以外の .glass-panel（＝独立した情報HUDウィンドウ）を制御
+        document.querySelectorAll('.glass-panel').forEach(panel => {
+          if (isAlwaysVisibleControlBar(panel)) {
+            // 操作バーは絶対に表示を維持
+            panel.classList.remove('hidden');
+            panel.style.removeProperty('display');
+            return;
+          }
+
+          // 情報ウィンドウは、ユーザーが手動で開いた印(user-opened)がなければ非表示にする
+          if (!panel.classList.contains('user-opened')) {
+            panel.style.display = 'none';
+          } else {
+            panel.classList.remove('hidden');
+            panel.style.display = 'block';
+          }
+        });
+      }
+
+      // 3. 起動直後（リロード時）は情報ウィンドウ用のチェックボックスをOFFに揃える
+      function resetInfoWindowCheckboxesOnBoot() {
+        document.querySelectorAll('input[type="checkbox"]').forEach(chk => {
+          const id = (chk.id || '').toLowerCase();
+          // 走行表示のチェック（理想ライン・減速ポイント・センサー・気流線・範囲・オーラ）は維持し、HUD系だけOFF
+          const keepIds = ['chk-show-racingline', 'chk-show-speedzones', 'chk-show-sensors', 'chk-show-slipstream', 'chk-show-slipzone', 'chk-show-boostaura'];
+          if (!keepIds.includes(id) && (id.includes('hud') || id.includes('tele') || id.includes('board') || id.includes('timing') || id.includes('lap') || id.includes('stat') || id.includes('map'))) {
+            chk.checked = false;
+          }
+        });
+      }
+
+      // 4. 下部操作バーのボタン・チェックボックスを押したとき、該当する情報ウィンドウを開閉する
+      let lastToggleMs = 0;
+      document.addEventListener('click', (e) => {
+        const now = Date.now();
+        if (now - lastToggleMs < 100) return;
+
+        const ctrl = e.target.closest('button, label, input');
+        if (!ctrl || !isAlwaysVisibleControlBar(ctrl)) return;
+
+        const labelText = `${ctrl.id || ''} ${ctrl.textContent || ''}`.toLowerCase();
+        const topicGroups = [
+          ['ランキング', '順位', 'timing', 'leaderboard'],
+          ['テレメトリ', 'telemetry', '計器', '速度', 'hud'],
+          ['ラップ', 'タイム', 'lap', 'time', 'best'],
+          ['マップ', 'map', 'コース図']
+        ];
+
+        for (const keywords of topicGroups) {
+          if (keywords.some(k => labelText.includes(k))) {
+            lastToggleMs = now;
+            setTimeout(() => {
+              document.querySelectorAll('.glass-panel').forEach(panel => {
+                if (isAlwaysVisibleControlBar(panel)) return;
+                const panelSig = `${panel.id || ''} ${panel.textContent || ''}`.toLowerCase();
+                if (keywords.some(k => panelSig.includes(k))) {
+                  const nextOpen = !panel.classList.contains('user-opened');
+                  panel.classList.toggle('user-opened', nextOpen);
+                  panel.classList.toggle('hidden', !nextOpen);
+                  panel.style.display = nextOpen ? 'block' : 'none';
+                }
+              });
+            }, 25);
+            break;
+          }
+        }
+      }, true);
+
+      if (typeof refreshCleanUI === 'function') {
+        const _origRefresh = refreshCleanUI;
+        refreshCleanUI = function() {
+          _origRefresh.apply(this, arguments);
+          applySelectiveWindowVisibility();
+        };
+      }
+
+      resetInfoWindowCheckboxesOnBoot();
+      applySelectiveWindowVisibility();
+      setTimeout(() => { resetInfoWindowCheckboxesOnBoot(); applySelectiveWindowVisibility(); }, 200);
+      setTimeout(applySelectiveWindowVisibility, 650);
+    })();
+    // =========================================================================
+    // 【操作バー完全維持 ＆ 情報フローティングウィンドウのみ初期非表示化パッチ（v14.49）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
