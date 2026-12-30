@@ -11712,6 +11712,45 @@
     // =========================================================================
     // 【上位3台・2秒以上リード時のグリップ＆Pゲイン維持率（1〜100%）調整パッチ（v14.40）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】
+    // =========================================================================
+    (function hookPhysicsUpdateForLeadScale() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // RCCar.prototype.update の実行瞬間だけ、該当車両の grip と kp(Pゲイン) を実数値レベルで差し替える
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _origCarUpdate = RCCar.prototype.update;
+
+        RCCar.prototype.update = function(dt) {
+          const scale = (typeof this.currentLeadScale === 'number' && Number.isFinite(this.currentLeadScale))
+            ? Math.max(0.01, Math.min(1.0, this.currentLeadScale))
+            : 1.0;
+
+          if (scale < 0.995 && state && state.carSpec && state.ai) {
+            const origGrip = state.carSpec.grip;
+            const origKp = state.ai.kp;
+
+            // 1%〜100%のゲージ値通りに、本来のタイヤグリップとPゲインを物理計算へ直結反映
+            state.carSpec.grip = origGrip * scale;
+            state.ai.kp = origKp * scale;
+
+            try {
+              return _origCarUpdate.apply(this, arguments);
+            } finally {
+              // 他の車に影響しないよう即座に元の設定値へ復元
+              state.carSpec.grip = origGrip;
+              state.ai.kp = origKp;
+            }
+          }
+
+          return _origCarUpdate.apply(this, arguments);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
