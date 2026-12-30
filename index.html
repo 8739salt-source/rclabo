@@ -12997,6 +12997,67 @@
     // =========================================================================
     // 【エンドレス周回実況・映像シンクロ・声質調整・セリフカスタム統合版（v14.52）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況音声の音量設定スライダー（0%〜100%・自動保存）追加パッチ（v14.53）】
+    // =========================================================================
+    (function addVoiceCommentaryVolumeSlider() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      if (!state.voiceCfg) state.voiceCfg = {};
+      if (typeof state.voiceCfg.volume !== 'number') {
+        state.voiceCfg.volume = 0.85; // デフォルト85%
+      }
+
+      // SpeechSynthesis の発話時に設定音量を自動適用
+      if ('speechSynthesis' in window) {
+        const _prevSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+        window.speechSynthesis.speak = function(utter) {
+          if (utter && typeof utter === 'object') {
+            utter.volume = Math.max(0, Math.min(1, safeNum(state.voiceCfg.volume, 0.85)));
+          }
+          return _prevSpeak(utter);
+        };
+      }
+
+      // 「声質・トーン調整」欄の中に音量スライダーを追加
+      function mountVolumeControl() {
+        const rateInp = document.getElementById('inp-vc-rate');
+        if (!rateInp || document.getElementById('inp-vc-volume')) return;
+
+        const gridWrap = rateInp.closest('.grid');
+        if (!gridWrap) return;
+
+        const volDiv = document.createElement('div');
+        volDiv.className = 'pt-1';
+        const curPct = Math.round(safeNum(state.voiceCfg.volume, 0.85) * 100);
+        volDiv.innerHTML = `
+          <div class="flex justify-between mb-0.5 text-[10px]">
+            <span class="text-slate-300">実況音量</span>
+            <span id="val-vc-volume" class="font-mono-tech text-rose-300 font-bold">${curPct}%</span>
+          </div>
+          <input id="inp-vc-volume" type="range" min="0" max="100" step="5" value="${curPct}" style="display:block;width:100%;height:6px;margin:2px 0 0 0;padding:0;accent-color:#f43f5e;" />
+        `;
+        gridWrap.insertAdjacentElement('afterend', volDiv);
+
+        const volInp = document.getElementById('inp-vc-volume');
+        const volVal = document.getElementById('val-vc-volume');
+        volInp.oninput = () => {
+          const pct = Math.max(0, Math.min(100, parseInt(volInp.value, 10) || 0));
+          state.voiceCfg.volume = pct / 100;
+          volVal.textContent = `${pct}%`;
+          try {
+            localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg));
+          } catch (e) {}
+        };
+      }
+
+      setTimeout(mountVolumeControl, 500);
+      document.addEventListener('click', () => setTimeout(mountVolumeControl, 50));
+    })();
+    // =========================================================================
+    // 【実況音声の音量設定スライダー（0%〜100%・自動保存）追加パッチ（v14.53）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
