@@ -11596,70 +11596,7 @@
     // =========================================================================
     // 【2秒リード時 グリップ＆Pゲインの物理エンジン直結スケーリングパッチ（v14.41）】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【右下「理想ライン」「センサー」ボタン確実復活パッチ】
-    // =========================================================================
-    (function restoreBottomRightLineAndSensorControls() {
-      function ensureBottomRightBarVisible() {
-        // 1. 既存のチェックボックス・ラベルが hidden や display:none になっていれば強制復旧
-        ['chk-show-racingline', 'chk-show-sensors'].forEach(id => {
-          const inp = document.getElementById(id);
-          if (inp) {
-            let parent = inp.parentElement;
-            for (let i = 0; i < 4 && parent && parent !== document.body; i++) {
-              parent.classList.remove('hidden');
-              parent.style.removeProperty('display');
-              parent.style.removeProperty('opacity');
-              parent.style.removeProperty('visibility');
-              parent = parent.parentElement;
-            }
-          }
-        });
-
-        // 2. 万が一 DOM ごと消されていた場合は、画面右下に操作バーを再生成して機能を直結
-        if (!document.getElementById('chk-show-racingline') || !document.getElementById('chk-show-sensors')) {
-          let bar = document.getElementById('restored-bottom-right-controls');
-          if (!bar) {
-            bar = document.createElement('div');
-            bar.id = 'restored-bottom-right-controls';
-            bar.className = 'fixed bottom-3 right-3 z-30 glass-panel bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-1.5 shadow-lg flex items-center gap-3 text-xs';
-            bar.innerHTML = `
-              <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
-                <input id="chk-show-racingline" type="checkbox" ${state.showRacingLine !== false ? 'checked' : ''} class="accent-cyan-400" />
-                <span>理想ライン</span>
-              </label>
-              <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer select-none">
-                <input id="chk-show-sensors" type="checkbox" ${state.showSensors ? 'checked' : ''} class="accent-emerald-400" />
-                <span>センサー</span>
-              </label>
-            `;
-            document.body.appendChild(bar);
-
-            const chkLine = document.getElementById('chk-show-racingline');
-            const chkSens = document.getElementById('chk-show-sensors');
-            if (chkLine) {
-              chkLine.onchange = (e) => {
-                state.showRacingLine = e.target.checked;
-                if (typeof saveLabData === 'function') saveLabData();
-              };
-            }
-            if (chkSens) {
-              chkSens.onchange = (e) => {
-                state.showSensors = e.target.checked;
-                if (typeof saveLabData === 'function') saveLabData();
-              };
-            }
-          }
-        }
-      }
-
-      ensureBottomRightBarVisible();
-      setTimeout(ensureBottomRightBarVisible, 300);
-      setTimeout(ensureBottomRightBarVisible, 800);
-    })();
-    // =========================================================================
-    // 【右下「理想ライン」「センサー」ボタン確実復活パッチ】 ここまで
-    // =========================================================================
+   
     // =========================================================================
     // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】
     // =========================================================================
@@ -11729,6 +11666,37 @@
     })();
     // =========================================================================
     // 【初期起動時「設定パネル・順位表・情報データ」非表示 ＆ 走行時「集中度」表示（v14.45）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【元の右下「理想ライン」「センサー」ボタンの見た目・機能 そのまま復旧パッチ】
+    // =========================================================================
+    (function restoreOriginalBottomRightButtons() {
+      function unhideOriginalControls() {
+        // 画面上のすべてのボタン・ラベルから「理想ライン」「センサー」を持つ本来の要素を探す
+        document.querySelectorAll('button, label').forEach(el => {
+          const txt = (el.textContent || '').trim();
+          if (txt === '理想ライン' || txt === 'センサー' || txt.includes('理想ライン') || txt.includes('センサー')) {
+            // その要素自身と、親のツールバー枠(最大4階層上まで)の hidden / display:none を解除
+            let curr = el;
+            for (let i = 0; i < 5 && curr && curr !== document.body; i++) {
+              if (curr.id !== 'sidebar' && curr.id !== 'unified-speedzone-palette') {
+                curr.classList.remove('hidden');
+                curr.style.removeProperty('display');
+                curr.style.removeProperty('opacity');
+                curr.style.removeProperty('visibility');
+              }
+              curr = curr.parentElement;
+            }
+          }
+        });
+      }
+
+      unhideOriginalControls();
+      setTimeout(unhideOriginalControls, 200);
+      setTimeout(unhideOriginalControls, 600);
+    })();
+    // =========================================================================
+    // 【元の右下「理想ライン」「センサー」ボタンの見た目・機能 そのまま復旧パッチ】 ここまで
     // =========================================================================
 
   </script>
