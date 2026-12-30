@@ -10549,6 +10549,98 @@
     // =========================================================================
     // 【ピタづけ車間1/5確保 ＆ 非スリップ時のラインずらし追突防止パッチ（v14.23）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【前走車との常時ラインずらし走行（常時オフセット追突防止）パッチ（v14.24）】
+    // =========================================================================
+    (function enforceAlwaysOffsetFromLeadCar() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      const SAFE_GAP_DIST = ONE_CAR_LEN * 1.2; // 28.8px（車体1/5分の安全ギャップ）
+
+      let lastTime = performance.now();
+      function stepAlwaysOffset(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepAlwaysOffset);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepAlwaysOffset); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 35 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          let nearestFront = null;
+          let minFwd = Infinity;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 8 && fwd < 135 && Math.abs(lat) < trkWidth * 0.75) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.75 && fwd < minFwd) {
+                minFwd = fwd;
+                nearestFront = { other, oInfo, fwd, lat };
+              }
+            }
+          });
+
+          if (!nearestFront) return;
+
+          const { other, oInfo, fwd, lat } = nearestFront;
+          const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+
+          // 1. スリップ有無に関わらず、前車と真後ろが重ならないよう常に横へラインをずらす
+          const spacePos = (halfTrack - 7) - oInfo.signedLat;
+          const spaceNeg = oInfo.signedLat - (-halfTrack + 7);
+          const bestSide = spacePos >= spaceNeg ? 1 : -1;
+          const targetOffsetLat = Math.max(-(halfTrack - 8), Math.min(halfTrack - 8, oInfo.signedLat + bestSide * 20));
+
+          const latDiff = targetOffsetLat - info.signedLat;
+          if (Math.abs(latDiff) > 2.5) {
+            const offsetSteer = Math.max(-0.40, Math.min(0.40, latDiff / Math.max(14, trkWidth * 0.28)));
+            car.angle += offsetSteer * dt * 4.2;
+          }
+
+          // 2. まだ横ズレが完了していない(±14px未満)状態で接近しすぎた場合のみ減速して接触防止
+          if (Math.abs(lat) < 14 && fwd < SAFE_GAP_DIST + 14 && curSpd > otherSpd) {
+            const safeSpd = fwd <= SAFE_GAP_DIST ? otherSpd * 0.96 : Math.max(otherSpd, curSpd - baseBrake * 1.1 * dt);
+            const sc = safeSpd / Math.max(1, curSpd);
+            if (Number.isFinite(car.vx)) car.vx *= sc;
+            if (Number.isFinite(car.vy)) car.vy *= sc;
+            car.speed = safeSpd;
+          }
+        });
+
+        requestAnimationFrame(stepAlwaysOffset);
+      }
+      requestAnimationFrame(stepAlwaysOffset);
+    })();
+    // =========================================================================
+    // 【前走車との常時ラインずらし走行（常時オフセット追突防止）パッチ（v14.24）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
