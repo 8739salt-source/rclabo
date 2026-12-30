@@ -12655,6 +12655,348 @@
     // =========================================================================
     // 【熱血AI音声実況 ＆ ドライバー名（表示名・音声かな）設定システム（v14.51）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【エンドレス周回実況・映像シンクロ・声質調整・セリフカスタム統合版（v14.52）】（1/2）
+    // =========================================================================
+    (function initEndlessSyncedCustomCommentary() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      // デフォルトの実況設定（ゴール・ファイナルラップなし）
+      const DEFAULT_VOICE_CFG = {
+        pitch: 1.12,
+        rate: 1.25,
+        voiceName: '',
+        enStart: true,
+        enPass: true,
+        enCrash: true,
+        enZone: true,
+        enSlump: true,
+        enLead: true,
+        tplStart: 'シグナル消灯、一斉にスタート！',
+        tplPassTop: '抜いたーっ！{A}が{B}をかわしてトップ浮上！',
+        tplPassNormal: '{A}、{B}をパスして{R}位へ！',
+        tplCrash: 'うわっと接触！{A}がスピン！',
+        tplZone: '{A}、集中度アップでゾーン突入！',
+        tplSlump: 'ああっと{A}、集中が切れてスランプだ！',
+        tplLead: '独走の{A}、グリップが苦しくなってきたか！'
+      };
+
+      state.voiceCfg = Object.assign({}, DEFAULT_VOICE_CFG, state.voiceCfg || {});
+      try {
+        const raw = localStorage.getItem(VOICE_CFG_KEY);
+        if (raw) Object.assign(state.voiceCfg, JSON.parse(raw));
+      } catch (e) {}
+
+      function saveVoiceCfg() {
+        try {
+          localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg));
+        } catch (e) {}
+      }
+
+      function getKanaById(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      // 1. SpeechSynthesis の発話設定をフックして、選択された声質・高さ・スピードを適用
+      // さらに v14.51 側の古いファイナルラップ・ゴール実況をブロック
+      if ('speechSynthesis' in window) {
+        const _origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+        window.speechSynthesis.speak = function(utter) {
+          if (utter && typeof utter === 'object') {
+            const txt = String(utter.text || '');
+            // ゴール・ファイナルラップ・v14.51の古い過敏な順位実況はブロックして本パッチに一本化
+            if (txt.includes('ファイナルラップ') || txt.includes('チェッカーフラッグ') || txt.includes('の隙を突いて') || txt.includes('をかわしてトップに躍り出た')) {
+              return;
+            }
+            const voices = window.speechSynthesis.getVoices() || [];
+            if (state.voiceCfg.voiceName) {
+              const found = voices.find(v => v.name === state.voiceCfg.voiceName);
+              if (found) utter.voice = found;
+            }
+            utter.pitch = Math.max(0.5, Math.min(2.0, safeNum(state.voiceCfg.pitch, 1.12)));
+            utter.rate = Math.max(0.7, Math.min(1.8, safeNum(state.voiceCfg.rate, 1.25)));
+          }
+          return _origSpeak(utter);
+        };
+      }
+
+      let lastSpeakAt = 0;
+      const cdMap = new Map();
+
+      function sayLive(text, urgent = false, cdKey = '', cdSec = 4.0) {
+        if (!state.voiceCommentaryEnabled || !('speechSynthesis' in window) || !text) return;
+        const now = performance.now();
+        if (cdKey) {
+          if (now - (cdMap.get(cdKey) || 0) < cdSec * 1000) return;
+          cdMap.set(cdKey, now);
+        }
+        const synth = window.speechSynthesis;
+        if (urgent) {
+          synth.cancel();
+        } else if (synth.speaking && (now - lastSpeakAt < 2200)) {
+          return;
+        }
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'ja-JP';
+        lastSpeakAt = now;
+        synth.speak(u);
+      }
+
+      // 2. 映像とズレない確定オーバーテイク ＆ 各イベント監視（エンドレス周回対応）
+      const confirmedRankMap = new Map();
+      const pendingPassTimers = new Map();
+      const zoneHoldSet = new Set();
+      const crashHoldSet = new Set();
+      let prevCdActive = false;
+      let lastStepTime = performance.now();
+
+      function stepEndlessCommentarySync(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastStepTime) / 1000));
+        lastStepTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars) || state.cars.length === 0) {
+          prevCdActive = Boolean(state.countdownActive);
+          confirmedRankMap.clear();
+          pendingPassTimers.clear();
+          requestAnimationFrame(stepEndlessCommentarySync);
+          return;
+        }
+
+        // スタートシグナル消灯
+        if (prevCdActive && !state.countdownActive && state.voiceCfg.enStart) {
+          sayLive(state.voiceCfg.tplStart, true, 'evt_start', 6);
+        }
+        prevCdActive = Boolean(state.countdownActive);
+        if (state.countdownActive) {
+          requestAnimationFrame(stepEndlessCommentarySync);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepEndlessCommentarySync); return; }
+
+        const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+        const ranked = [...state.cars].filter(Boolean).map(car => {
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+          return { car, prog };
+        }).sort((a, b) => b.prog - a.prog);
+
+        if (confirmedRankMap.size === 0) {
+          ranked.forEach((item, idx) => confirmedRankMap.set(item.car.id, idx + 1));
+        }
+
+        ranked.forEach((item, idx) => {
+          const car = item.car;
+          const curRank = idx + 1;
+          const prevRank = confirmedRankMap.get(car.id) || curRank;
+          const nameA = getKanaById(car.id);
+
+          // A. 確定オーバーテイク（1台分22px以上前に出て0.35秒キープした瞬間）
+          if (curRank < prevRank && item.prog > 0.12) {
+            const behindItem = ranked[idx + 1];
+            const gapPx = behindItem ? ((item.prog - behindItem.prog) * trackLen) : 30;
+            if (gapPx >= 22) {
+              const hold = (pendingPassTimers.get(car.id) || 0) + dt;
+              pendingPassTimers.set(car.id, hold);
+              if (hold >= 0.35) {
+                confirmedRankMap.set(car.id, curRank);
+                pendingPassTimers.delete(car.id);
+                if (state.voiceCfg.enPass && behindItem) {
+                  const nameB = getKanaById(behindItem.car.id);
+                  const rawTpl = (curRank === 1) ? state.voiceCfg.tplPassTop : state.voiceCfg.tplPassNormal;
+                  const msg = rawTpl.replace(/\{A\}/g, nameA).replace(/\{B\}/g, nameB).replace(/\{R\}/g, String(curRank));
+                  sayLive(msg, true, `pass_${car.id}`, 3.5);
+                }
+              }
+            }
+          } else {
+            pendingPassTimers.delete(car.id);
+            if (curRank > prevRank) confirmedRankMap.set(car.id, curRank);
+          }
+
+          // B. クラッシュ・スピン
+          const isCrash = safeNum(car.crashNoControlTimer, 0) > 0.2;
+          if (isCrash && !crashHoldSet.has(car.id) && state.voiceCfg.enCrash) {
+            sayLive(state.voiceCfg.tplCrash.replace(/\{A\}/g, nameA), true, `crash_${car.id}`, 5.0);
+          }
+          if (isCrash) crashHoldSet.add(car.id);
+          else crashHoldSet.delete(car.id);
+
+          // C. ZONE突入
+          const focus = safeNum(car.driverFocus, 70);
+          const isZone = focus >= 90;
+          if (isZone && !zoneHoldSet.has(car.id) && state.voiceCfg.enZone) {
+            sayLive(state.voiceCfg.tplZone.replace(/\{A\}/g, nameA), false, `zone_${car.id}`, 10.0);
+          }
+          if (isZone) zoneHoldSet.add(car.id);
+          else zoneHoldSet.delete(car.id);
+
+          // D. スランプ急落
+          if (car.isFastDroppingTo30 && focus <= 32 && state.voiceCfg.enSlump) {
+            sayLive(state.voiceCfg.tplSlump.replace(/\{A\}/g, nameA), false, `slump_${car.id}`, 10.0);
+          }
+
+          // E. 1秒リード・3秒差ハンデ発動
+          if (curRank <= 3 && safeNum(car.currentLeadScale, 1.0) < 0.85 && state.voiceCfg.enLead) {
+            sayLive(state.voiceCfg.tplLead.replace(/\{A\}/g, nameA), false, `lead_${car.id}`, 15.0);
+          }
+        });
+
+        requestAnimationFrame(stepEndlessCommentarySync);
+      }
+      requestAnimationFrame(stepEndlessCommentarySync);
+
+      // 3. 設定パネル「車両/台数」タブに「声質・高さ調整 ＆ 実況項目ON/OFF ＆ セリフ編集UI」を追加
+      function mountVoiceCustomEditorUI() {
+        const drvBox = document.getElementById('driver-names-config-box');
+        if (!drvBox || document.getElementById('voice-custom-editor-wrap')) return;
+
+        // v14.51の単体スピード欄があれば新しい統合UIに置き換える
+        const oldRateRow = document.getElementById('inp-voice-rate')?.closest('.pt-1');
+        if (oldRateRow) oldRateRow.remove();
+
+        const wrap = document.createElement('div');
+        wrap.id = 'voice-custom-editor-wrap';
+        wrap.className = 'pt-2 mt-1.5 border-t border-slate-800/80 space-y-2.5 text-[10px]';
+        wrap.innerHTML = `
+          <div class="space-y-1.5">
+            <span class="font-bold text-rose-300 uppercase tracking-wider block"><i class="fa-solid fa-sliders mr-1"></i>声質・トーン調整</span>
+            <div>
+              <span class="text-slate-300 block mb-0.5">音声タイプ（日本語ボイス）</span>
+              <select id="sel-vc-voice" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-200 outline-none focus:border-rose-400">
+                <option value="">自動選択（標準日本語）</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <div class="flex justify-between mb-0.5"><span class="text-slate-300">声の高さ</span><span id="val-vc-pitch" class="font-mono-tech text-rose-300 font-bold">${state.voiceCfg.pitch.toFixed(2)}</span></div>
+                <input id="inp-vc-pitch" type="range" min="0.70" max="1.50" step="0.05" value="${state.voiceCfg.pitch}" style="display:block;width:100%;height:6px;margin:2px 0 0 0;padding:0;accent-color:#f43f5e;" />
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5"><span class="text-slate-300">話す速さ</span><span id="val-vc-rate" class="font-mono-tech text-rose-300 font-bold">${state.voiceCfg.rate.toFixed(2)}x</span></div>
+                <input id="inp-vc-rate" type="range" min="0.85" max="1.60" step="0.05" value="${state.voiceCfg.rate}" style="display:block;width:100%;height:6px;margin:2px 0 0 0;padding:0;accent-color:#f43f5e;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-2 border-t border-slate-800/80">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-rose-300 uppercase tracking-wider"><i class="fa-solid fa-comment-dots mr-1"></i>実況項目 ON/OFF ＆ セリフ編集</span>
+              <button id="btn-vc-reset-tpl" type="button" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9px] text-slate-300 border border-slate-700">初期文に戻す</button>
+            </div>
+            <div class="text-[9px] text-slate-400">※ <code class="text-rose-300">{A}</code>=対象車 / <code class="text-rose-300">{B}</code>=相手車 / <code class="text-rose-300">{R}</code>=順位</div>
+
+            <div class="space-y-1.5">
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enStart" ${state.voiceCfg.enStart ? 'checked' : ''} class="accent-rose-400" /><span>スタート時</span></label>
+                <input type="text" data-vc-tpl="tplStart" value="${state.voiceCfg.tplStart}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enPass" ${state.voiceCfg.enPass ? 'checked' : ''} class="accent-rose-400" /><span>オーバーテイク（1位浮上 / 通常）</span></label>
+                <input type="text" data-vc-tpl="tplPassTop" value="${state.voiceCfg.tplPassTop}" placeholder="トップ浮上時" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400 mb-1" />
+                <input type="text" data-vc-tpl="tplPassNormal" value="${state.voiceCfg.tplPassNormal}" placeholder="2位以下浮上時" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enCrash" ${state.voiceCfg.enCrash ? 'checked' : ''} class="accent-rose-400" /><span>接触スピン・コースアウト</span></label>
+                <input type="text" data-vc-tpl="tplCrash" value="${state.voiceCfg.tplCrash}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enZone" ${state.voiceCfg.enZone ? 'checked' : ''} class="accent-rose-400" /><span>集中度 ZONE突入（90%以上）</span></label>
+                <input type="text" data-vc-tpl="tplZone" value="${state.voiceCfg.tplZone}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enSlump" ${state.voiceCfg.enSlump ? 'checked' : ''} class="accent-rose-400" /><span>集中切れスランプ急落（30%）</span></label>
+                <input type="text" data-vc-tpl="tplSlump" value="${state.voiceCfg.tplSlump}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+
+              <div class="space-y-0.5">
+                <label class="flex items-center gap-1.5 text-slate-200 cursor-pointer"><input type="checkbox" data-vc-chk="enLead" ${state.voiceCfg.enLead ? 'checked' : ''} class="accent-rose-400" /><span>独走ハンデ発生（1秒リード・3秒差）</span></label>
+                <input type="text" data-vc-tpl="tplLead" value="${state.voiceCfg.tplLead}" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-rose-400" />
+              </div>
+            </div>
+          </div>
+        `;
+        drvBox.appendChild(wrap);
+
+        // 日本語ボイス一覧の取得＆選択
+        const selVoice = document.getElementById('sel-vc-voice');
+        const fillVoices = () => {
+          if (!('speechSynthesis' in window) || !selVoice) return;
+          const jaList = (window.speechSynthesis.getVoices() || []).filter(v => v.lang && v.lang.includes('ja'));
+          selVoice.innerHTML = `<option value="">自動選択（標準日本語）</option>` +
+            jaList.map(v => `<option value="${v.name}" ${v.name === state.voiceCfg.voiceName ? 'selected' : ''}>${v.name}</option>`).join('');
+        };
+        fillVoices();
+        setTimeout(fillVoices, 350);
+        if ('speechSynthesis' in window) window.speechSynthesis.addEventListener('voiceschanged', fillVoices);
+
+        selVoice.onchange = () => {
+          state.voiceCfg.voiceName = selVoice.value;
+          saveVoiceCfg();
+        };
+
+        // 高さ・速さスライダー
+        const pInp = document.getElementById('inp-vc-pitch'), pVal = document.getElementById('val-vc-pitch');
+        const rInp = document.getElementById('inp-vc-rate'), rVal = document.getElementById('val-vc-rate');
+        pInp.oninput = () => {
+          state.voiceCfg.pitch = parseFloat(pInp.value) || 1.12;
+          pVal.textContent = state.voiceCfg.pitch.toFixed(2);
+          saveVoiceCfg();
+        };
+        rInp.oninput = () => {
+          state.voiceCfg.rate = parseFloat(rInp.value) || 1.25;
+          rVal.textContent = `${state.voiceCfg.rate.toFixed(2)}x`;
+          saveVoiceCfg();
+        };
+
+        // チェックボックス＆セリフ入力欄の自動保存
+        wrap.querySelectorAll('input[data-vc-chk]').forEach(chk => {
+          chk.onchange = () => {
+            state.voiceCfg[chk.dataset.vcChk] = chk.checked;
+            saveVoiceCfg();
+          };
+        });
+        wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+          inp.oninput = () => {
+            state.voiceCfg[inp.dataset.vcTpl] = inp.value;
+            saveVoiceCfg();
+          };
+        });
+
+        // 初期セリフに戻すボタン
+        document.getElementById('btn-vc-reset-tpl').onclick = () => {
+          Object.assign(state.voiceCfg, {
+            tplStart: DEFAULT_VOICE_CFG.tplStart,
+            tplPassTop: DEFAULT_VOICE_CFG.tplPassTop,
+            tplPassNormal: DEFAULT_VOICE_CFG.tplPassNormal,
+            tplCrash: DEFAULT_VOICE_CFG.tplCrash,
+            tplZone: DEFAULT_VOICE_CFG.tplZone,
+            tplSlump: DEFAULT_VOICE_CFG.tplSlump,
+            tplLead: DEFAULT_VOICE_CFG.tplLead
+          });
+          wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+            inp.value = state.voiceCfg[inp.dataset.vcTpl];
+          });
+          saveVoiceCfg();
+        };
+      }
+
+      setTimeout(mountVoiceCustomEditorUI, 450);
+      document.addEventListener('click', () => setTimeout(mountVoiceCustomEditorUI, 50));
+    })();
+    // =========================================================================
+    // 【エンドレス周回実況・映像シンクロ・声質調整・セリフカスタム統合版（v14.52）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
