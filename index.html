@@ -11792,6 +11792,64 @@
     // =========================================================================
     // 【一瞬表示ゼロ化・全ウィンドウ初期非表示・ボタン完全連動・1秒リード統合版（v14.45）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【1位と最下位が3.0秒以上離れた時にもグリップ＆Pゲイン低下を発動するパッチ（v14.46）】
+    // =========================================================================
+    (function addFirstToLastThreeSecGapRule() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isCheckingPackSpread = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isCheckingPackSpread || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars) || state.cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+        isCheckingPackSpread = true;
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n >= 12) {
+          const trackLen = Math.max(200, safeNum(state.trackLength, n * 10));
+          const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+          const targetRatio = Math.max(0.01, Math.min(1.0, safeNum(state.leadGripPGainPct, 75) / 100));
+
+          const ranked = [...state.cars].filter(Boolean).map(car => {
+            const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+            const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+              ? car.totalProgress
+              : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+            return { car, prog };
+          }).sort((a, b) => b.prog - a.prog);
+
+          const firstCar = ranked[0].car;
+          const lastCar = ranked[ranked.length - 1].car;
+
+          if (firstCar && lastCar && firstCar !== lastCar) {
+            const totalSpreadPx = Math.max(0, (ranked[0].prog - ranked[ranked.length - 1].prog) * trackLen);
+            const lastSpd = Math.max(80, safeNum(lastCar.speed, maxSpd * 0.75));
+            const firstToLastGapSec = totalSpreadPx / lastSpd;
+
+            // 1位と最下位の差が 3.0秒以上 離れたら、1位（先頭車）にグリップ＆Pゲイン低下を適用
+            if (firstToLastGapSec >= 3.0) {
+              const cur = safeNum(firstCar.currentLeadScale, 1.0);
+              firstCar.currentLeadScale = cur + (targetRatio - cur) * Math.min(1.0, dt * 3.5);
+            }
+          }
+        }
+
+        isCheckingPackSpread = false;
+      };
+    })();
+    // =========================================================================
+    // 【1位と最下位が3.0秒以上離れた時にもグリップ＆Pゲイン低下を発動するパッチ（v14.46）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
