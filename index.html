@@ -11016,6 +11016,45 @@
     // =========================================================================
     // 【ドライバー集中度サイクル（70%→90%ZONE→100%→70%回帰）＆可動ウィンドウ（v14.32）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【集中度クールダウン10倍速落下 ＆ 30%スランプ回帰パッチ（v14.33）】
+    // =========================================================================
+    (function tuneFastBurnoutDropTo30() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      let lastTime = performance.now();
+      function stepFastBurnoutDrop(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const cycleScale = Math.max(0, safeNum(state.focusCycleSpeedPct, 100)) / 100;
+
+          state.cars.forEach(car => {
+            if (!car || typeof car.driverFocus !== 'number') return;
+
+            // 100%到達後のクールダウン（▼）中：v14.32の10倍のスピードで30%まで急降下させる
+            if (car.focusCooldownPhase) {
+              // v14.32側で既に 1.35*dt 引かれているため、残り 9倍分(12.15*dt) を追加で減算して合計10倍速にする
+              const extraDrop = 12.15 * cycleScale * dt;
+              car.driverFocus -= extraDrop;
+
+              // 30%まで落ちきったらクールダウン終了 → 再び30%から上昇サイクルへ復帰
+              if (car.driverFocus <= 30.0) {
+                car.driverFocus = 30.0;
+                car.focusCooldownPhase = false;
+              }
+            }
+          });
+        }
+
+        requestAnimationFrame(stepFastBurnoutDrop);
+      }
+      requestAnimationFrame(stepFastBurnoutDrop);
+    })();
+    // =========================================================================
+    // 【集中度クールダウン10倍速落下 ＆ 30%スランプ回帰パッチ（v14.33）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
