@@ -11295,6 +11295,113 @@
     // =========================================================================
     // 【集中度100%到達時の3秒間ピーク維持 ＆ その後30%急落パッチ（v14.36）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スランプ期ハードペナルティ ＆ 車体シンクロゆっくり順位入れ替えパッチ（v14.37）】
+    // =========================================================================
+    (function applyHardSlumpAndSyncedRankAnimation() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. スランプ期（70%未満、特に30%〜50%の燃え尽き直後）のハードペナルティ物理
+      let lastTime = performance.now();
+      function stepHardSlumpPenalty(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+          if (n >= 12) {
+            const maxCurv = Math.max(0.001, safeNum(state.maxRaceCurv, 0.015));
+            const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+            const baseAccel = Math.max(50, safeNum(state.carSpec.accel, 300));
+
+            state.cars.forEach(car => {
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+              if (safeNum(state.launchHoldTimer, 0) > 0.5 || safeNum(car.crashNoControlTimer, 0) > 0) return;
+
+              const focus = safeNum(car.driverFocus, 70);
+              if (focus >= 70) return; // 70%以上はペナルティなし
+
+              // 70%→30% に向かって 0.0 → 1.0 に強まるスランプ深度
+              const slumpDepth = Math.min(1.0, Math.max(0, (70 - focus) / 40));
+
+              const isMain = (car.id === 1 || car.isMain === true);
+              const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+              const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+
+              const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+              if (curSpd < 45) return;
+
+              // A. ハードペナルティ：最高速 最大-7% ＆ 立ち上がり加速 最大-18% 鈍化
+              const topPenaltyRatio = 0.07 * slumpDepth;
+              const penalizedTop = maxSpd * spdMult * (1.0 - topPenaltyRatio);
+              if (curSpd > penalizedTop) {
+                const trimSpd = Math.max(penalizedTop, curSpd - (maxSpd * topPenaltyRatio * 1.8) * dt);
+                const sc = trimSpd / Math.max(1, curSpd);
+                if (Number.isFinite(car.vx)) car.vx *= sc;
+                if (Number.isFinite(car.vy)) car.vy *= sc;
+                car.speed = trimSpd;
+              } else if (car.throttle > 0.3 && !car.isBrakingNow) {
+                // 立ち上がり加速の鈍化（-18%分を押し戻す）
+                const accelDrag = baseAccel * accMult * (0.18 * slumpDepth) * dt;
+                const nextSpd = Math.max(35, curSpd - accelDrag);
+                const sc = nextSpd / Math.max(1, curSpd);
+                if (Number.isFinite(car.vx)) car.vx *= sc;
+                if (Number.isFinite(car.vy)) car.vy *= sc;
+                car.speed = nextSpd;
+              }
+
+              // B. ハードペナルティ：コーナー進入のブレーキ遅れ膨らみ（3.0倍相当）＆ ライン乱れ拡大
+              const info = getNearestTrackInfo(car.x, car.y);
+              const pt = s[info.index];
+              if (pt) {
+                const curv = safeNum(pt.curvature, 0);
+                const relCurv = Math.min(1.0, Math.abs(curv) / maxCurv);
+
+                if (relCurv > 0.32 && curSpd > maxSpd * 0.48) {
+                  const outSign = curv > 0 ? -1 : 1;
+                  // 30%スランプ時はカーブ進入で大きくアウトへ膨らみ、縁石・コースアウトしやすくなる
+                  const widePush = slumpDepth * relCurv * curSpd * 0.24;
+                  car.x += pt.nx * outSign * widePush * dt;
+                  car.y += pt.ny * outSign * widePush * dt;
+                  car.angle += (-Math.sign(curv)) * slumpDepth * relCurv * 0.32 * dt;
+                }
+              }
+            });
+          }
+        }
+        requestAnimationFrame(stepHardSlumpPenalty);
+      }
+      requestAnimationFrame(stepHardSlumpPenalty);
+
+      // 2. 集中度バーのカード入れ替えアニメーションを「車体の追い抜きとシンクロする 1.15秒」にゆっくり化
+      const styleSheet = document.createElement('style');
+      styleSheet.textContent = `
+        #focus-win-body [data-focus-car-id] {
+          will-change: transform;
+        }
+      `;
+      document.head.appendChild(styleSheet);
+
+      // 既存の Element.prototype.animate や style.transition をフックして 0.38s を 1.15s にゆっくり同期
+      const origSetProp = CSSStyleDeclaration.prototype.setProperty;
+      const origTransitionDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'transition');
+      if (origTransitionDesc && origTransitionDesc.set) {
+        Object.defineProperty(CSSStyleDeclaration.prototype, 'transition', {
+          get() { return origTransitionDesc.get.call(this); },
+          set(val) {
+            if (typeof val === 'string' && val.includes('0.38s')) {
+              val = val.replace('0.38s', '1.15s');
+            }
+            origTransitionDesc.set.call(this, val);
+          },
+          configurable: true
+        });
+      }
+    })();
+    // =========================================================================
+    // 【スランプ期ハードペナルティ ＆ 車体シンクロゆっくり順位入れ替えパッチ（v14.37）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
