@@ -11698,6 +11698,60 @@
     // =========================================================================
     // 【元の右下「理想ライン」「センサー」ボタンの見た目・機能 そのまま復旧パッチ】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【順位表（LIVE TIMING / ランキング）のみ初期非表示化パッチ】
+    // =========================================================================
+    (function hideLeaderboardOnlyOnBoot() {
+      let userOpenedLeaderboard = false;
+
+      // 順位表の要素だけを特定して隠す（下部ボタンバーや右サイドバーは絶対に対象外）
+      function hideLeaderboardPanel() {
+        if (userOpenedLeaderboard) return;
+
+        // 1. 既知の順位表ID・データ属性
+        document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard, #standings-panel').forEach(el => {
+          el.classList.add('hidden');
+          el.style.display = 'none';
+        });
+
+        // 2. 「LIVE TIMING」または「順位」の見出しを持つ独立パネル（ボタン2個以上を含む操作バーは除外）
+        document.querySelectorAll('div').forEach(div => {
+          if (div.id === 'sidebar' || div.closest('#sidebar')) return;
+          if (div.id === 'driver-focus-window' || div.closest('#driver-focus-window')) return;
+          if (div.querySelectorAll('button, input').length >= 2) return;
+
+          const style = window.getComputedStyle(div);
+          if (style.position === 'fixed' || style.position === 'absolute') {
+            const firstLine = (div.firstElementChild?.textContent || '').trim();
+            if (firstLine === 'LIVE TIMING' || firstLine.includes('LIVE TIMING') || firstLine === '順位表') {
+              div.classList.add('hidden');
+              div.style.display = 'none';
+            }
+          }
+        });
+      }
+
+      // 順位表を開くボタンが押されたら手動表示を許可してロック解除
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('button, label, input');
+        if (!btn) return;
+        const txt = `${btn.id || ''} ${btn.textContent || ''}`;
+        if (txt.includes('順位') || txt.includes('ランキング') || txt.includes('timing') || txt.includes('leaderboard')) {
+          userOpenedLeaderboard = true;
+          document.querySelectorAll('#leaderboard-panel, #live-timing-panel, #race-leaderboard, #standings-panel').forEach(el => {
+            el.style.removeProperty('display');
+          });
+        }
+      }, true);
+
+      hideLeaderboardPanel();
+      setTimeout(hideLeaderboardPanel, 150);
+      setTimeout(hideLeaderboardPanel, 450);
+      setTimeout(hideLeaderboardPanel, 900);
+    })();
+    // =========================================================================
+    // 【順位表（LIVE TIMING / ランキング）のみ初期非表示化パッチ】 ここまで
+    // =========================================================================
 
   </script>
 </body>
