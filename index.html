@@ -10324,6 +10324,275 @@
     // =========================================================================
     // 【1本化オーバーテイク ＆ 車体1/5追突防止統合パッチ（v14.29）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【統合リアル接触システム：パーソナルスペース回避 ＆ 大事故スピン・操舵不能（v14.30）】（1/2）
+    // =========================================================================
+    (function initRealisticContactAndAvoidanceSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+      const MIN_LATERAL_GAP = 16.5; // 並走時の最低横間隔（車幅11px＋緩衝スペース5.5px）
+      const SAFE_LONG_GAP = 29.0;   // 前後の安全車間距離（バンパー間1/5スペース）
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          if (Array.isArray(state.cars)) {
+            state.cars.forEach(c => {
+              if (!c) return;
+              c.crashSpinVel = 0;
+              c.crashNoControlTimer = 0;
+              c.crashGripLossTimer = 0;
+              c.contactCooldownMap = new Map();
+            });
+          }
+        };
+      }
+
+      let lastTime = performance.now();
+      function stepPersonalSpaceAvoidance(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepPersonalSpaceAvoidance);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12) { requestAnimationFrame(stepPersonalSpaceAvoidance); return; }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const baseBrake = Math.max(50, safeNum(state.carSpec.brake, 440));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          if (typeof car.crashNoControlTimer !== 'number') {
+            car.crashSpinVel = 0;
+            car.crashNoControlTimer = 0;
+            car.crashGripLossTimer = 0;
+            car.contactCooldownMap = new Map();
+          }
+          if (car.crashNoControlTimer > 0) car.crashNoControlTimer = Math.max(0, car.crashNoControlTimer - dt);
+          if (car.crashGripLossTimer > 0) car.crashGripLossTimer = Math.max(0, car.crashGripLossTimer - dt);
+          if (car.contactCooldownMap.size > 0) {
+            for (const [id, rem] of car.contactCooldownMap.entries()) {
+              if (rem - dt <= 0) car.contactCooldownMap.delete(id);
+              else car.contactCooldownMap.set(id, rem - dt);
+            }
+          }
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        // 1. パーソナルスペースによる接触回避（並走幅確保・板挟み譲り合い・追突防止）
+        carInfos.forEach(({ car, info }) => {
+          if (car.crashNoControlTimer > 0 || safeNum(state.launchHoldTimer, 0) > 0.5) return;
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 35) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 65) return;
+
+            let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.85) return;
+
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+            const absLat = Math.abs(lat);
+
+            // 【並走時のパーソナルスペース確保】横並び（前後 -22px 〜 +24px）で横間隔が狭すぎる場合
+            if (fwd > -22 && fwd < 24 && absLat < MIN_LATERAL_GAP) {
+              const pushAwayDir = (info.signedLat >= oInfo.signedLat) ? 1 : -1;
+              // コース端（壁）に押し付けられそうな場合は無理に逃げず相手側へわずかに譲る
+              const desiredLat = Math.max(-(halfTrack - 7), Math.min(halfTrack - 7, oInfo.signedLat + pushAwayDir * MIN_LATERAL_GAP));
+              const latDiff = desiredLat - info.signedLat;
+              const avoidSteer = Math.max(-0.28, Math.min(0.28, latDiff / Math.max(16, trkWidth * 0.32)));
+              car.angle += avoidSteer * dt * 3.2;
+            }
+
+            // 【前方のパーソナルスペース確保】同レーン上で前車に近づきすぎた場合の追突防止
+            if (fwd > 12 && fwd < 48 && absLat < 13.5) {
+              const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+              const closing = curSpd - otherSpd;
+              if (closing > 0) {
+                const ratio = Math.max(0, Math.min(1, (fwd - SAFE_LONG_GAP) / (48 - SAFE_LONG_GAP)));
+                const targetSpd = otherSpd + closing * ratio * 0.35;
+                if (curSpd > targetSpd) {
+                  const nextSpd = Math.max(targetSpd, curSpd - Math.max(baseBrake * 0.95, closing * 4.5) * dt);
+                  const sc = nextSpd / Math.max(1, curSpd);
+                  if (Number.isFinite(car.vx)) car.vx *= sc;
+                  if (Number.isFinite(car.vy)) car.vy *= sc;
+                  car.speed = nextSpd;
+                }
+              }
+            }
+          });
+        });
+
+        requestAnimationFrame(stepPersonalSpaceAvoidance);
+      }
+      requestAnimationFrame(stepPersonalSpaceAvoidance);
+
+      // 2. 接触判定と衝撃度別の物理挙動（火花・エフェクトなし）
+      let lastPhysicsTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isHandlingContactPhysics = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isHandlingContactPhysics || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        const cars = state.cars;
+        if (!Array.isArray(cars) || cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastPhysicsTick) / 1000));
+        if (dt < 0.008) return;
+        lastPhysicsTick = now;
+        isHandlingContactPhysics = true;
+
+        const maxSpd = Math.max(50, safeNum(state.carSpec.maxSpeed, 340));
+
+        // 操舵不能・スピン・グリップ抜け継続中の車両の物理挙動更新
+        cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+
+          if (safeNum(car.crashNoControlTimer, 0) > 0) {
+            // 操舵不能中：ハンドルとアクセルが効かず、スピン角速度で車体が回る
+            car.steer = 0;
+            car.throttle = 0;
+            car.brake = 0.45;
+            car.isBrakingNow = true;
+            car.angle += safeNum(car.crashSpinVel, 0) * dt;
+            car.crashSpinVel *= Math.pow(0.18, dt); // 徐々に回転が収束
+
+            // 速度も自然に減衰
+            const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+            const nextSpd = Math.max(25, spd * Math.pow(0.35, dt));
+            const sc = nextSpd / Math.max(1, spd);
+            if (Number.isFinite(car.vx)) car.vx *= sc;
+            if (Number.isFinite(car.vy)) car.vy *= sc;
+            car.speed = nextSpd;
+          }
+
+          if (safeNum(car.crashGripLossTimer, 0) > 0) {
+            // グリップ抜け中：タイヤの横グリップが失われ、慣性のまま外側へ滑り出す（コースアウト挙動）
+            const slideSpd = safeNum(car.crashSlideSpeed, 0);
+            if (slideSpd > 1) {
+              car.x += Math.cos(safeNum(car.crashSlideAngle, car.angle)) * slideSpd * dt;
+              car.y += Math.sin(safeNum(car.crashSlideAngle, car.angle)) * slideSpd * dt;
+              car.crashSlideSpeed *= Math.pow(0.25, dt);
+            }
+          }
+        });
+
+        // 車両ペアごとの接触判定＆物理リアクション
+        for (let i = 0; i < cars.length; i++) {
+          const a = cars[i];
+          if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+
+          for (let j = i + 1; j < cars.length; j++) {
+            const b = cars[j];
+            if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 22 || dist < 0.01) continue; // 車体輪郭が接触したか判定
+
+            // 連続多段ヒット防止（同じ相手とは0.35秒クールダウン）
+            if (a.contactCooldownMap && a.contactCooldownMap.has(b.id)) continue;
+            if (a.contactCooldownMap) a.contactCooldownMap.set(b.id, 0.35);
+            if (b.contactCooldownMap) b.contactCooldownMap.set(a.id, 0.35);
+
+            const vax = Number.isFinite(a.vx) ? a.vx : Math.cos(a.angle) * safeNum(a.speed, 0);
+            const vay = Number.isFinite(a.vy) ? a.vy : Math.sin(a.angle) * safeNum(a.speed, 0);
+            const vbx = Number.isFinite(b.vx) ? b.vx : Math.cos(b.angle) * safeNum(b.speed, 0);
+            const vby = Number.isFinite(b.vy) ? b.vy : Math.sin(b.angle) * safeNum(b.speed, 0);
+
+            // 衝突法線（A -> B）と相対衝突速度（衝撃の強さ）を計算
+            const nx = dx / dist, ny = dy / dist;
+            const rvx = vax - vbx, rvy = vay - vby;
+            const impactSpeed = Math.max(0, rvx * nx + rvy * ny); // 衝突方向への相対速度
+
+            const fwdA = dx * Math.cos(a.angle) + dy * Math.sin(a.angle);
+            const latA = dx * (-Math.sin(a.angle)) + dy * Math.cos(a.angle);
+
+            // 【ケース1：大きな事故（衝撃速度が高い、または斜め後ろからの激しいヒット）】
+            if (impactSpeed > maxSpd * 0.24) {
+              // 追突した側・ぶつけられた側の双方に大きな物理リアクション
+              const aggressor = fwdA > 0 ? a : b;
+              const victim = fwdA > 0 ? b : a;
+              const hitSideSign = (fwdA > 0 ? latA : -latA) >= 0 ? 1 : -1;
+
+              // ぶつけられた側（victim）：スピン＋グリップ抜け（コースアウト）＋一時操舵不能(0.95秒)
+              victim.crashNoControlTimer = 0.95;
+              victim.crashGripLossTimer = 1.15;
+              victim.crashSpinVel = hitSideSign * Math.min(7.5, (impactSpeed / maxSpd) * 14.0);
+              victim.crashSlideAngle = Math.atan2(ny, nx) + (fwdA > 0 ? 0 : Math.PI) + hitSideSign * 0.45;
+              victim.crashSlideSpeed = Math.min(maxSpd * 0.65, impactSpeed * 0.85);
+
+              // ぶつけた側（aggressor）：衝撃による大幅減速＋ノーズ振られ＋短い操舵不能(0.65秒)
+              aggressor.crashNoControlTimer = 0.65;
+              aggressor.crashGripLossTimer = 0.75;
+              aggressor.crashSpinVel = -hitSideSign * Math.min(5.0, (impactSpeed / maxSpd) * 9.0);
+              aggressor.crashSlideAngle = aggressor.angle - hitSideSign * 0.35;
+              aggressor.crashSlideSpeed = Math.min(maxSpd * 0.45, impactSpeed * 0.55);
+
+              const slowAgg = Math.max(30, safeNum(aggressor.speed, 100) * 0.55);
+              if (Number.isFinite(aggressor.vx)) aggressor.vx = Math.cos(aggressor.angle) * slowAgg;
+              if (Number.isFinite(aggressor.vy)) aggressor.vy = Math.sin(aggressor.angle) * slowAgg;
+              aggressor.speed = slowAgg;
+
+            } else {
+              // 【ケース2：軽い接触（ドア接触・軽い追突バンプ）】
+              if (Math.abs(fwdA) > 12) {
+                // 前後の軽い追突（バンプ・ドラフト）：後ろが減速し、前は少し押し出される
+                const rearCar = fwdA > 0 ? a : b;
+                const frontCar = fwdA > 0 ? b : a;
+                const rearSpd = safeNum(rearCar.speed, 100);
+                const frontSpd = safeNum(frontCar.speed, 100);
+
+                const newRearSpd = Math.max(30, rearSpd * 0.90);
+                const newFrontSpd = Math.min(maxSpd * 1.06, frontSpd + Math.max(8, (rearSpd - frontSpd) * 0.45));
+
+                if (Number.isFinite(rearCar.vx)) rearCar.vx = Math.cos(rearCar.angle) * newRearSpd;
+                if (Number.isFinite(rearCar.vy)) rearCar.vy = Math.sin(rearCar.angle) * newRearSpd;
+                rearCar.speed = newRearSpd;
+
+                if (Number.isFinite(frontCar.vx)) frontCar.vx = Math.cos(frontCar.angle) * newFrontSpd;
+                if (Number.isFinite(frontCar.vy)) frontCar.vy = Math.sin(frontCar.angle) * newFrontSpd;
+                frontCar.speed = newFrontSpd;
+              } else {
+                // 横同士の軽いドア接触：わずかな摩擦減速(4%)＋軽い横反発
+                [a, b].forEach((c, idx) => {
+                  const dir = idx === 0 ? -1 : 1;
+                  c.x += nx * dir * 2.5;
+                  c.y += ny * dir * 2.5;
+                  const sLoss = Math.max(30, safeNum(c.speed, 100) * 0.96);
+                  if (Number.isFinite(c.vx)) c.vx *= 0.96;
+                  if (Number.isFinite(c.vy)) c.vy *= 0.96;
+                  c.speed = sLoss;
+                });
+              }
+            }
+          }
+        }
+
+        isHandlingContactPhysics = false;
+      };
+    })();
+    // =========================================================================
+    // 【統合リアル接触システム：パーソナルスペース回避 ＆ 大事故スピン・操舵不能（v14.30）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
