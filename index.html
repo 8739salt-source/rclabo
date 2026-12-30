@@ -11850,6 +11850,77 @@
     // =========================================================================
     // 【1位と最下位が3.0秒以上離れた時にもグリップ＆Pゲイン低下を発動するパッチ（v14.46）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「減速ポイント」表示ON/OFF切替 ＆ レーシングライン連動パッチ（v14.47）】
+    // =========================================================================
+    (function linkSpeedZoneAndRacingLineVisibility() {
+      // 減速ポイント表示状態（初期値は理想ライン表示状態と同期）
+      state.showSpeedZones = (state.showRacingLine !== false);
+
+      function syncBothLineAndZones(isVisible) {
+        state.showSpeedZones = Boolean(isVisible);
+        state.showRacingLine = Boolean(isVisible);
+
+        const chkLine = document.getElementById('chk-show-racingline');
+        if (chkLine) chkLine.checked = state.showRacingLine;
+
+        const chkZone = document.getElementById('chk-show-speedzones');
+        if (chkZone) chkZone.checked = state.showSpeedZones;
+      }
+
+      // 1. 既存の「理想ライン」チェックボックス操作と連動させる
+      function bindExistingRacingLineCheckbox() {
+        const chkLine = document.getElementById('chk-show-racingline');
+        if (!chkLine || chkLine.dataset.zoneSynced === 'true') return;
+        chkLine.dataset.zoneSynced = 'true';
+
+        chkLine.addEventListener('change', (e) => {
+          syncBothLineAndZones(e.target.checked);
+        });
+      }
+
+      // 2. 下部操作バーの「理想ライン」のすぐ横に「減速ポイント」ON/OFFチェックボックスを追加
+      function mountSpeedZoneVisibilityToggle() {
+        const chkLine = document.getElementById('chk-show-racingline');
+        if (!chkLine || document.getElementById('chk-show-speedzones')) return;
+
+        const lineLabel = chkLine.closest('label') || chkLine.parentElement;
+        if (!lineLabel || !lineLabel.parentElement) return;
+
+        const zoneLabel = document.createElement('label');
+        zoneLabel.className = lineLabel.className || 'flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none';
+        zoneLabel.innerHTML = `<input id="chk-show-speedzones" type="checkbox" ${state.showSpeedZones ? 'checked' : ''} class="accent-rose-400" /><span>減速ポイント</span>`;
+
+        lineLabel.insertAdjacentElement('afterend', zoneLabel);
+
+        const chkZone = document.getElementById('chk-show-speedzones');
+        chkZone.onchange = (e) => {
+          syncBothLineAndZones(e.target.checked);
+        };
+      }
+
+      // 3. ヘッダーの「減速ポイント」編集ボタンを押したときは自動で両方ONにする
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('#btn-speedzone-editor');
+        if (btn) {
+          setTimeout(() => {
+            if (state.editSpeedZoneMode) {
+              syncBothLineAndZones(true);
+            }
+          }, 20);
+        }
+      }, true);
+
+      bindExistingRacingLineCheckbox();
+      mountSpeedZoneVisibilityToggle();
+      setTimeout(() => {
+        bindExistingRacingLineCheckbox();
+        mountSpeedZoneVisibilityToggle();
+      }, 400);
+    })();
+    // =========================================================================
+    // 【「減速ポイント」表示ON/OFF切替 ＆ レーシングライン連動パッチ（v14.47）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
