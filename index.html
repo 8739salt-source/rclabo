@@ -15209,28 +15209,43 @@
     // =========================================================================
     // 【スマホ・タブレット画面はみ出し完全防止（レスポンシブ最適化）パッチ（v14.85）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【スマホ比率維持オートフィット ＆ 追従カメラ(#1〜#6ズーム) 統合描画パッチ（v14.86）】
     // =========================================================================
-    // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】
-    // =========================================================================
-    (function enableAspectRatioLockedCourseAutoFit() {
+    (function unifiedCameraAndResponsiveAutoFit() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       if (typeof canvas === 'undefined' || !canvas || typeof ctx === 'undefined' || !ctx) return;
 
-      // 現在のコース全体（コース幅の半分＋余白を含む）の外接矩形から、縦横比を保ったまま画面内に収まる倍率とオフセットを算出
-      function computeCourseAutoFitTransform() {
+      let camX = 0;
+      let camY = 0;
+      let camZoom = 1.0;
+      let activeFollowId = 0;
+
+      // 1. カメラボタン(#btn-broadcast-cam)と LIVE TIMING クリックで追従IDを同期
+      const _origSetFollow = window.setFollowCameraCarId;
+      window.setFollowCameraCarId = function(carId) {
+        const idNum = Math.max(0, Math.round(safeNum(carId, 0)));
+        activeFollowId = (activeFollowId === idNum) ? 0 : idNum;
+        if (typeof _origSetFollow === 'function') _origSetFollow(carId);
+      };
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('#btn-broadcast-cam');
+        if (!btn) return;
+        const maxCars = (Array.isArray(state.cars) && state.cars.length > 0) ? state.cars.length : 6;
+        activeFollowId = (activeFollowId < maxCars) ? (activeFollowId + 1) : 0;
+      }, true);
+
+      // 2. スマホ・タブレット時のコース縦横比維持オートフィット計算（PC 1024px超では等倍1.0）
+      function computeMobileCourseFit() {
+        const cw = canvas.clientWidth || window.innerWidth;
+        const ch = canvas.clientHeight || window.innerHeight;
+        if (cw > 1024) return { scale: 1, offsetX: 0, offsetY: 0 };
+
         const pts = (Array.isArray(state.trackSamples) && state.trackSamples.length >= 3)
           ? state.trackSamples
           : (Array.isArray(state.waypoints) ? state.waypoints : []);
-
-        const cw = canvas.clientWidth || window.innerWidth;
-        const ch = canvas.clientHeight || window.innerHeight;
-        // ★ この1行を追加：PC画面（横幅1024px超）では一切縮小せず、作ったそのままの等倍(1.0)を維持する
-        if (cw > 1024) {
-          return { scale: 1, offsetX: 0, offsetY: 0 };
-        }
-        if (pts.length < 3 || cw <= 0 || ch <= 0) {
-          return { scale: 1, offsetX: 0, offsetY: 0 };
-        }
+        if (pts.length < 3 || cw <= 0 || ch <= 0) return { scale: 1, offsetX: 0, offsetY: 0 };
 
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         for (const p of pts) {
@@ -15240,91 +15255,84 @@
           if (p.y < minY) minY = p.y;
           if (p.y > maxY) maxY = p.y;
         }
-        if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) {
-          return { scale: 1, offsetX: 0, offsetY: 0 };
-        }
+        if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return { scale: 1, offsetX: 0, offsetY: 0 };
 
-                // 余分な安全マージンを削り、純粋なコース外周サイズだけで計算
         const halfTrack = safeNum(state.trackWidth, 80) * 0.5 + 8;
-        const courseMinX = minX - halfTrack;
-        const courseMaxX = maxX + halfTrack;
-        const courseMinY = minY - halfTrack;
-        const courseMaxY = maxY + halfTrack;
+        const courseW = (maxX - minX) + halfTrack * 2;
+        const courseH = (maxY - minY) + halfTrack * 2;
 
-        const courseW = courseMaxX - courseMinX;
-        const courseH = courseMaxY - courseMinY;
-
-        // 上下左右のパディングを最小限にして、画面いっぱいまで大きく表示する
-        const padX = 6;
-        const padTop = 36;
-        const padBottom = 38;
+        const padX = 6, padTop = 36, padBottom = 38;
         const availW = Math.max(120, cw - padX * 2);
         const availH = Math.max(120, ch - padTop - padBottom);
 
-        // 画面からはみ出す分だけぴったり縮小（過度に小さくならないよう下限も保護）
         const fitScale = Math.min(1.0, availW / courseW, availH / courseH);
-        if (fitScale >= 0.995) {
-          return { scale: 1, offsetX: 0, offsetY: 0 };
-        }
+        if (fitScale >= 0.995) return { scale: 1, offsetX: 0, offsetY: 0 };
 
-        const courseCenterX = (courseMinX + courseMaxX) * 0.5;
-        const courseCenterY = (courseMinY + courseMaxY) * 0.5;
-        const viewCenterX = cw * 0.5;
-        const viewCenterY = padTop + availH * 0.5;
-
-        const offsetX = viewCenterX - courseCenterX * fitScale;
-        const offsetY = viewCenterY - courseCenterY * fitScale;
-
-        return { scale: fitScale, offsetX, offsetY };
-
+        const courseCenterX = (minX + maxX) * 0.5;
+        const courseCenterY = (minY + maxY) * 0.5;
+        return {
+          scale: fitScale,
+          offsetX: (cw * 0.5) - courseCenterX * fitScale,
+          offsetY: (padTop + availH * 0.5) - courseCenterY * fitScale
+        };
       }
 
       window.__courseAutoFit = { scale: 1, offsetX: 0, offsetY: 0 };
 
-      // 1. 毎フレームのキャンバス描画直前に、縦横比を維持した縮小変換(setTransform)を自動適用
-      const _origClearRect = ctx.clearRect.bind(ctx);
+      // 3. loop(now) の ctx.clearRect() 1か所で「追従カメラ」と「スマホオートフィット」を排他制御で完璧に適用
+      const _rawClearRect = CanvasRenderingContext2D.prototype.clearRect;
       ctx.clearRect = function(x, y, w, h) {
-        // いったんリセットして画面全体をクリア
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        _origClearRect(0, 0, canvas.width, canvas.height);
+        _rawClearRect.call(ctx, 0, 0, canvas.width, canvas.height);
 
-        const dpr = canvas.width / Math.max(1, canvas.clientWidth || window.innerWidth);
-        const fit = computeCourseAutoFitTransform();
+        const cw = canvas.clientWidth || window.innerWidth;
+        const ch = canvas.clientHeight || window.innerHeight;
+        const dpr = canvas.width / Math.max(1, cw);
+
+        // A. 追従カメラがONのとき（PC・スマホ共通で対象マシンにズーム追従）
+        if (state.mode === 'sim' && activeFollowId > 0 && Array.isArray(state.cars) && state.cars.length > 0) {
+          const followCar = state.cars.find(c => c && c.id === activeFollowId);
+          if (followCar && Number.isFinite(followCar.x) && Number.isFinite(followCar.y)) {
+            const targetZoom = (cw <= 900) ? 1.45 : 1.85;
+            if (camX === 0 && camY === 0) {
+              camX = followCar.x;
+              camY = followCar.y;
+            }
+            camX += (followCar.x - camX) * 0.14;
+            camY += (followCar.y - camY) * 0.14;
+            camZoom += (targetZoom - camZoom) * 0.10;
+
+            window.__courseAutoFit = { scale: 1, offsetX: 0, offsetY: 0 };
+            ctx.setTransform(
+              dpr * camZoom, 0,
+              0, dpr * camZoom,
+              dpr * (cw * 0.5 - camX * camZoom),
+              dpr * (ch * 0.5 - camY * camZoom)
+            );
+            return;
+          } else {
+            activeFollowId = 0;
+          }
+        }
+
+        // B. 全体カメラのとき（PCは等倍1.0、スマホ・タブレットは縦横比維持オートフィット）
+        camZoom = 1.0;
+        camX = 0;
+        camY = 0;
+        const fit = computeMobileCourseFit();
         window.__courseAutoFit = fit;
 
-        // キャンバス以降の全描画（コース・減速色・車・センサー）に比率固定の縮小＋中央寄せを適用
         ctx.setTransform(
           dpr * fit.scale, 0,
           0, dpr * fit.scale,
           dpr * fit.offsetX, dpr * fit.offsetY
         );
       };
-
-      // 2. タッチ・マウス操作時の画面座標(clientX, clientY)を縮小後のコースワールド座標へ逆変換
-      // コース編集の点移動や減速ポイントの色塗りもスマホ縮小画面でズレずに操作可能にする
-      const origGetBoundingClientRect = canvas.getBoundingClientRect.bind(canvas);
-      ['pointerdown', 'pointermove', 'mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach(evtName => {
-        canvas.addEventListener(evtName, (e) => {
-          const fit = window.__courseAutoFit;
-          if (!fit || fit.scale >= 0.995) return;
-
-          const rect = origGetBoundingClientRect();
-          const touch = e.touches && e.touches[0];
-          const rawClientX = touch ? touch.clientX : e.clientX;
-          const rawClientY = touch ? touch.clientY : e.clientY;
-          if (typeof rawClientX !== 'number' || typeof rawClientY !== 'number') return;
-
-          // 縮小された画面上の位置から、元のワールド座標上の位置を逆算して e.worldX / e.worldY にも保持
-          const localX = rawClientX - rect.left;
-          const localY = rawClientY - rect.top;
-          e.adjustedCanvasX = (localX - fit.offsetX) / fit.scale;
-          e.adjustedCanvasY = (localY - fit.offsetY) / fit.scale;
-        }, true);
-      });
     })();
     // =========================================================================
-    // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】 ここまで
+    // 【スマホ比率維持オートフィット ＆ 追従カメラ(#1〜#6ズーム) 統合描画パッチ（v14.86）】 ここまで
     // =========================================================================
+
         // =========================================================================
     // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】
     // =========================================================================
@@ -15374,85 +15382,7 @@
     // =========================================================================
     // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【追従カメラ完全復活：本体setTransform上書きに対抗して常に追従変換を合成するパッチ（v14.88）】
-    // =========================================================================
-    (function hookSetTransformForCameraAndAutoFit() {
-      if (typeof canvas === 'undefined' || !canvas || typeof ctx === 'undefined' || !ctx) return;
-
-      let camX = 0;
-      let camY = 0;
-      let camZoom = 1.0;
-      let followId = 0;
-      let isApplyingCustomTransform = false;
-
-      // 1. カメラボタン(#btn-broadcast-cam)と LIVE TIMING クリックで追従IDを確実に同期
-      const _origSetFollow = window.setFollowCameraCarId;
-      window.setFollowCameraCarId = function(carId) {
-        const idNum = Math.max(0, Math.round(Number(carId) || 0));
-        followId = (followId === idNum) ? 0 : idNum;
-        if (typeof _origSetFollow === 'function') _origSetFollow(carId);
-      };
-
-      document.addEventListener('click', (e) => {
-        const btn = e.target.closest('#btn-broadcast-cam');
-        if (!btn) return;
-        const maxCars = (Array.isArray(state.cars) && state.cars.length > 0) ? state.cars.length : 6;
-        followId = (followId < maxCars) ? (followId + 1) : 0;
-      }, true);
-
-      // 2. 本体 draw() が毎回呼ぶ ctx.setTransform(dpr, 0, 0, dpr, 0, 0) をフックし、
-      //    追従カメラ有効時はそのままカメラズーム座標へ変換する
-      const _origSetTransform = ctx.setTransform.bind(ctx);
-      ctx.setTransform = function(a, b, c, d, e, f) {
-        if (isApplyingCustomTransform) {
-          return _origSetTransform(a, b, c, d, e, f);
-        }
-
-        // 本体がベース座標系(dpr倍率, 平行移動0)をセットしようとした瞬間を捉える
-        const cw = canvas.clientWidth || window.innerWidth;
-        const ch = canvas.clientHeight || window.innerHeight;
-        const dpr = canvas.width / Math.max(1, cw);
-        const isBaseReset = (Math.abs(b) < 0.001 && Math.abs(c) < 0.001 && Math.abs(e) < 0.5 && Math.abs(f) < 0.5 && Math.abs(a - dpr) < 0.1);
-
-        if (isBaseReset && state.mode === 'sim' && followId > 0 && Array.isArray(state.cars)) {
-          const targetCar = state.cars.find(car => car && car.id === followId);
-          if (targetCar && Number.isFinite(targetCar.x) && Number.isFinite(targetCar.y)) {
-            const targetZoom = (cw <= 900) ? 1.45 : 1.85;
-            if (camX === 0 && camY === 0) {
-              camX = targetCar.x;
-              camY = targetCar.y;
-            }
-            camX += (targetCar.x - camX) * 0.14;
-            camY += (targetCar.y - camY) * 0.14;
-            camZoom += (targetZoom - camZoom) * 0.10;
-
-            isApplyingCustomTransform = true;
-            try {
-              return _origSetTransform(
-                dpr * camZoom, 0,
-                0, dpr * camZoom,
-                dpr * (cw * 0.5 - camX * camZoom),
-                dpr * (ch * 0.5 - camY * camZoom)
-              );
-            } finally {
-              isApplyingCustomTransform = false;
-            }
-          }
-        }
-
-        if (followId === 0 || state.mode !== 'sim') {
-          camZoom = 1.0;
-          camX = 0;
-          camY = 0;
-        }
-        return _origSetTransform(a, b, c, d, e, f);
-      };
-    })();
-    // =========================================================================
-    // 【追従カメラ完全復活：本体setTransform上書きに対抗して常に追従変換を合成するパッチ（v14.88）】 ここまで
-    // =========================================================================
-
+    
   </script>
 </body>
 </html>
