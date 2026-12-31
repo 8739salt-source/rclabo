@@ -2314,6 +2314,8 @@
         el.hudDesignHint.classList.remove('hidden');
         el.statusMode.textContent = 'MODE: DESIGN';
         updatePlayButton();
+        // ★ この1行を追加：コース設定に入った瞬間に「コース」タブへ切り替える
+        document.querySelector('.sidebar-tab[data-tab="track"]')?.click();
       } else {
         if (state.waypoints.length < 3) {
           showToast('コースを3点以上配置してください');
