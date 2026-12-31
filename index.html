@@ -14237,6 +14237,182 @@
     // =========================================================================
     // 【実況タブ「#表示（ゼッケン）」のリロード＆スロット保存時リセット防止パッチ（v14.72）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【コース設定ごとのファイル保存（エクスポート）＆ ファイル読み込み（インポート）パッチ（v14.73）】
+    // =========================================================================
+    (function enableCourseFileExportAndImport() {
+      // 1. 現在のコース関連設定（形状・幅・グリップ・減速ポイント等）を抽出してJSONオブジェクト化
+      function buildCourseExportData() {
+        const courseData = {
+          fileType: 'RC_CIRCUIT_COURSE_PRESET',
+          version: 'v14.73',
+          exportedAt: new Date().toISOString(),
+          courseName: document.getElementById('inp-course-file-name')?.value?.trim() || 'custom_course',
+          // コース形状・路面パラメータ
+          waypoints: Array.isArray(state.waypoints) ? JSON.parse(JSON.stringify(state.waypoints)) : [],
+          controlPoints: Array.isArray(state.controlPoints) ? JSON.parse(JSON.stringify(state.controlPoints)) : [],
+          trackWidth: state.trackWidth,
+          surfaceGrip: state.surfaceGrip,
+          reverseDirection: Boolean(state.reverseDirection),
+          // 減速ポイント（直接カラーペイントした区間データ）
+          speedZones: Array.isArray(state.speedZones) ? JSON.parse(JSON.stringify(state.speedZones)) : [],
+          customSpeedZones: Array.isArray(state.customSpeedZones) ? JSON.parse(JSON.stringify(state.customSpeedZones)) : [],
+          // AIライン関連パラメータ（コース特性とセットで再現するため）
+          ai: state.ai ? JSON.parse(JSON.stringify(state.ai)) : undefined
+        };
+
+        // 本体の createSavePayload が存在する場合は、コース関連の追加フィールドも補完
+        if (typeof createSavePayload === 'function') {
+          try {
+            const fullPayload = createSavePayload();
+            if (fullPayload) {
+              ['waypoints', 'controlPoints', 'trackWidth', 'surfaceGrip', 'reverseDirection', 'speedZones', 'customSpeedZones', 'trackSamples', 'racingLine'].forEach(k => {
+                if (fullPayload[k] !== undefined && courseData[k] === undefined) {
+                  courseData[k] = fullPayload[k];
+                }
+              });
+            }
+          } catch (e) {}
+        }
+        return courseData;
+      }
+
+      // 2. 読み込んだJSONファイルからコース設定を復元して再構築
+      function applyImportedCourseData(data) {
+        if (!data || typeof data !== 'object') {
+          alert('有効なコース設定ファイルではありません。');
+          return;
+        }
+
+        if (Array.isArray(data.waypoints) && data.waypoints.length >= 3) {
+          state.waypoints = JSON.parse(JSON.stringify(data.waypoints));
+        }
+        if (Array.isArray(data.controlPoints) && data.controlPoints.length >= 3) {
+          state.controlPoints = JSON.parse(JSON.stringify(data.controlPoints));
+        }
+        if (typeof data.trackWidth === 'number') state.trackWidth = data.trackWidth;
+        if (typeof data.surfaceGrip === 'number') state.surfaceGrip = data.surfaceGrip;
+        if (typeof data.reverseDirection === 'boolean') state.reverseDirection = data.reverseDirection;
+
+        if (Array.isArray(data.speedZones)) {
+          state.speedZones = JSON.parse(JSON.stringify(data.speedZones));
+        }
+        if (Array.isArray(data.customSpeedZones)) {
+          state.customSpeedZones = JSON.parse(JSON.stringify(data.customSpeedZones));
+        }
+        if (data.ai && typeof data.ai === 'object' && state.ai) {
+          Object.assign(state.ai, data.ai);
+        }
+
+        // コース名入力欄にもファイル名を反映
+        const nameInp = document.getElementById('inp-course-file-name');
+        if (nameInp && data.courseName) {
+          nameInp.value = String(data.courseName);
+        }
+
+        // スライダーUIやコースメッシュ・理想ラインを再構築して即反映
+        const wInp = document.getElementById('inp-track-width');
+        if (wInp && typeof state.trackWidth === 'number') wInp.value = String(state.trackWidth);
+        const gInp = document.getElementById('inp-surface-grip');
+        if (gInp && typeof state.surfaceGrip === 'number') gInp.value = String(state.surfaceGrip);
+
+        if (typeof rebuildTrack === 'function') rebuildTrack();
+        else if (typeof generateTrack === 'function') generateTrack();
+
+        if (typeof optimizeRacingLine === 'function') {
+          try { optimizeRacingLine(); } catch (e) {}
+        }
+        if (typeof resetCars === 'function') {
+          try { resetCars(); } catch (e) {}
+        }
+        if (typeof saveLabData === 'function') {
+          try { saveLabData(); } catch (e) {}
+        }
+      }
+
+      // 3. 右サイドバー「コース」タブに「コースファイル保存 / 読込」UIを配置
+      function mountCourseFileButtonsUI() {
+        const sidebar = document.getElementById('sidebar');
+        if (!sidebar || document.getElementById('course-file-io-box')) return;
+
+        // 「コース」タブのコンテナを特定（#tab-course または #inp-track-width の親タブ）
+        const tabCourse = document.getElementById('tab-course')
+          || document.getElementById('inp-track-width')?.closest('[id^="tab-"]');
+        if (!tabCourse) return;
+
+        const box = document.createElement('div');
+        box.id = 'course-file-io-box';
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-1.5 text-xs';
+        box.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">
+              <i class="fa-solid fa-folder-open mr-1"></i>コース設定ファイル保存 / 読込
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input id="inp-course-file-name" type="text" value="my_circuit" placeholder="コース名（ファイル名）" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 text-[11px] focus:border-emerald-400 outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-export-course-file" type="button" class="py-1.5 px-2 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow transition">
+              <i class="fa-solid fa-download"></i>ファイル保存
+            </button>
+            <button id="btn-import-course-file" type="button" class="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-200 font-semibold text-[11px] border border-emerald-500/40 flex items-center justify-center gap-1 transition">
+              <i class="fa-solid fa-upload"></i>ファイル読込
+            </button>
+          </div>
+          <input id="inp-hidden-course-file" type="file" accept=".json,application/json" class="hidden" />
+        `;
+        tabCourse.appendChild(box);
+
+        // ファイル保存（ダウンロード）処理
+        document.getElementById('btn-export-course-file').onclick = () => {
+          const data = buildCourseExportData();
+          const safeName = (data.courseName || 'my_circuit').replace(/[\\/:*?"<>|]/g, '_');
+          const jsonStr = JSON.stringify(data, null, 2);
+          const blob = new Blob([jsonStr], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${safeName}.json`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+
+        // ファイル読込（インポート）処理
+        const hiddenFileInp = document.getElementById('inp-hidden-course-file');
+        document.getElementById('btn-import-course-file').onclick = () => {
+          hiddenFileInp.value = '';
+          hiddenFileInp.click();
+        };
+
+        hiddenFileInp.onchange = (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            try {
+              const parsed = JSON.parse(String(ev.target.result || '{}'));
+              applyImportedCourseData(parsed);
+            } catch (err) {
+              alert('コースファイルの読み込みに失敗しました（JSON形式を確認してください）。');
+            }
+          };
+          reader.readAsText(file);
+        };
+      }
+
+      mountCourseFileButtonsUI();
+      setTimeout(mountCourseFileButtonsUI, 350);
+      setTimeout(mountCourseFileButtonsUI, 800);
+      document.addEventListener('click', () => setTimeout(mountCourseFileButtonsUI, 50));
+    })();
+    // =========================================================================
+    // 【コース設定ごとのファイル保存（エクスポート）＆ ファイル読み込み（インポート）パッチ（v14.73）】 ここまで
+    // =========================================================================
+
     // =========================================================================
     // 【スロットコース名・全テキスト入力欄のカーソル入力モード完全復旧パッチ（v14.74）】
     // =========================================================================
@@ -14264,6 +14440,88 @@
     })();
     // =========================================================================
     // 【スロットコース名・全テキスト入力欄のカーソル入力モード完全復旧パッチ（v14.74）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】
+    // =========================================================================
+    (function eliminateCarBadgeFlickerCompletely() {
+      function getFinalCarBadge(id) {
+        const prof = state.driverProfiles && state.driverProfiles[id];
+        if (prof && typeof prof.badge === 'string' && prof.badge.trim() !== '') {
+          return prof.badge.trim();
+        }
+        return `#${id}`;
+      }
+
+      // 文字列内の「#1〜#6」または古い表示名を、現在のカスタムゼッケン(badge)へ一括変換
+      function replaceCarTokensInHtml(htmlStr) {
+        if (typeof htmlStr !== 'string') return htmlStr;
+        let out = htmlStr;
+        for (let id = 1; id <= 6; id++) {
+          const badge = getFinalCarBadge(id);
+          // HTMLタグ外の「#1」や「1号車」(v14.51/v14.67の旧置換)をカスタムbadgeへ統一
+          out = out.replace(new RegExp(`>#${id}<`, 'g'), `>${badge}<`);
+          const disp = state.driverProfiles?.[id]?.display;
+          if (disp && disp !== badge) {
+            const escDisp = disp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            out = out.replace(new RegExp(`>${escDisp}<`, 'g'), `>${badge}<`);
+          }
+        }
+        return out;
+      }
+
+      // 1. 集中度バー（#focus-win-body）内のカードへの innerHTML 書き込み時に最初から変換してチラつきゼロ化
+      const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      if (origInnerHtmlDesc && origInnerHtmlDesc.set) {
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+          get() {
+            return origInnerHtmlDesc.get.call(this);
+          },
+          set(val) {
+            if (typeof val === 'string' && this.dataset && this.dataset.analogCarId) {
+              val = replaceCarTokensInHtml(val);
+              const carId = parseInt(this.dataset.analogCarId, 10);
+              const badge = getFinalCarBadge(carId);
+              const neededW = Math.max(74, Math.min(115, 52 + badge.length * 8));
+              if (this.style.width !== `${neededW}px`) {
+                this.style.width = `${neededW}px`;
+              }
+            }
+            return origInnerHtmlDesc.set.call(this, val);
+          },
+          configurable: true
+        });
+      }
+
+      // 2. テレメトリー・順位表などの textContent 書き込み時も、同じ値なら再代入をスキップ＆最初からbadge化
+      const origTextContentDesc = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+      if (origTextContentDesc && origTextContentDesc.set) {
+        Object.defineProperty(Node.prototype, 'textContent', {
+          get() {
+            return origTextContentDesc.get.call(this);
+          },
+          set(val) {
+            if (typeof val === 'string' && this.nodeType === 1) {
+              const trimmed = val.trim();
+              for (let id = 1; id <= 6; id++) {
+                const badge = getFinalCarBadge(id);
+                const disp = state.driverProfiles?.[id]?.display;
+                if (trimmed === `#${id}` || (disp && trimmed === disp && trimmed !== badge)) {
+                  val = badge;
+                  break;
+                }
+              }
+              // すでに同じ文字が表示されている場合はDOM再描画をスキップしてチラつきを完全防止
+              if (origTextContentDesc.get.call(this) === val) return;
+            }
+            return origTextContentDesc.set.call(this, val);
+          },
+          configurable: true
+        });
+      }
+    })();
+    // =========================================================================
+    // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
 
   </script>
