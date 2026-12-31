@@ -14523,6 +14523,174 @@
     // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
    
+    // =========================================================================
+    // 【コース設定ファイル保存・読込 完璧版（減速ポイント独立データ・全UI数値同期対応）（v14.76）】
+    // =========================================================================
+    (function upgradeCourseFileIOTo100PercentComplete() {
+      // 1. コースに関するすべてのデータ（減速ポイント独立保存データ含む）を漏れなく収集
+      function buildCompleteCoursePackage() {
+        // 本体の createSavePayload から最新の全設定を取得
+        const fullPayload = (typeof createSavePayload === 'function') ? (createSavePayload() || {}) : {};
+
+        // v14.18等で localStorage に独立保存されている減速ポイントデータもすべて収集
+        const extraSpeedZoneStorage = {};
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (k.includes('speedzone') || k.includes('speed_zone') || k.includes('brake_zone') || k.includes('paint'))) {
+              extraSpeedZoneStorage[k] = localStorage.getItem(k);
+            }
+          }
+        } catch (e) {}
+
+        // state 内のコース・ライン・減速ポイント関連の全キーを網羅
+        const courseStateSnapshot = {};
+        const targetKeys = [
+          'waypoints', 'controlPoints', 'trackWidth', 'surfaceGrip', 'reverseDirection',
+          'cornerBrake', 'cornerDecel', 'racingLineAgg', 'learnRate', 'optIters',
+          'speedZones', 'customSpeedZones', 'paintedSpeedZones', 'manualSpeedZones',
+          'zoneColors', 'sectorSpeeds', 'racingLine', 'trackSamples'
+        ];
+        targetKeys.forEach(k => {
+          if (state[k] !== undefined) {
+            courseStateSnapshot[k] = JSON.parse(JSON.stringify(state[k]));
+          } else if (fullPayload[k] !== undefined) {
+            courseStateSnapshot[k] = JSON.parse(JSON.stringify(fullPayload[k]));
+          }
+        });
+
+        const fileName = document.getElementById('inp-course-file-name')?.value?.trim() || 'my_circuit';
+
+        return {
+          fileType: 'RC_CIRCUIT_COMPLETE_COURSE_V2',
+          exportedAt: new Date().toISOString(),
+          courseName: fileName,
+          courseState: courseStateSnapshot,
+          extraSpeedZoneStorage: extraSpeedZoneStorage
+        };
+      }
+
+      // 2. 読み込んだデータからコース・減速ポイント・UIスライダー数値のすべてを100%復元
+      function applyCompleteCoursePackage(pkg) {
+        if (!pkg || typeof pkg !== 'object') {
+          alert('有効なコース設定ファイルではありません。');
+          return;
+        }
+
+        // 旧v14.73形式と新V2形式の両方に対応
+        const src = pkg.courseState || pkg;
+
+        // A. 独立保存されていた減速ポイント(localStorage)があれば先に復元
+        if (pkg.extraSpeedZoneStorage && typeof pkg.extraSpeedZoneStorage === 'object') {
+          try {
+            Object.entries(pkg.extraSpeedZoneStorage).forEach(([k, v]) => {
+              if (typeof v === 'string') localStorage.setItem(k, v);
+            });
+          } catch (e) {}
+        }
+
+        // B. state へ全コースパラメータを復元
+        Object.entries(src).forEach(([k, val]) => {
+          if (val !== undefined && k !== 'fileType' && k !== 'version' && k !== 'exportedAt' && k !== 'courseName') {
+            state[k] = JSON.parse(JSON.stringify(val));
+          }
+        });
+
+        // コース名入力欄を更新
+        const nameInp = document.getElementById('inp-course-file-name');
+        if (nameInp && pkg.courseName) {
+          nameInp.value = String(pkg.courseName);
+        }
+
+        // C. スライダー位置と横の数値テキスト（inputイベント発火で画面表示も完全同期）
+        const sliderSyncMap = {
+          'inp-track-width': state.trackWidth,
+          'inp-surface-grip': state.surfaceGrip,
+          'inp-ai-brake': state.cornerBrake ?? state.cornerDecel,
+          'inp-racingline-agg': state.racingLineAgg
+        };
+        Object.entries(sliderSyncMap).forEach(([id, numVal]) => {
+          const elInp = document.getElementById(id);
+          if (elInp && typeof numVal === 'number') {
+            elInp.value = String(numVal);
+            elInp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
+
+        // D. コース形状・理想ライン・減速ポイント描画・車両位置を完全再構築
+        if (typeof rebuildTrackSamples === 'function') rebuildTrackSamples();
+        else if (typeof rebuildTrack === 'function') rebuildTrack();
+
+        // v14.18の減速ポイント復元関数があれば呼び出してペイントを即反映
+        if (typeof loadPersistedSpeedZones === 'function') {
+          try { loadPersistedSpeedZones(); } catch (e) {}
+        }
+
+        if (typeof resetCars === 'function') {
+          try { resetCars(false); } catch (e) {}
+        }
+        if (typeof saveLabData === 'function') {
+          try { saveLabData(); } catch (e) {}
+        }
+        if (typeof showToast === 'function') {
+          showToast(`コース「${pkg.courseName || 'カスタム'}」を完全に読み込みました`);
+        }
+      }
+
+      // 3. 「ファイル保存」「ファイル読込」ボタンの動作を完璧版へ差し替え
+      function bindCompleteFileButtons() {
+        const btnExport = document.getElementById('btn-export-course-file');
+        const hiddenInp = document.getElementById('inp-hidden-course-file');
+        if (!btnExport || !hiddenInp) return;
+
+        if (btnExport.dataset.v2Bound !== 'true') {
+          btnExport.dataset.v2Bound = 'true';
+          btnExport.onclick = () => {
+            const pkg = buildCompleteCoursePackage();
+            const safeName = (pkg.courseName || 'my_circuit').replace(/[\\/:*?"<>|]/g, '_');
+            const blob = new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${safeName}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+            if (typeof showToast === 'function') {
+              showToast(`「${safeName}.json」を保存しました`);
+            }
+          };
+        }
+
+        if (hiddenInp.dataset.v2Bound !== 'true') {
+          hiddenInp.dataset.v2Bound = 'true';
+          hiddenInp.onchange = (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+              try {
+                const parsed = JSON.parse(String(ev.target.result || '{}'));
+                applyCompleteCoursePackage(parsed);
+              } catch (err) {
+                alert('コースファイルの読み込みに失敗しました（正しいJSONファイルか確認してください）。');
+              }
+            };
+            reader.readAsText(file);
+          };
+        }
+      }
+
+      bindCompleteFileButtons();
+      setTimeout(bindCompleteFileButtons, 400);
+      setInterval(bindCompleteFileButtons, 500);
+    })();
+    // =========================================================================
+    // 【コース設定ファイル保存・読込 完璧版（減速ポイント独立データ・全UI数値同期対応）（v14.76）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
