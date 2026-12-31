@@ -15326,40 +15326,70 @@
     // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】 ここまで
     // =========================================================================
         // =========================================================================
-    // 【スマホ画面時の上部ヘッダー折り返しによる周回・カメラボタン被り解消パッチ（v14.87）】
+    // 【スマホ画面時の「周回方向」「カメラ」ボタンと「走行」ボタンの重なり完全解消（v14.87）】
     // =========================================================================
-    (function fixHeaderWrapOverlapOnMobile() {
+    (function fixMobileHeaderAndCanvasButtonsOverlap() {
       const style = document.createElement('style');
       style.textContent = `
         @media (max-width: 900px) {
-          /* 上部ヘッダーを1行コンパクトに保ち、縦に膨らんで下のボタンに被さるのを防ぐ */
+          /* 1. 上部ヘッダーは折り返しを許可して全ボタンを画面内に収める */
           header {
-            flex-wrap: nowrap !important;
-            overflow-x: auto !important;
-            white-space: nowrap !important;
-            height: 44px !important;
-            min-height: 44px !important;
-            max-height: 44px !important;
+            flex-wrap: wrap !important;
+            height: auto !important;
+            min-height: 40px !important;
+            max-height: none !important;
             padding: 4px 6px !important;
             gap: 4px !important;
-            -webkit-overflow-scrolling: touch;
+            position: relative !important;
+            z-index: 50 !important;
           }
-          header::-webkit-scrollbar {
-            display: none;
-          }
-          /* ヘッダー直下のフローティングUI（周回方向・カメラ等）が被らないよう確実に48px以下に配置 */
-          header ~ .absolute.top-12,
-          header ~ .absolute.top-14,
-          header ~ .absolute.top-16,
-          header ~ div[class*="top-1"] {
-            top: 50px !important;
+          /* 2. ヘッダーのすぐ下にあるキャンバスコンテナ内のボタン群（周回方向・カメラ等）をヘッダーに被らせない */
+          .canvas-container {
+            position: relative !important;
+            overflow: hidden !important;
           }
         }
       `;
       document.head.appendChild(style);
+
+      // 3. キャンバス上の右上・左上に浮いているボタン群が、走行ボタン(header内)や他のボタンと重なっていたら自動で位置をずらす
+      function separateCanvasFloatingControls() {
+        if (window.innerWidth > 900) return;
+        const mainEl = document.querySelector('.canvas-container');
+        if (!mainEl) return;
+
+        // キャンバス内の全ボタン（周回方向・カメラ・データ表示など）を取得
+        const canvasBtns = Array.from(mainEl.querySelectorAll('button')).filter(b => b.offsetParent !== null);
+        const headerPlayBtn = document.getElementById('btn-play-pause');
+        const playRect = headerPlayBtn ? headerPlayBtn.getBoundingClientRect() : null;
+
+        canvasBtns.forEach(btn => {
+          // 絶対配置されている親コンテナを探す
+          let box = btn;
+          while (box.parentElement && box.parentElement !== mainEl) {
+            const pos = window.getComputedStyle(box.parentElement).position;
+            if (pos === 'absolute' || pos === 'fixed') {
+              box = box.parentElement;
+              break;
+            }
+            box = box.parentElement;
+          }
+
+          const rect = box.getBoundingClientRect();
+          // もしヘッダーの「走行」ボタンと重なっている、または画面上端(header内)に食い込んでいる場合
+          if (playRect && rect.top < playRect.bottom + 2) {
+            box.style.top = '8px'; // mainEl(.canvas-container)内での相対topなので、headerの下から8pxに配置
+          }
+        });
+      }
+
+      separateCanvasFloatingControls();
+      setTimeout(separateCanvasFloatingControls, 300);
+      setTimeout(separateCanvasFloatingControls, 800);
+      window.addEventListener('resize', separateCanvasFloatingControls);
     })();
     // =========================================================================
-    // 【スマホ画面時の上部ヘッダー折り返しによる周回・カメラボタン被り解消パッチ（v14.87）】 ここまで
+    // 【スマホ画面時の「周回方向」「カメラ」ボタンと「走行」ボタンの重なり完全解消（v14.87）】 ここまで
     // =========================================================================
 
   </script>
