@@ -15382,7 +15382,80 @@
     // =========================================================================
     // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】 ここまで
     // =========================================================================
-    
+        // =========================================================================
+    // 【追従カメラ完全動作版（drawGrid直前フックによる他パッチ干渉ゼロ化）（v14.89）】
+    // =========================================================================
+    (function forceWorkingFollowCameraOnDrawGrid() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      if (typeof canvas === 'undefined' || !canvas || typeof ctx === 'undefined' || !ctx) return;
+
+      let camX = 0;
+      let camY = 0;
+      let camZoom = 1.0;
+      let myFollowCarId = 0;
+
+      // 1. カメラボタン(#btn-broadcast-cam)のクリックと LIVE TIMING クリックを直接取得
+      document.addEventListener('click', (e) => {
+        const camBtn = e.target.closest('#btn-broadcast-cam');
+        if (camBtn) {
+          const maxCars = (Array.isArray(state.cars) && state.cars.length > 0) ? state.cars.length : 6;
+          myFollowCarId = (myFollowCarId < maxCars) ? (myFollowCarId + 1) : 0;
+          return;
+        }
+        const tower = document.getElementById('live-timing-tower');
+        if (tower && tower.contains(e.target)) {
+          const row = e.target.closest('div');
+          const m = row ? (row.textContent || '').match(/#(\d+)/) : null;
+          if (m && m[1]) {
+            const idNum = parseInt(m[1], 10);
+            myFollowCarId = (myFollowCarId === idNum) ? 0 : idNum;
+          }
+        }
+      }, true);
+
+      // 2. loop(now) 内の ctx.clearRect() の「あと」に呼ばれる drawGrid() の入口で変換を適用
+      // （これにより clearRect 系の全パッチの後に実行されるため、絶対に上書きされない）
+      if (typeof drawGrid === 'function') {
+        const _origDrawGrid = drawGrid;
+        drawGrid = function() {
+          if (state.mode === 'sim' && myFollowCarId > 0 && Array.isArray(state.cars) && state.cars.length > 0) {
+            const targetCar = state.cars.find(c => c && c.id === myFollowCarId);
+            if (targetCar && Number.isFinite(targetCar.x) && Number.isFinite(targetCar.y)) {
+              const cw = canvas.clientWidth || window.innerWidth;
+              const ch = canvas.clientHeight || window.innerHeight;
+              const dpr = canvas.width / Math.max(1, cw);
+              const targetZoom = (cw <= 900) ? 1.45 : 1.85;
+
+              if (camX === 0 && camY === 0) {
+                camX = targetCar.x;
+                camY = targetCar.y;
+              }
+              camX += (targetCar.x - camX) * 0.14;
+              camY += (targetCar.y - camY) * 0.14;
+              camZoom += (targetZoom - camZoom) * 0.10;
+
+              ctx.setTransform(
+                dpr * camZoom, 0,
+                0, dpr * camZoom,
+                dpr * (cw * 0.5 - camX * camZoom),
+                dpr * (ch * 0.5 - camY * camZoom)
+              );
+            } else {
+              myFollowCarId = 0;
+            }
+          } else {
+            camZoom = 1.0;
+            camX = 0;
+            camY = 0;
+          }
+          return _origDrawGrid.apply(this, arguments);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【追従カメラ完全動作版（drawGrid直前フックによる他パッチ干渉ゼロ化）（v14.89）】 ここまで
+    // =========================================================================
+
   </script>
 </body>
 </html>
