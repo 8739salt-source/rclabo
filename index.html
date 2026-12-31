@@ -15374,74 +15374,83 @@
     // =========================================================================
     // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】 ここまで
     // =========================================================================
-       // =========================================================================
-    // 【追従カメラ（#1〜#6ズーム追従）の直接連動 ＆ スマホ縮小両立パッチ（v14.88）】
+        // =========================================================================
+    // 【追従カメラ完全復活：本体setTransform上書きに対抗して常に追従変換を合成するパッチ（v14.88）】
     // =========================================================================
-    (function fixFollowCameraDirectLink() {
+    (function hookSetTransformForCameraAndAutoFit() {
       if (typeof canvas === 'undefined' || !canvas || typeof ctx === 'undefined' || !ctx) return;
 
       let camX = 0;
       let camY = 0;
       let camZoom = 1.0;
-      let directTargetCarId = 0;
+      let followId = 0;
+      let isApplyingCustomTransform = false;
 
-      // 1. 既存の window.setFollowCameraCarId をラップして、確実に追従対象IDを同期
+      // 1. カメラボタン(#btn-broadcast-cam)と LIVE TIMING クリックで追従IDを確実に同期
       const _origSetFollow = window.setFollowCameraCarId;
       window.setFollowCameraCarId = function(carId) {
         const idNum = Math.max(0, Math.round(Number(carId) || 0));
-        directTargetCarId = (directTargetCarId === idNum) ? 0 : idNum;
+        followId = (followId === idNum) ? 0 : idNum;
         if (typeof _origSetFollow === 'function') _origSetFollow(carId);
       };
 
-      // 2. カメラボタン(#btn-broadcast-cam)のクリックでも直接 directTargetCarId を進める
       document.addEventListener('click', (e) => {
         const btn = e.target.closest('#btn-broadcast-cam');
         if (!btn) return;
         const maxCars = (Array.isArray(state.cars) && state.cars.length > 0) ? state.cars.length : 6;
-        directTargetCarId = (directTargetCarId < maxCars) ? (directTargetCarId + 1) : 0;
+        followId = (followId < maxCars) ? (followId + 1) : 0;
       }, true);
 
-      // 3. 毎フレームの clearRect 直後に、追従対象がいる場合はズーム追従座標を強制適用
-      const _prevClearRect = ctx.clearRect.bind(ctx);
-      ctx.clearRect = function(x, y, w, h) {
-        _prevClearRect(x, y, w, h);
-
-        if (state.mode !== 'sim' || directTargetCarId <= 0 || !Array.isArray(state.cars) || state.cars.length === 0) {
-          camZoom = 1.0;
-          camX = 0;
-          camY = 0;
-          return;
+      // 2. 本体 draw() が毎回呼ぶ ctx.setTransform(dpr, 0, 0, dpr, 0, 0) をフックし、
+      //    追従カメラ有効時はそのままカメラズーム座標へ変換する
+      const _origSetTransform = ctx.setTransform.bind(ctx);
+      ctx.setTransform = function(a, b, c, d, e, f) {
+        if (isApplyingCustomTransform) {
+          return _origSetTransform(a, b, c, d, e, f);
         }
 
-        const followCar = state.cars.find(c => c && c.id === directTargetCarId);
-        if (!followCar || !Number.isFinite(followCar.x) || !Number.isFinite(followCar.y)) {
-          directTargetCarId = 0;
-          return;
-        }
-
+        // 本体がベース座標系(dpr倍率, 平行移動0)をセットしようとした瞬間を捉える
         const cw = canvas.clientWidth || window.innerWidth;
         const ch = canvas.clientHeight || window.innerHeight;
         const dpr = canvas.width / Math.max(1, cw);
-        const targetZoom = (cw <= 900) ? 1.45 : 1.85;
+        const isBaseReset = (Math.abs(b) < 0.001 && Math.abs(c) < 0.001 && Math.abs(e) < 0.5 && Math.abs(f) < 0.5 && Math.abs(a - dpr) < 0.1);
 
-        if (camX === 0 && camY === 0) {
-          camX = followCar.x;
-          camY = followCar.y;
+        if (isBaseReset && state.mode === 'sim' && followId > 0 && Array.isArray(state.cars)) {
+          const targetCar = state.cars.find(car => car && car.id === followId);
+          if (targetCar && Number.isFinite(targetCar.x) && Number.isFinite(targetCar.y)) {
+            const targetZoom = (cw <= 900) ? 1.45 : 1.85;
+            if (camX === 0 && camY === 0) {
+              camX = targetCar.x;
+              camY = targetCar.y;
+            }
+            camX += (targetCar.x - camX) * 0.14;
+            camY += (targetCar.y - camY) * 0.14;
+            camZoom += (targetZoom - camZoom) * 0.10;
+
+            isApplyingCustomTransform = true;
+            try {
+              return _origSetTransform(
+                dpr * camZoom, 0,
+                0, dpr * camZoom,
+                dpr * (cw * 0.5 - camX * camZoom),
+                dpr * (ch * 0.5 - camY * camZoom)
+              );
+            } finally {
+              isApplyingCustomTransform = false;
+            }
+          }
         }
-        camX += (followCar.x - camX) * 0.14;
-        camY += (followCar.y - camY) * 0.14;
-        camZoom += (targetZoom - camZoom) * 0.10;
 
-        ctx.setTransform(
-          dpr * camZoom, 0,
-          0, dpr * camZoom,
-          dpr * (cw * 0.5 - camX * camZoom),
-          dpr * (ch * 0.5 - camY * camZoom)
-        );
+        if (followId === 0 || state.mode !== 'sim') {
+          camZoom = 1.0;
+          camX = 0;
+          camY = 0;
+        }
+        return _origSetTransform(a, b, c, d, e, f);
       };
     })();
     // =========================================================================
-    // 【追従カメラ（#1〜#6ズーム追従）の直接連動 ＆ スマホ縮小両立パッチ（v14.88）】 ここまで
+    // 【追従カメラ完全復活：本体setTransform上書きに対抗して常に追従変換を合成するパッチ（v14.88）】 ここまで
     // =========================================================================
 
   </script>
