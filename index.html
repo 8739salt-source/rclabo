@@ -14523,6 +14523,42 @@
     // =========================================================================
     // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【設定タブ切替時の一瞬の別画面チラつき防止（キャプチャ即時切替）パッチ（v14.76）】
+    // =========================================================================
+    (function preventTabSwitchFlash() {
+      document.addEventListener('pointerdown', (e) => {
+        const btn = e.target.closest('#sidebar button');
+        if (!btn) return;
+
+        // 既存タブ（data-tab持ち）または「実況」タブ(#tab-btn-commentary)が押された瞬間を最速検知
+        const isExistingTab = Boolean(btn.dataset && btn.dataset.tab);
+        const isCommentaryTab = (btn.id === 'tab-btn-commentary');
+        if (!isExistingTab && !isCommentaryTab) return;
+
+        const tabAi = document.getElementById('tab-ai');
+        if (!tabAi || !tabAi.parentElement) return;
+
+        // ブラウザが画面を描画する直前に、まず全タブの中身を即座に非表示にして重なりチラつきを防止
+        Array.from(tabAi.parentElement.children).forEach(pane => {
+          if (pane.id && pane.id.startsWith('tab-')) {
+            pane.classList.add('hidden');
+          }
+        });
+
+        // 押されたタブだけを表示
+        if (isCommentaryTab) {
+          const cPane = document.getElementById('tab-commentary');
+          if (cPane) cPane.classList.remove('hidden');
+        } else if (isExistingTab) {
+          const targetPane = document.getElementById(`tab-${btn.dataset.tab}`);
+          if (targetPane) targetPane.classList.remove('hidden');
+        }
+      }, true);
+    })();
+    // =========================================================================
+    // 【設定タブ切替時の一瞬の別画面チラつき防止（キャプチャ即時切替）パッチ（v14.76）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
