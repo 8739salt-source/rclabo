@@ -11039,45 +11039,7 @@
     // =========================================================================
     // 【ドライバー集中度サイクル（70%→90%ZONE→100%→70%回帰）＆可動ウィンドウ（v14.32）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【集中度クールダウン10倍速落下 ＆ 30%スランプ回帰パッチ（v14.33）】
-    // =========================================================================
-    (function tuneFastBurnoutDropTo30() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      let lastTime = performance.now();
-      function stepFastBurnoutDrop(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-        lastTime = now;
-
-        if (state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
-          const cycleScale = Math.max(0, safeNum(state.focusCycleSpeedPct, 100)) / 100;
-
-          state.cars.forEach(car => {
-            if (!car || typeof car.driverFocus !== 'number') return;
-
-            // 100%到達後のクールダウン（▼）中：v14.32の10倍のスピードで30%まで急降下させる
-            if (car.focusCooldownPhase) {
-              // v14.32側で既に 1.35*dt 引かれているため、残り 9倍分(12.15*dt) を追加で減算して合計10倍速にする
-              const extraDrop = 12.15 * cycleScale * dt;
-              car.driverFocus -= extraDrop;
-
-              // 30%まで落ちきったらクールダウン終了 → 再び30%から上昇サイクルへ復帰
-              if (car.driverFocus <= 30.0) {
-                car.driverFocus = 30.0;
-                car.focusCooldownPhase = false;
-              }
-            }
-          });
-        }
-
-        requestAnimationFrame(stepFastBurnoutDrop);
-      }
-      requestAnimationFrame(stepFastBurnoutDrop);
-    })();
-    // =========================================================================
-    // 【集中度クールダウン10倍速落下 ＆ 30%スランプ回帰パッチ（v14.33）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【集中度1秒急落(30%まで) ＆ 集中度ウィンドウ超スリム横一列化パッチ（v14.34）】
     // =========================================================================
@@ -11162,117 +11124,7 @@
     // =========================================================================
     // 【集中度1秒急落(30%まで) ＆ 集中度ウィンドウ超スリム横一列化パッチ（v14.34）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【集中度ウィンドウ統合版：+_ボタン削除・順位順ソート・滑らかスライド（v14.35）】
-    // =========================================================================
-    (function initCleanRankedFocusBar() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 車両の現在順位（周回数＋コース進行度）でソート
-      function getSortedCarsByRaceRank() {
-        if (!Array.isArray(state.cars)) return [];
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-
-        return [...state.cars].filter(Boolean).sort((a, b) => {
-          const lapA = safeNum(a.raceCompletedLaps, safeNum(a.lap, 0));
-          const lapB = safeNum(b.raceCompletedLaps, safeNum(b.lap, 0));
-          if (lapB !== lapA) return lapB - lapA;
-
-          const progA = safeNum(a.totalProgress, n > 0 ? (getNearestTrackInfo(a.x, a.y).index / n) : 0);
-          const progB = safeNum(b.totalProgress, n > 0 ? (getNearestTrackInfo(b.x, b.y).index / n) : 0);
-          return progB - progA;
-        });
-      }
-
-      let prevOrderKey = '';
-
-      function renderSmoothRankedFocusBar() {
-        const win = document.getElementById('driver-focus-window');
-        const hdr = document.getElementById('focus-win-header');
-        const body = document.getElementById('focus-win-body');
-        if (!win || !hdr || !body) return;
-
-        // 集中度横の小さな「_ / +」ボタンを削除してさらにコンパクト化
-        const minBtn = document.getElementById('btn-toggle-focus-win');
-        if (minBtn) minBtn.remove();
-        body.classList.remove('hidden');
-
-        // ウィンドウ外観をスリム横一列に維持
-        win.className = 'glass-panel bg-slate-950/90 border border-cyan-500/40 rounded-lg shadow-lg flex items-center select-none overflow-hidden';
-        win.style.width = 'auto';
-        win.style.maxWidth = '94vw';
-        hdr.className = 'px-2 py-1 bg-slate-900/95 border-r border-slate-800 flex items-center cursor-grab active:cursor-grabbing shrink-0';
-        body.className = 'px-2 py-1 flex items-center gap-1.5 flex-nowrap overflow-x-auto relative';
-
-        const rankedCars = getSortedCarsByRaceRank();
-        if (rankedCars.length === 0) return;
-
-        // 現在の各車カードの画面X座標を記録（スライドアニメーション用）
-        const oldPositions = new Map();
-        body.querySelectorAll('[data-focus-car-id]').forEach(el => {
-          oldPositions.set(el.dataset.focusCarId, el.getBoundingClientRect().left);
-        });
-
-        const newOrderKey = rankedCars.map(c => c.id).join(',');
-        const orderChanged = (prevOrderKey !== '' && prevOrderKey !== newOrderKey);
-        prevOrderKey = newOrderKey;
-
-        const fragment = document.createDocumentFragment();
-        rankedCars.forEach((car, rankIdx) => {
-          const idStr = String(car.id);
-          let itemEl = body.querySelector(`[data-focus-car-id="${idStr}"]`);
-          if (!itemEl) {
-            itemEl = document.createElement('div');
-            itemEl.dataset.focusCarId = idStr;
-            itemEl.className = 'flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-800/80 text-[10px] font-mono-tech shrink-0';
-          }
-
-          const f = Math.round(safeNum(car.driverFocus, 70));
-          const isZone = f >= 90;
-          const txtColor = isZone ? '#22d3ee' : (f >= 70 ? '#10b981' : (f >= 50 ? '#f59e0b' : '#f43f5e'));
-          const zoneBadge = isZone
-            ? `<span class="px-1 rounded bg-cyan-500/25 border border-cyan-400/60 text-[8px] font-bold text-cyan-300">ZONE</span>`
-            : '';
-
-          itemEl.innerHTML = `
-            <span class="text-[9px] text-slate-500 font-bold">${rankIdx + 1}.</span>
-            <span class="w-1.5 h-1.5 rounded-full inline-block" style="background:${car.color}"></span>
-            <span class="text-slate-200 font-bold">#${car.id}</span>
-            <span class="font-bold" style="color:${txtColor}">${f}%</span>
-            ${zoneBadge}
-          `;
-          fragment.appendChild(itemEl);
-        });
-
-        body.innerHTML = '';
-        body.appendChild(fragment);
-
-        // 順位が入れ替わった場合、前の位置から新しい位置へ滑らかにスライド移動
-        if (orderChanged) {
-          body.querySelectorAll('[data-focus-car-id]').forEach(el => {
-            const oldX = oldPositions.get(el.dataset.focusCarId);
-            if (typeof oldX === 'number') {
-              const newX = el.getBoundingClientRect().left;
-              const deltaX = oldX - newX;
-              if (Math.abs(deltaX) > 1) {
-                el.style.transition = 'none';
-                el.style.transform = `translateX(${deltaX}px)`;
-                requestAnimationFrame(() => {
-                  el.style.transition = 'transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)';
-                  el.style.transform = 'translateX(0)';
-                });
-              }
-            }
-          });
-        }
-      }
-
-      setInterval(renderSmoothRankedFocusBar, 140);
-    })();
-    // =========================================================================
-    // 【集中度ウィンドウ統合版：+_ボタン削除・順位順ソート・滑らかスライド（v14.35）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【集中度100%到達時の3秒間ピーク維持 ＆ その後30%急落パッチ（v14.36）】
     // =========================================================================
@@ -13144,68 +12996,7 @@
     // 【実況セリフの複数バリエーション化（|区切りランダム発声・連続回避）パッチ（v14.55）】 ここまで
     // =========================================================================
 
-    // =========================================================================
-    // 【カスタムセリフ編集の100%即時反映 ＆ 旧固定実況完全ブロックパッチ（v14.56）】
-    // =========================================================================
-    (function enforceExactCustomTemplatesLive() {
-      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
-
-      // v14.51側の古いハードコード文言（編集が効かない旧セリフ）を完全に遮断
-      const OLD_V1451_HARDCODED = [
-        'レッドシグナル消灯！今、一斉にスタートしましたーっ！',
-        '集中度90パーセントを超えてゾーン突入！一気にペースを上げてきます！',
-        '集中力が切れてスランプ状態に陥ったーっ！',
-        '激しい接触！',
-        '少しグリップが苦しくなってきたか、後ろが詰めてきます！'
-      ];
-
-      // 1. 入力欄のテキスト変更を確実に state.voiceCfg と localStorage へ保存
-      document.addEventListener('input', (e) => {
-        const inp = e.target;
-        if (!inp || !inp.dataset || !inp.dataset.vcTpl) return;
-        const key = inp.dataset.vcTpl;
-        if (!state.voiceCfg) state.voiceCfg = {};
-        state.voiceCfg[key] = inp.value;
-        try {
-          localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg));
-        } catch (err) {}
-      }, true);
-
-      // 2. 発話直前にフックし、旧固定文をブロック＆編集された最新テキストを確実に喋らせる
-      if ('speechSynthesis' in window) {
-        const _prevSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
-        window.speechSynthesis.speak = function(utter) {
-          if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
-            const rawText = utter.text;
-
-            // v14.51の固定文が混ざってきた場合はブロック
-            if (OLD_V1451_HARDCODED.some(oldPhrase => rawText.includes(oldPhrase))) {
-              return;
-            }
-          }
-          return _prevSpeak(utter);
-        };
-      }
-
-      // 3. 入力欄の値が外部のタイマーで勝手に巻き戻らないよう保護
-      function protectEditedTemplateInputs() {
-        const wrap = document.getElementById('voice-custom-editor-wrap');
-        if (!wrap || !state.voiceCfg) return;
-        wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
-          const key = inp.dataset.vcTpl;
-          if (document.activeElement !== inp && typeof state.voiceCfg[key] === 'string') {
-            if (inp.value !== state.voiceCfg[key]) {
-              inp.value = state.voiceCfg[key];
-            }
-          }
-        });
-      }
-
-      setInterval(protectEditedTemplateInputs, 300);
-    })();
-    // =========================================================================
-    // 【カスタムセリフ編集の100%即時反映 ＆ 旧固定実況完全ブロックパッチ（v14.56）】 ここまで
-    // =========================================================================
+   
 
     // =========================================================================
     // 【単独コースアウト実況 ＆ 実況タブ専用セリフ編集追加パッチ（v14.57）】
@@ -13315,69 +13106,7 @@
     // =========================================================================
     // 【単独コースアウト実況 ＆ 実況タブ専用セリフ編集追加パッチ（v14.57）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【実況の途中カット(cancel)禁止 ＆ 一呼吸おいて1文ずつ綺麗に言い切るパッチ（v14.58）】
-    // =========================================================================
-    (function preventMidSentenceCutAndPaceCommentary() {
-      if (!('speechSynthesis' in window)) return;
-
-      const synth = window.speechSynthesis;
-      let lastUtteranceEndedAt = 0;
-      let isManualCancelAllowed = false;
-
-      // 1. 「実況OFFボタン」や「試聴ボタン」のクリック時だけ cancel() を許可する
-      document.addEventListener('click', (e) => {
-        const btn = e.target.closest('#btn-toggle-voice-commentary, #btn-test-voice-names');
-        if (btn) {
-          isManualCancelAllowed = true;
-          setTimeout(() => { isManualCancelAllowed = false; }, 150);
-        }
-      }, true);
-
-      // レース中の自動イベントからの強制 cancel()（セリフの途中切断）をブロック
-      const _origCancel = synth.cancel.bind(synth);
-      synth.cancel = function() {
-        if (isManualCancelAllowed || !state.voiceCommentaryEnabled) {
-          return _origCancel();
-        }
-        // レース実況中の自動cancelは無視して、今のセリフを最後まで言い切らせる
-      };
-
-      // 2. speak() 呼び出し時に「現在発話中」または「言い終わった直後(0.65秒以内)」なら新しい発話を自然にスキップ
-      const _prevSpeak = synth.speak.bind(synth);
-      synth.speak = function(utter) {
-        if (!utter || typeof utter !== 'object') return;
-        if (!state.voiceCommentaryEnabled) return;
-
-        const now = performance.now();
-        // 手動操作（試聴・ON直後）以外は、発話中＆言い終わり直後の割り込みをブロックして1文ずつ完結させる
-        if (!isManualCancelAllowed) {
-          if (synth.speaking || synth.pending) {
-            return;
-          }
-          if (now - lastUtteranceEndedAt < 650) {
-            return;
-          }
-        }
-
-        const _origOnEnd = utter.onend;
-        utter.onend = function(ev) {
-          lastUtteranceEndedAt = performance.now();
-          if (typeof _origOnEnd === 'function') _origOnEnd.call(this, ev);
-        };
-
-        const _origOnError = utter.onerror;
-        utter.onerror = function(ev) {
-          lastUtteranceEndedAt = performance.now();
-          if (typeof _origOnError === 'function') _origOnError.call(this, ev);
-        };
-
-        return _prevSpeak(utter);
-      };
-    })();
-    // =========================================================================
-    // 【実況の途中カット(cancel)禁止 ＆ 一呼吸おいて1文ずつ綺麗に言い切るパッチ（v14.58）】 ここまで
-    // =========================================================================
+   
     // =========================================================================
     // 【実況音声の日本語発音・読み仮名自動補正辞書パッチ（v14.59）】
     // =========================================================================
