@@ -14072,6 +14072,91 @@
     // =========================================================================
     // 【音声の途中切断バグ完全防止（オブジェクト参照保持＆言い切り保証）パッチ（v14.70）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【バリエーション区切りをスラッシュ（半角/・全角／）に統一 ＆ 誤発音ゼロ化パッチ（v14.71）】
+    // =========================================================================
+    (function switchDelimiterToSlashBothWidths() {
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+      if (!('speechSynthesis' in window)) return;
+
+      // 1. 既存の保存データや入力欄にある「| / ｜」を自動で半角「/」に書き換え、UI注釈も「/」に更新
+      function migratePipesToSlashUI() {
+        let changed = false;
+        if (state.voiceCfg) {
+          Object.keys(state.voiceCfg).forEach(k => {
+            if (typeof state.voiceCfg[k] === 'string' && /[|｜]/.test(state.voiceCfg[k])) {
+              state.voiceCfg[k] = state.voiceCfg[k].replace(/\s*[|｜]\s*/g, ' / ');
+              changed = true;
+            }
+          });
+          if (changed) {
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          }
+        }
+
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap) return;
+
+        // 注釈テキストを「/」案内へ更新
+        const noteEl = wrap.querySelector('.text-slate-400');
+        if (noteEl && (noteEl.textContent.includes('|') || !noteEl.textContent.includes('/'))) {
+          noteEl.innerHTML = '※ <code class="text-rose-300">{A}</code>=対象 / <code class="text-rose-300">{B}</code>=相手 / <code class="text-rose-300">{R}</code>=順位 / <code class="text-cyan-300">/</code>=複数ランダム';
+        }
+
+        // 各入力欄の中の「|」「｜」も自動で「 / 」に置換
+        wrap.querySelectorAll('input[data-vc-tpl]').forEach(inp => {
+          if (document.activeElement !== inp && /[|｜]/.test(inp.value)) {
+            inp.value = inp.value.replace(/\s*[|｜]\s*/g, ' / ');
+          }
+        });
+      }
+
+      // 2. 半角「/」または全角「／」（互換のため|｜も）で分割し、ランダムに1つ選出（連続回避）
+      const lastSlashChoiceCache = new Map();
+
+      function pickOneFromSlashes(rawText) {
+        const str = String(rawText || '');
+        if (!/[\/／|｜]/.test(str)) return str;
+
+        const parts = str.split(/[\/／|｜]/).map(s => s.trim()).filter(Boolean);
+        if (parts.length === 0) return '';
+        if (parts.length === 1) return parts[0];
+
+        const bucket = parts[0];
+        const prev = lastSlashChoiceCache.get(bucket);
+        const candidates = parts.filter(p => p !== prev);
+        const chosen = candidates[Math.floor(Math.random() * candidates.length)] || parts[0];
+        lastSlashChoiceCache.set(bucket, chosen);
+        return chosen;
+      }
+
+      // 発話入口で抑揚チャンク分割より先に 1文だけを選出
+      const synth = window.speechSynthesis;
+      const _prevSpeak = synth.speak.bind(synth);
+      synth.speak = function(utter) {
+        if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+          utter.text = pickOneFromSlashes(utter.text);
+        }
+        return _prevSpeak(utter);
+      };
+
+      // 発話最終出口でも万が一残ったスラッシュ記号を完全除去して「スラッシュ」と読ませない
+      const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+          utter.text = pickOneFromSlashes(utter.text).replace(/[\/／|｜]/g, '').trim();
+          if (!utter.text) return;
+        }
+        return rawProtoSpeak.call(this, utter);
+      };
+
+      migratePipesToSlashUI();
+      setTimeout(migratePipesToSlashUI, 350);
+      document.addEventListener('click', () => setTimeout(migratePipesToSlashUI, 50));
+    })();
+    // =========================================================================
+    // 【バリエーション区切りをスラッシュ（半角/・全角／）に統一 ＆ 誤発音ゼロ化パッチ（v14.71）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
