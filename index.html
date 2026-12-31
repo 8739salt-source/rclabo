@@ -15224,6 +15224,10 @@
 
         const cw = canvas.clientWidth || window.innerWidth;
         const ch = canvas.clientHeight || window.innerHeight;
+        // ★ この1行を追加：PC画面（横幅1024px超）では一切縮小せず、作ったそのままの等倍(1.0)を維持する
+        if (cw > 1024) {
+          return { scale: 1, offsetX: 0, offsetY: 0 };
+        }
         if (pts.length < 3 || cw <= 0 || ch <= 0) {
           return { scale: 1, offsetX: 0, offsetY: 0 };
         }
