@@ -15374,6 +15374,71 @@
     // =========================================================================
     // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【追従カメラ（カメラ:#1〜#6追従）の完全復活 ＆ スマホ縮小との両立パッチ（v14.88）】
+    // =========================================================================
+    (function restoreFollowCameraWithAutoFitCompatibility() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      if (typeof canvas === 'undefined' || !canvas || typeof ctx === 'undefined' || !ctx) return;
+
+      let camX = 0;
+      let camY = 0;
+      let camZoom = 1.0;
+
+      // 現在のカメラボタンの表示テキスト（「カメラ:#1追従」など）から追従中の車番を取得
+      function getActiveFollowCarId() {
+        const camBtn = document.getElementById('btn-broadcast-cam');
+        if (!camBtn) return 0;
+        const txt = (camBtn.textContent || '').trim();
+        const m = txt.match(/#(\d+)追従/);
+        return m ? parseInt(m[1], 10) : 0;
+      }
+
+      // 毎フレームの描画開始直後（v14.86のclearRect＆setTransformの直後）に追従カメラ変換を最優先適用
+      const _prevClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function(x, y, w, h) {
+        _prevClearRect(x, y, w, h);
+
+        const targetId = getActiveFollowCarId();
+        if (state.mode !== 'sim' || targetId <= 0 || !Array.isArray(state.cars) || state.cars.length === 0) {
+          camZoom = 1.0;
+          camX = 0;
+          camY = 0;
+          return;
+        }
+
+        const followCar = state.cars.find(c => c && c.id === targetId);
+        if (!followCar || !Number.isFinite(followCar.x) || !Number.isFinite(followCar.y)) {
+          return;
+        }
+
+        const cw = canvas.clientWidth || window.innerWidth;
+        const ch = canvas.clientHeight || window.innerHeight;
+        const dpr = canvas.width / Math.max(1, cw);
+
+        // スマホ画面では見やすい1.45倍、PC画面では迫力の1.85倍でマシンにズーム追従
+        const targetZoom = (cw <= 900) ? 1.45 : 1.85;
+
+        if (camX === 0 && camY === 0) {
+          camX = followCar.x;
+          camY = followCar.y;
+        }
+        camX += (followCar.x - camX) * 0.14;
+        camY += (followCar.y - camY) * 0.14;
+        camZoom += (targetZoom - camZoom) * 0.10;
+
+        // v14.86の全体縮小変換を上書きして、対象マシンの座標(camX, camY)を画面中央へズーム追従させる
+        ctx.setTransform(
+          dpr * camZoom, 0,
+          0, dpr * camZoom,
+          dpr * (cw * 0.5 - camX * camZoom),
+          dpr * (ch * 0.5 - camY * camZoom)
+        );
+      };
+    })();
+    // =========================================================================
+    // 【追従カメラ（カメラ:#1〜#6追従）の完全復活 ＆ スマホ縮小との両立パッチ（v14.88）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
