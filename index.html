@@ -14926,6 +14926,162 @@
     // =========================================================================
     // 【「被スリップ減速」スライダーの縮尺(min/max/数値)完全一致 ＆ バー色標準化パッチ（v14.82）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【100%完全クローン保存＆復元エンジン（全state・AI学習・理想ライン・全UI網羅）パッチ（v14.84）】
+    // =========================================================================
+    (function enable100PercentExactCloneExportImport() {
+      // 1. JSON化可能な「stateの全設定・コース・理想ライン・AI学習データ・車両データ」を漏れなく自動抽出
+      function serializeCompleteStateClone() {
+        const clonedState = {};
+        const skipKeys = new Set(['isRunning', 'countdownActive', 'countdownTimer', 'animId', 'ctx', 'canvas']);
+
+        Object.keys(state).forEach(k => {
+          if (skipKeys.has(k)) return;
+          const val = state[k];
+          if (val === undefined || typeof val === 'function') return;
+          try {
+            // cars配列からは「AI学習データ・個別スペック・色・スキル」だけを純粋抽出（DOMや一時タイマーを除外）
+            if (k === 'cars' && Array.isArray(val)) {
+              clonedState.carsClone = val.map(c => {
+                if (!c) return null;
+                const carCopy = {};
+                Object.keys(c).forEach(ck => {
+                  const cv = c[ck];
+                  if (cv !== undefined && typeof cv !== 'function' && !(cv instanceof Element)) {
+                    try { carCopy[ck] = JSON.parse(JSON.stringify(cv)); } catch (e) {}
+                  }
+                });
+                return carCopy;
+              });
+            } else {
+              clonedState[k] = JSON.parse(JSON.stringify(val));
+            }
+          } catch (e) {}
+        });
+
+        // 画面上（#sidebar および下部バー）の全 input / select の値・チェック状態をID単位で100%記録
+        const allDomInputs = {};
+        document.querySelectorAll('input, select').forEach(el => {
+          if (!el.id || el.type === 'file' || el.id === 'inp-course-file-name') return;
+          allDomInputs[el.id] = (el.type === 'checkbox') ? Boolean(el.checked) : el.value;
+        });
+
+        // 本体標準の createSavePayload() 出力も丸ごとバックアップ同梱
+        let nativePayload = null;
+        if (typeof createSavePayload === 'function') {
+          try { nativePayload = createSavePayload(); } catch (e) {}
+        }
+
+        return { clonedState, allDomInputs, nativePayload };
+      }
+
+      // 2. クローンデータから「まったく同じ挙動・同じ見た目・同じ学習状態」を100%復元
+      function restoreCompleteStateClone(clonePkg) {
+        if (!clonePkg || !clonePkg.exactCloneV3) return;
+        const { clonedState, allDomInputs, nativePayload } = clonePkg.exactCloneV3;
+
+        // A. まず本体標準の applySaveData があればベースとして適用
+        if (nativePayload && typeof applySaveData === 'function') {
+          try { applySaveData(nativePayload, true); } catch (e) {}
+        }
+
+        // B. state の全プロパティ（コース・理想ライン・減速ポイント・物理パラメータ等）を完全上書き
+        if (clonedState && typeof clonedState === 'object') {
+          Object.entries(clonedState).forEach(([k, val]) => {
+            if (k === 'carsClone' || val === undefined) return;
+            if (val && typeof val === 'object' && !Array.isArray(val) && state[k] && typeof state[k] === 'object' && !Array.isArray(state[k])) {
+              Object.assign(state[k], JSON.parse(JSON.stringify(val)));
+            } else {
+              state[k] = JSON.parse(JSON.stringify(val));
+            }
+          });
+        }
+
+        // C. すべてのUIスライダー・チェックボックス・セレクトボックスに値を反映してイベント発火
+        if (allDomInputs && typeof allDomInputs === 'object') {
+          Object.entries(allDomInputs).forEach(([id, val]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            if (el.type === 'checkbox') {
+              el.checked = Boolean(val);
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+              el.value = String(val);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          });
+        }
+
+        // D. コース形状と計算済み理想ライン(racingLine)を再同期（保存済みの理想ラインがあれば消さずに維持）
+        const savedRacingLine = clonedState?.racingLine ? JSON.parse(JSON.stringify(clonedState.racingLine)) : null;
+        if (typeof rebuildTrackSamples === 'function') {
+          try { rebuildTrackSamples(); } catch (e) {}
+        }
+        if (savedRacingLine && Array.isArray(savedRacingLine) && savedRacingLine.length > 0) {
+          state.racingLine = savedRacingLine;
+        }
+
+        // E. 車両の台数リセット後、各車に保存されていた「AI学習データ・個別スペック・色」を完全移植
+        if (typeof resetCars === 'function') {
+          try { resetCars(false); } catch (e) {}
+        }
+        if (Array.isArray(clonedState?.carsClone) && Array.isArray(state.cars)) {
+          clonedState.carsClone.forEach((savedCar, idx) => {
+            const targetCar = state.cars[idx];
+            if (!savedCar || !targetCar) return;
+            // AI学習データ・個別性能・色を丸ごと復元（スタート位置や速度はリセット直後の綺麗な状態を維持）
+            const preserveDynamic = new Set(['x', 'y', 'vx', 'vy', 'speed', 'lap', 'raceCompletedLaps', 'totalProgress']);
+            Object.entries(savedCar).forEach(([ck, cv]) => {
+              if (preserveDynamic.has(ck) || cv === undefined) return;
+              if (cv && typeof cv === 'object' && !Array.isArray(cv) && targetCar[ck] && typeof targetCar[ck] === 'object') {
+                Object.assign(targetCar[ck], JSON.parse(JSON.stringify(cv)));
+              } else {
+                targetCar[ck] = JSON.parse(JSON.stringify(cv));
+              }
+            });
+          });
+        }
+
+        if (typeof renderCarRoster === 'function') {
+          try { renderCarRoster(); } catch (e) {}
+        }
+        if (typeof updateStatusUI === 'function') {
+          try { updateStatusUI(); } catch (e) {}
+        }
+        // 復元した完全状態を現在のブラウザ自動保存にも書き込んでロック
+        if (typeof saveLabData === 'function') {
+          try { saveLabData(); } catch (e) {}
+        }
+      }
+
+      // 3. ファイル保存(JSON.stringify)と読込(JSON.parse)に完全クローンデータを結合
+      const _prevStringify = JSON.stringify;
+      JSON.stringify = function(value, replacer, space) {
+        if (value && typeof value === 'object' && value.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && !value.exactCloneV3) {
+          value.exactCloneV3 = serializeCompleteStateClone();
+        }
+        return _prevStringify.call(this, value, replacer, space);
+      };
+
+      const _prevParse = JSON.parse;
+      JSON.parse = function(text, reviver) {
+        const res = _prevParse.call(this, text, reviver);
+        if (res && typeof res === 'object' && res.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && res.exactCloneV3) {
+          setTimeout(() => restoreCompleteStateClone(res), 100);
+        }
+        return res;
+      };
+    })();
+            // 実況・ドライバー名設定もリロード後に消えないよう localStorage へ同期
+        try {
+          if (state.driverProfiles) localStorage.setItem('rc_circuit_driver_names_v1', JSON.stringify(state.driverProfiles));
+          if (state.voiceCfg) localStorage.setItem('rc_circuit_voice_custom_cfg_v1', JSON.stringify(state.voiceCfg));
+        } catch (e) {}
+
+    // =========================================================================
+    // 【100%完全クローン保存＆復元エンジン（全state・AI学習・理想ライン・全UI網羅）パッチ（v14.84）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
