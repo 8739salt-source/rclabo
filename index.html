@@ -15325,62 +15325,75 @@
     // =========================================================================
     // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【スマホ画面時のボタン重なりを座標検出で物理的に解消するパッチ（v14.88）】
     // =========================================================================
-    // 【スマホ画面時の「周回方向」「カメラ」ボタン重なり解消パッチ（v14.87）】
-    // =========================================================================
-    (function fixMobileHeaderAndFloatingButtonOverlap() {
-      function adjustMobileButtonLayout() {
-        const vw = window.innerWidth;
-        if (vw > 900) return; // PC画面では何もしない
+    (function resolveMobileButtonOverlapByBoundingBox() {
+      function separateOverlappingButtonsOnMobile() {
+        if (window.innerWidth > 900) return;
 
-        // 1. 上部ヘッダーの実際の高さを測り、その下に重なっているフローティング要素を自動段下げ
-        const headerEl = document.querySelector('header') || document.getElementById('top-header');
-        const headerBottom = headerEl ? Math.ceil(headerEl.getBoundingClientRect().bottom) : 44;
-
-        // 2. 「周回方向」「カメラ」「視点」「追従」などのボタンを探して重なりを解消
-        const targetButtons = Array.from(document.querySelectorAll('button')).filter(btn => {
-          const txt = (btn.textContent || '').trim();
-          return txt.includes('周回') || txt.includes('カメラ') || txt.includes('追従') || txt.includes('全体視点');
+        // 画面上半分（top < 140px）にある表示中の全ボタンを取得
+        const topButtons = Array.from(document.querySelectorAll('button')).filter(btn => {
+          const r = btn.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.top >= 0 && r.top < 140;
         });
 
-        targetButtons.forEach(btn => {
-          // ヘッダーの外側に浮いている（absolute / fixed）コンテナの場合、ヘッダーのすぐ下へ移動
-          let container = btn;
-          for (let i = 0; i < 3 && container.parentElement && container.parentElement !== document.body; i++) {
-            const pos = window.getComputedStyle(container.parentElement).position;
-            if (pos === 'absolute' || pos === 'fixed') {
-              container = container.parentElement;
-              break;
-            }
-            container = container.parentElement;
-          }
+        // 「走行 / 停止」ボタンを基準に見つける
+        const playBtn = topButtons.find(b => {
+          const t = (b.textContent || '').trim();
+          return t.includes('走行') || t.includes('停止') || b.id === 'btn-play-pause';
+        });
+        if (!playBtn) return;
 
-          if (headerEl && !headerEl.contains(container)) {
-            const cPos = window.getComputedStyle(container).position;
-            if (cPos === 'absolute' || cPos === 'fixed') {
-              const rect = container.getBoundingClientRect();
-              if (rect.top < headerBottom + 4) {
-                container.style.top = `${headerBottom + 6}px`;
-                container.style.zIndex = '35';
+        const playRect = playBtn.getBoundingClientRect();
+
+        // 「走行 / 停止」ボタンと座標が重なっている別のボタン（またはその親コンテナ）をすべて検出して下へずらす
+        topButtons.forEach(other => {
+          if (other === playBtn || playBtn.contains(other) || other.contains(playBtn)) return;
+          const oRect = other.getBoundingClientRect();
+
+          const isOverlapping = !(
+            oRect.right <= playRect.left + 2 ||
+            oRect.left >= playRect.right - 2 ||
+            oRect.bottom <= playRect.top + 2 ||
+            oRect.top >= playRect.bottom - 2
+          );
+
+          if (isOverlapping) {
+            // 重なっているボタン（またはその絶対配置コンテナ）を走行ボタンのすぐ下へ移動
+            let targetBox = other;
+            let curr = other.parentElement;
+            while (curr && curr !== document.body && !curr.contains(playBtn)) {
+              const pos = window.getComputedStyle(curr).position;
+              if (pos === 'absolute' || pos === 'fixed') {
+                targetBox = curr;
+                break;
               }
+              curr = curr.parentElement;
+            }
+
+            const tPos = window.getComputedStyle(targetBox).position;
+            if (tPos === 'absolute' || tPos === 'fixed') {
+              targetBox.style.top = `${Math.ceil(playRect.bottom + 6)}px`;
+              targetBox.style.zIndex = '40';
+            } else {
+              // 同じフレックス行内で重なっている場合は折り返しと下段マージンを強制
+              if (targetBox.parentElement) {
+                targetBox.parentElement.style.flexWrap = 'wrap';
+              }
+              targetBox.style.marginTop = '4px';
             }
           }
         });
-
-        // 3. ヘッダー内部に「周回方向」「カメラ」ボタンが入っている場合も折り返し・隙間を整理
-        if (headerEl) {
-          headerEl.style.rowGap = '4px';
-          headerEl.style.columnGap = '4px';
-        }
       }
 
-      adjustMobileButtonLayout();
-      setTimeout(adjustMobileButtonLayout, 300);
-      setTimeout(adjustMobileButtonLayout, 800);
-      window.addEventListener('resize', adjustMobileButtonLayout);
+      separateOverlappingButtonsOnMobile();
+      setTimeout(separateOverlappingButtonsOnMobile, 300);
+      setTimeout(separateOverlappingButtonsOnMobile, 800);
+      setInterval(separateOverlappingButtonsOnMobile, 600);
     })();
     // =========================================================================
-    // 【スマホ画面時の「周回方向」「カメラ」ボタン重なり解消パッチ（v14.87）】 ここまで
+    // 【スマホ画面時のボタン重なりを座標検出で物理的に解消するパッチ（v14.88）】 ここまで
     // =========================================================================
 
   </script>
