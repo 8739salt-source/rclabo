@@ -14429,6 +14429,57 @@
     // =========================================================================
     // 【実況「話す速さ」スライダー＆音声速度リミッターを3.00倍まで拡張するパッチ（v14.69）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【超高速実況の体感スピード3倍化（高倍速時の分割ポーズ廃止＆間詰め）パッチ（v14.70）】
+    // =========================================================================
+    (function enableTrueHighSpeedCommentary() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      if (!('speechSynthesis' in window)) return;
+
+      const synth = window.speechSynthesis;
+      const _prevSpeak = synth.speak.bind(synth);
+
+      // 高倍速設定（1.50x以上）のときは、チャンク分割による文節間の無音ロスをなくし一気に発声する
+      synth.speak = function(utter) {
+        if (!utter || typeof utter !== 'object' || typeof utter.text !== 'string') {
+          return _prevSpeak(utter);
+        }
+
+        const targetRate = Math.max(0.7, Math.min(3.0, safeNum(state.voiceCfg?.rate, 1.25)));
+
+        if (targetRate >= 1.50 && !utter.datasetIsHighSpeedSingle) {
+          if (!state.voiceCommentaryEnabled) return;
+          if (synth.speaking || synth.pending) return;
+
+          let fastText = utter.text.trim();
+          // 2.0倍以上の超高速域では、OS音声エンジンのポーズ（間）を詰めて体感3倍速にする
+          if (targetRate >= 2.00) {
+            fastText = fastText
+              .replace(/、/g, '')
+              .replace(/！\s*/g, '、')
+              .replace(/ー+/g, 'ー');
+          }
+
+          const fastUtter = new SpeechSynthesisUtterance(fastText);
+          fastUtter.lang = 'ja-JP';
+          fastUtter.datasetIsHighSpeedSingle = true;
+          fastUtter.rate = targetRate;
+          fastUtter.pitch = Math.max(0.5, Math.min(2.0, safeNum(state.voiceCfg?.pitch, 1.12)));
+          fastUtter.volume = Math.max(0, Math.min(1, safeNum(state.voiceCfg?.volume, 0.85)));
+
+          if (typeof utter.onend === 'function') fastUtter.onend = utter.onend;
+          if (typeof utter.onerror === 'function') fastUtter.onerror = utter.onerror;
+
+          // v14.65のチャンク分割を通さず、最下層のプロトタイプへ直接渡して無音ゼロで一気に再生
+          return SpeechSynthesis.prototype.speak.call(synth, fastUtter);
+        }
+
+        return _prevSpeak(utter);
+      };
+    })();
+    // =========================================================================
+    // 【超高速実況の体感スピード3倍化（高倍速時の分割ポーズ廃止＆間詰め）パッチ（v14.70）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
