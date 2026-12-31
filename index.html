@@ -14196,57 +14196,129 @@
     // =========================================================================
     // 【ラップ更新を現在のトップ車両基準に変更 ＆ 5周ごと順位コール最優先発声パッチ（v14.66）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【車体・UIの「#1〜#6」表記自体を個別編集・保存できるゼッケン設定パッチ（v14.68）】
     // =========================================================================
-    // 【車体本体ラベル・順位表・集中度バーの全表示名をカスタム表示名に統一するパッチ（v14.67）】
-    // =========================================================================
-    (function syncCustomDisplayNamesAcrossCarAndUI() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+    (function enableEditableCarBadgeNumber() {
+      const DRIVER_NAME_KEY = 'rc_circuit_driver_names_v1';
 
-      function getDisplayNameById(id) {
-        const prof = state.driverProfiles && state.driverProfiles[id];
-        if (prof && typeof prof.display === 'string' && prof.display.trim() !== '') {
-          return prof.display.trim();
+      // デフォルトの「#1〜#6」設定を初期化
+      if (!state.driverProfiles) state.driverProfiles = {};
+      for (let id = 1; id <= 6; id++) {
+        if (!state.driverProfiles[id]) {
+          state.driverProfiles[id] = { badge: `#${id}`, display: `${id}号車`, kana: `${id}ごうしゃ` };
+        } else if (!state.driverProfiles[id].badge) {
+          state.driverProfiles[id].badge = `#${id}`;
         }
-        return `${id}号車`;
       }
 
-      // 1. キャンバス上の「車体本体の #1〜#6 文字描画」をフックして設定された「表示名」へ差し替え
+      function saveBadgeProfiles() {
+        try {
+          localStorage.setItem(DRIVER_NAME_KEY, JSON.stringify(state.driverProfiles));
+        } catch (e) {}
+      }
+
+      // 車体・集中度バー・順位表に使う「編集された # 表示」を取得
+      function getCarCustomBadge(id) {
+        const prof = state.driverProfiles && state.driverProfiles[id];
+        if (prof && typeof prof.badge === 'string' && prof.badge.trim() !== '') {
+          return prof.badge.trim();
+        }
+        return `#${id}`;
+      }
+
+      // 1. 「実況」タブのドライバー行を [色ドット + #編集欄] [表示名] [音声かな] の3列構成にアップグレード
+      function upgradeDriverRowsWithBadgeInput() {
+        const drvBox = document.getElementById('driver-names-config-box');
+        if (!drvBox || drvBox.dataset.badgeInputsMounted === 'true') return;
+        drvBox.dataset.badgeInputsMounted = 'true';
+
+        // 見出し文言もわかりやすく更新
+        const titleSpan = drvBox.querySelector('span.text-rose-300');
+        if (titleSpan) {
+          titleSpan.innerHTML = '<i class="fa-solid fa-id-card mr-1"></i>ドライバー設定（#表示 / 実況名 / かな）';
+        }
+
+        for (let id = 1; id <= 6; id++) {
+          const dispInp = drvBox.querySelector(`input[data-drv-id="${id}"][data-drv-field="display"]`);
+          const kanaInp = drvBox.querySelector(`input[data-drv-id="${id}"][data-drv-field="kana"]`);
+          if (!dispInp || !kanaInp) continue;
+
+          const row = dispInp.closest('.grid');
+          if (!row) continue;
+
+          const dot = row.querySelector('span.rounded-full');
+          const dotColor = dot ? (dot.style.background || '#38bdf8') : '#38bdf8';
+          const curBadge = getCarCustomBadge(id);
+
+          // 左端の固定「#1」ラベルを「色ドット ＋ #編集テキスト欄」に置き換え
+          const firstCell = row.firstElementChild;
+          if (firstCell) {
+            firstCell.className = 'col-span-3 flex items-center gap-1';
+            firstCell.innerHTML = `
+              <span class="w-2 h-2 rounded-full inline-block shrink-0" style="background:${dotColor}"></span>
+              <input data-drv-id="${id}" data-drv-field="badge" type="text" value="${curBadge}" placeholder="#${id}" class="w-full bg-slate-900 border border-cyan-500/50 rounded px-1 py-0.5 text-cyan-200 font-mono-tech font-bold text-[10px] focus:border-cyan-400 outline-none" />
+            `;
+          }
+
+          dispInp.className = 'col-span-4 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 text-[10px] focus:border-rose-400 outline-none';
+          kanaInp.className = 'col-span-5 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-rose-200 text-[10px] focus:border-rose-400 outline-none';
+
+          const badgeInp = row.querySelector(`input[data-drv-id="${id}"][data-drv-field="badge"]`);
+          if (badgeInp) {
+            badgeInp.oninput = () => {
+              if (!state.driverProfiles[id]) state.driverProfiles[id] = { badge: `#${id}`, display: `${id}号車`, kana: `${id}ごうしゃ` };
+              state.driverProfiles[id].badge = badgeInp.value;
+              saveBadgeProfiles();
+              if (typeof saveLabData === 'function') saveLabData();
+            };
+          }
+        }
+      }
+
+      // 2. キャンバス描画（車体本体）の #1〜#6 文字を「編集された # 表示（badge）」へ差し替え（v14.67を上書き）
       if (typeof ctx !== 'undefined' && ctx && typeof ctx.fillText === 'function') {
-        const _origFillText = ctx.fillText.bind(ctx);
+        const _prevFillText = ctx.fillText.bind(ctx);
         ctx.fillText = function(text, x, y, maxWidth) {
           const str = String(text ?? '').trim();
-          const match = str.match(/^#([1-6])$/);
-          if (match) {
-            const carId = parseInt(match[1], 10);
-            const customName = getDisplayNameById(carId);
-            if (customName && customName !== str) {
-              const prevFont = ctx.font;
-              // 3文字以上の名前でも車体上に綺麗に収まるよう文字サイズを自動調整
-              if (customName.length >= 4) {
-                ctx.font = 'bold 7.5px sans-serif';
-              } else if (customName.length >= 2) {
-                ctx.font = 'bold 8.5px sans-serif';
-              }
-              try {
-                return maxWidth !== undefined
-                  ? _origFillText(customName, x, y, maxWidth)
-                  : _origFillText(customName, x, y);
-              } finally {
-                ctx.font = prevFont;
+          // 元の #1〜#6 または v14.67が一度変換した表示名から該当車両IDを逆引きして badge に統一
+          let targetId = null;
+          const m = str.match(/^#([1-6])$/);
+          if (m) {
+            targetId = parseInt(m[1], 10);
+          } else {
+            for (let id = 1; id <= 6; id++) {
+              if (state.driverProfiles[id]?.display === str) {
+                targetId = id;
+                break;
               }
             }
           }
+
+          if (targetId !== null) {
+            const customBadge = getCarCustomBadge(targetId);
+            const prevFont = ctx.font;
+            if (customBadge.length >= 4) ctx.font = 'bold 7.5px sans-serif';
+            else if (customBadge.length >= 3) ctx.font = 'bold 8.5px sans-serif';
+            try {
+              return maxWidth !== undefined
+                ? _prevFillText(customBadge, x, y, maxWidth)
+                : _prevFillText(customBadge, x, y);
+            } finally {
+              ctx.font = prevFont;
+            }
+          }
           return maxWidth !== undefined
-            ? _origFillText(text, x, y, maxWidth)
-            : _origFillText(text, x, y);
+            ? _prevFillText(text, x, y, maxWidth)
+            : _prevFillText(text, x, y);
         };
       }
 
-      // 2. 集中度ウィンドウ・順位表（LIVE TIMING）・車両ロスターの表示名をリアルタイム同期
-      function syncAllPanelsToCustomDisplayNames() {
+      // 3. 集中度バー・順位表・車両ロスターの表示も「編集された # 表示（badge）」へ同期
+      function syncCustomBadgesToPanels() {
         if (!Array.isArray(state.cars)) return;
 
-        // A. 集中度ウィンドウの各カード（文字数に応じてカード横幅も自動フィット）
+        // 集中度ウィンドウ
         const focusBody = document.getElementById('focus-win-body');
         if (focusBody) {
           state.cars.forEach(car => {
@@ -14254,53 +14326,54 @@
             const card = focusBody.querySelector(`[data-analog-car-id="${car.id}"]`);
             if (!card) return;
             const nameEl = card.querySelector('.text-slate-200.font-bold');
-            const dispName = getDisplayNameById(car.id);
-            if (nameEl && nameEl.textContent !== dispName) {
-              nameEl.textContent = dispName;
+            const badgeStr = getCarCustomBadge(car.id);
+            if (nameEl && nameEl.textContent !== badgeStr) {
+              nameEl.textContent = badgeStr;
             }
-            const neededWidth = Math.max(74, Math.min(115, 52 + dispName.length * 8));
-            if (card.style.width !== `${neededWidth}px`) {
-              card.style.width = `${neededWidth}px`;
+            const neededW = Math.max(74, Math.min(115, 52 + badgeStr.length * 8));
+            if (card.style.width !== `${neededW}px`) {
+              card.style.width = `${neededW}px`;
             }
           });
         }
 
-        // B. 順位表（LIVE TIMING）および車両ロスター内の「#1」〜「#6」表記を置換
-        const targetContainers = [
+        // 順位表・車両ロスター
+        const containers = [
           document.getElementById('car-roster'),
           document.getElementById('leaderboard-panel'),
           document.getElementById('live-timing-panel'),
           document.getElementById('race-leaderboard')
         ].filter(Boolean);
 
-        // 見出しに LIVE TIMING や 順位表 を持つパネルも対象に追加
         document.querySelectorAll('.glass-panel').forEach(p => {
           const t = p.textContent || '';
-          if (t.includes('LIVE TIMING') || t.includes('順位表')) {
-            targetContainers.push(p);
-          }
+          if (t.includes('LIVE TIMING') || t.includes('順位表')) containers.push(p);
         });
 
-        targetContainers.forEach(container => {
-          container.querySelectorAll('span, div, td').forEach(el => {
+        containers.forEach(box => {
+          box.querySelectorAll('span, div, td').forEach(el => {
             if (el.children.length > 0) return;
             const txt = (el.textContent || '').trim();
-            const m = txt.match(/^#([1-6])$/);
-            if (m) {
-              const id = parseInt(m[1], 10);
-              const custom = getDisplayNameById(id);
-              if (custom && custom !== txt) {
-                el.textContent = custom;
+            for (let id = 1; id <= 6; id++) {
+              const badgeStr = getCarCustomBadge(id);
+              if (txt === `#${id}` || (state.driverProfiles[id]?.display === txt && txt !== badgeStr)) {
+                if (el.textContent !== badgeStr) el.textContent = badgeStr;
+                break;
               }
             }
           });
         });
       }
 
-      setInterval(syncAllPanelsToCustomDisplayNames, 160);
+      upgradeDriverRowsWithBadgeInput();
+      setTimeout(upgradeDriverRowsWithBadgeInput, 350);
+      setInterval(() => {
+        upgradeDriverRowsWithBadgeInput();
+        syncCustomBadgesToPanels();
+      }, 150);
     })();
     // =========================================================================
-    // 【車体本体ラベル・順位表・集中度バーの全表示名をカスタム表示名に統一するパッチ（v14.67）】 ここまで
+    // 【車体・UIの「#1〜#6」表記自体を個別編集・保存できるゼッケン設定パッチ（v14.68）】 ここまで
     // =========================================================================
 
   </script>
