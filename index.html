@@ -12903,7 +12903,7 @@
         tplPassNormal: '{A}{B}をパスして{R}位へ！ | インを刺した！{A}が{B}をかわして{R}位浮上！ | 激しいバトルを制して{A}が{R}位に上がったーっ！',
         tplCrash: 'うわっと接触！{A}がスピン！ | ああっと{A}が姿勢を乱してコースアウトだーっ！ | 激しいアクシデント！{A}が大きくタイムロス！',
         tplZone: '{A}、集中度アップでゾーン突入！ | キレキレの走り！{A}がゾーンに入ったーっ！ | {A}の走りが研ぎ澄まされた！ゾーン状態に突入！',
-        tplSlump: 'ああっと{A}、集中が切れてスランプだ！ | {A}、ピークを過ぎて一気にペースダウン！ | リズムが崩れたか、{A}の集中力が急落！',
+        tplSlump: 'ああっと{A}集中が切れてスランプだ！ | {A}ピークを過ぎて一気にペースダウン！ | リズムが崩れたか{A}の集中力が急落！',
         tplLead: '独走の{A}グリップが苦しくなってきたか！ | リードを広げた{A}少しタイヤが厳しくなってきた！ | トップ独走の{A}に異変か、後続がじわじわ詰めてきます！'
       };
 
@@ -14011,6 +14011,66 @@
     })();
     // =========================================================================
     // 【「！！」（2つ以上）で超ハイテンション抑揚に段階アップするパッチ（v14.69）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【音声の途中切断バグ完全防止（オブジェクト参照保持＆言い切り保証）パッチ（v14.70）】
+    // =========================================================================
+    (function preventChromeSpeechDropBug() {
+      if (!('speechSynthesis' in window)) return;
+      const synth = window.speechSynthesis;
+
+      // 1. Chrome/Edge特有の「再生中に発話オブジェクトがGC回収されて途中でブツッと切れるバグ」を防ぐ参照保持配列
+      window.__activeSpeechUtterances = window.__activeSpeechUtterances || [];
+
+      const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object') {
+          window.__activeSpeechUtterances.push(utter);
+          if (window.__activeSpeechUtterances.length > 12) {
+            window.__activeSpeechUtterances.shift();
+          }
+
+          const cleanupRef = () => {
+            const idx = window.__activeSpeechUtterances.indexOf(utter);
+            if (idx !== -1) window.__activeSpeechUtterances.splice(idx, 1);
+          };
+
+          const origEnd = utter.onend;
+          utter.onend = function(e) {
+            cleanupRef();
+            if (typeof origEnd === 'function') origEnd.call(this, e);
+          };
+
+          const origErr = utter.onerror;
+          utter.onerror = function(e) {
+            cleanupRef();
+            if (typeof origErr === 'function') origErr.call(this, e);
+          };
+        }
+        return rawProtoSpeak.call(this, utter);
+      };
+
+      // 2. 5周ごとの順位コール時でも、現在喋っている途中のセリフがあればブツ切りせず、言い終わってから即座に再生する
+      const rawProtoCancel = SpeechSynthesis.prototype.cancel;
+      let isUserStopAction = false;
+
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('#btn-toggle-voice-commentary, #btn-test-voice-names')) {
+          isUserStopAction = true;
+          setTimeout(() => { isUserStopAction = false; }, 150);
+        }
+      }, true);
+
+      SpeechSynthesis.prototype.cancel = function() {
+        // ユーザーが「実況OFF」や「試聴」を押した時以外は、喋りかけの音声を絶対に途中切断しない
+        if (isUserStopAction || !state.voiceCommentaryEnabled) {
+          window.__activeSpeechUtterances = [];
+          return rawProtoCancel.call(this);
+        }
+      };
+    })();
+    // =========================================================================
+    // 【音声の途中切断バグ完全防止（オブジェクト参照保持＆言い切り保証）パッチ（v14.70）】 ここまで
     // =========================================================================
 
   </script>
