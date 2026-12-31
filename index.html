@@ -2308,9 +2308,8 @@
       state.mode = mode;
       if (mode === 'design') {
         state.isRunning = false;
-         // ★ 描画より先に「コース」タブへ即座に切り替えて「学習速度」を一瞬も出さない
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
-        document.querySelector('.tab-content')?.classList.remove('hidden');
+        // ★ "track" ではなく正しい "course" を指定！
+        document.querySelector('.sidebar-tab[data-tab="course"]')?.click();
         el.btnModeDesign.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 bg-cyan-600 text-white shadow';
         el.btnModeSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white';
         el.hudTelemetryWrapper.classList.add('hidden');
@@ -2318,7 +2317,7 @@
         el.statusMode.textContent = 'MODE: DESIGN';
         updatePlayButton();
         // ★ この1行を追加：コース設定に入った瞬間に「コース」タブへ切り替える
-        document.querySelector('.sidebar-tab[data-tab="track"]')?.click();
+        document.querySelector('.sidebar-tab[data-tab="course"]')?.click();
       } else {
         if (state.waypoints.length < 3) {
           showToast('コースを3点以上配置してください');
@@ -12847,45 +12846,39 @@
           voiceTabPane.appendChild(drvBox);
         }
 
-        // 4. タブ切り替えの連動（初回のみバインド）
+                // 4. タブ切り替えの連動（元の .sidebar-tab / .tab-content 仕様に完全統一）
         if (!voiceTabBtn.dataset.boundTabSwitch) {
           voiceTabBtn.dataset.boundTabSwitch = 'true';
+          voiceTabBtn.classList.add('sidebar-tab');
+          voiceTabPane.classList.add('tab-content');
 
           // 「実況」タブが押されたとき
           voiceTabBtn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
 
-            // 他のタブの中身をすべて隠す
-            Array.from(tabAi.parentElement.children).forEach(pane => {
-              if (pane.id && pane.id.startsWith('tab-')) {
-                pane.classList.add('hidden');
-              }
+            document.querySelectorAll('.sidebar-tab').forEach(b => {
+              b.classList.remove('border-cyan-500', 'text-cyan-400');
+              b.classList.add('border-transparent', 'text-slate-400');
             });
+            voiceTabBtn.classList.add('border-cyan-500', 'text-cyan-400');
+            voiceTabBtn.classList.remove('border-transparent', 'text-slate-400');
+
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
             voiceTabPane.classList.remove('hidden');
-
-            // 他のタブボタンのアクティブ色を解除し、「実況」タブをアクティブ表示にする
-            const activeSample = tabBtns.find(b => b.className.includes('bg-')) || tabBtns[0];
-            const inactiveSample = tabBtns.find(b => !b.className.includes('cyan') && !b.className.includes('sky')) || tabBtns[tabBtns.length - 1];
-            const activeCls = activeSample ? activeSample.className : '';
-            const inactiveCls = inactiveSample ? inactiveSample.className : '';
-
-            tabBtns.forEach(b => {
-              if (inactiveCls) b.className = inactiveCls;
-              b.classList.remove('bg-cyan-600', 'bg-sky-600', 'text-white', 'border-cyan-400');
-            });
-            voiceTabBtn.className = activeCls || 'flex-1 py-1.5 rounded-lg bg-rose-600 text-white font-bold text-xs transition';
           });
 
-          // 既存の他タブが押されたときは「実況」タブを隠す
+          // 既存の他タブ（コース・AI制御・車両/台数）が押されたときは「実況」タブを隠す
           tabBtns.forEach(otherBtn => {
             otherBtn.addEventListener('click', () => {
               voiceTabPane.classList.add('hidden');
-              voiceTabBtn.className = otherBtn.className.replace(/bg-(cyan|sky|emerald|rose)-\d+/g, 'bg-slate-900/60').replace('text-white', 'text-slate-400');
+              voiceTabBtn.classList.remove('border-cyan-500', 'text-cyan-400');
+              voiceTabBtn.classList.add('border-transparent', 'text-slate-400');
             }, true);
           });
         }
       }
+
 
       setupCommentaryTab();
       setTimeout(setupCommentaryTab, 300);
