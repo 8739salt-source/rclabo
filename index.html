@@ -15326,74 +15326,40 @@
     // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】 ここまで
     // =========================================================================
         // =========================================================================
-    // 【スマホ画面時のボタン重なりを座標検出で物理的に解消するパッチ（v14.88）】
+    // 【スマホ画面時の上部ヘッダー折り返しによる周回・カメラボタン被り解消パッチ（v14.87）】
     // =========================================================================
-    (function resolveMobileButtonOverlapByBoundingBox() {
-      function separateOverlappingButtonsOnMobile() {
-        if (window.innerWidth > 900) return;
-
-        // 画面上半分（top < 140px）にある表示中の全ボタンを取得
-        const topButtons = Array.from(document.querySelectorAll('button')).filter(btn => {
-          const r = btn.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 && r.top >= 0 && r.top < 140;
-        });
-
-        // 「走行 / 停止」ボタンを基準に見つける
-        const playBtn = topButtons.find(b => {
-          const t = (b.textContent || '').trim();
-          return t.includes('走行') || t.includes('停止') || b.id === 'btn-play-pause';
-        });
-        if (!playBtn) return;
-
-        const playRect = playBtn.getBoundingClientRect();
-
-        // 「走行 / 停止」ボタンと座標が重なっている別のボタン（またはその親コンテナ）をすべて検出して下へずらす
-        topButtons.forEach(other => {
-          if (other === playBtn || playBtn.contains(other) || other.contains(playBtn)) return;
-          const oRect = other.getBoundingClientRect();
-
-          const isOverlapping = !(
-            oRect.right <= playRect.left + 2 ||
-            oRect.left >= playRect.right - 2 ||
-            oRect.bottom <= playRect.top + 2 ||
-            oRect.top >= playRect.bottom - 2
-          );
-
-          if (isOverlapping) {
-            // 重なっているボタン（またはその絶対配置コンテナ）を走行ボタンのすぐ下へ移動
-            let targetBox = other;
-            let curr = other.parentElement;
-            while (curr && curr !== document.body && !curr.contains(playBtn)) {
-              const pos = window.getComputedStyle(curr).position;
-              if (pos === 'absolute' || pos === 'fixed') {
-                targetBox = curr;
-                break;
-              }
-              curr = curr.parentElement;
-            }
-
-            const tPos = window.getComputedStyle(targetBox).position;
-            if (tPos === 'absolute' || tPos === 'fixed') {
-              targetBox.style.top = `${Math.ceil(playRect.bottom + 6)}px`;
-              targetBox.style.zIndex = '40';
-            } else {
-              // 同じフレックス行内で重なっている場合は折り返しと下段マージンを強制
-              if (targetBox.parentElement) {
-                targetBox.parentElement.style.flexWrap = 'wrap';
-              }
-              targetBox.style.marginTop = '4px';
-            }
+    (function fixHeaderWrapOverlapOnMobile() {
+      const style = document.createElement('style');
+      style.textContent = `
+        @media (max-width: 900px) {
+          /* 上部ヘッダーを1行コンパクトに保ち、縦に膨らんで下のボタンに被さるのを防ぐ */
+          header {
+            flex-wrap: nowrap !important;
+            overflow-x: auto !important;
+            white-space: nowrap !important;
+            height: 44px !important;
+            min-height: 44px !important;
+            max-height: 44px !important;
+            padding: 4px 6px !important;
+            gap: 4px !important;
+            -webkit-overflow-scrolling: touch;
           }
-        });
-      }
-
-      separateOverlappingButtonsOnMobile();
-      setTimeout(separateOverlappingButtonsOnMobile, 300);
-      setTimeout(separateOverlappingButtonsOnMobile, 800);
-      setInterval(separateOverlappingButtonsOnMobile, 600);
+          header::-webkit-scrollbar {
+            display: none;
+          }
+          /* ヘッダー直下のフローティングUI（周回方向・カメラ等）が被らないよう確実に48px以下に配置 */
+          header ~ .absolute.top-12,
+          header ~ .absolute.top-14,
+          header ~ .absolute.top-16,
+          header ~ div[class*="top-1"] {
+            top: 50px !important;
+          }
+        }
+      `;
+      document.head.appendChild(style);
     })();
     // =========================================================================
-    // 【スマホ画面時のボタン重なりを座標検出で物理的に解消するパッチ（v14.88）】 ここまで
+    // 【スマホ画面時の上部ヘッダー折り返しによる周回・カメラボタン被り解消パッチ（v14.87）】 ここまで
     // =========================================================================
 
   </script>
