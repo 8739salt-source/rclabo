@@ -15244,8 +15244,8 @@
           return { scale: 1, offsetX: 0, offsetY: 0 };
         }
 
-        // コース幅の半分＋安全マージンを加えた実際のコース占有サイズ
-        const halfTrack = safeNum(state.trackWidth, 80) * 0.5 + 36;
+                // 余分な安全マージンを削り、純粋なコース外周サイズだけで計算
+        const halfTrack = safeNum(state.trackWidth, 80) * 0.5 + 8;
         const courseMinX = minX - halfTrack;
         const courseMaxX = maxX + halfTrack;
         const courseMinY = minY - halfTrack;
@@ -15254,14 +15254,14 @@
         const courseW = courseMaxX - courseMinX;
         const courseH = courseMaxY - courseMinY;
 
-        // 上下HUDバーを避けた有効表示エリア
-        const padX = 16;
-        const padTop = 58;
-        const padBottom = 64;
+        // 上下左右のパディングを最小限にして、画面いっぱいまで大きく表示する
+        const padX = 6;
+        const padTop = 36;
+        const padBottom = 38;
         const availW = Math.max(120, cw - padX * 2);
         const availH = Math.max(120, ch - padTop - padBottom);
 
-        // 画面内に収まっている場合は 1.0（等倍）、はみ出す場合のみ縦横比固定(Math.min)で縮小
+        // 画面からはみ出す分だけぴったり縮小（過度に小さくならないよう下限も保護）
         const fitScale = Math.min(1.0, availW / courseW, availH / courseH);
         if (fitScale >= 0.995) {
           return { scale: 1, offsetX: 0, offsetY: 0 };
@@ -15276,6 +15276,7 @@
         const offsetY = viewCenterY - courseCenterY * fitScale;
 
         return { scale: fitScale, offsetX, offsetY };
+
       }
 
       window.__courseAutoFit = { scale: 1, offsetX: 0, offsetY: 0 };
