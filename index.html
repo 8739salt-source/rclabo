@@ -14521,7 +14521,19 @@
     // =========================================================================
     // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
-    
+    // 【一時調査用：#tab-ai（学習速度）を開いた犯人を特定】
+(function() {
+  const el = document.getElementById('tab-ai');
+  if (!el) return;
+  const origRemove = el.classList.remove.bind(el.classList);
+  el.classList.remove = function(...args) {
+    if (args.includes('hidden')) {
+      alert('【犯人発見】#tab-ai を開いた場所:\n' + (new Error().stack || '').split('\n').slice(1, 4).join('\n'));
+    }
+    return origRemove(...args);
+  };
+})();
+
   </script>
 </body>
 </html>
