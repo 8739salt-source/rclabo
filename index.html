@@ -15326,70 +15326,53 @@
     // 【スマホ・タブレット画面用：コース縦横比率維持のまま全体自動縮小（オートフィット）パッチ（v14.86）】 ここまで
     // =========================================================================
         // =========================================================================
-    // 【スマホ画面時の「周回方向」「カメラ」ボタンと「走行」ボタンの重なり完全解消（v14.87）】
+    // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】
     // =========================================================================
-    (function fixMobileHeaderAndCanvasButtonsOverlap() {
-      const style = document.createElement('style');
-      style.textContent = `
-        @media (max-width: 900px) {
-          /* 1. 上部ヘッダーは折り返しを許可して全ボタンを画面内に収める */
-          header {
-            flex-wrap: wrap !important;
-            height: auto !important;
-            min-height: 40px !important;
-            max-height: none !important;
-            padding: 4px 6px !important;
-            gap: 4px !important;
-            position: relative !important;
-            z-index: 50 !important;
+    (function moveCamAndDirButtonsToMobileSubBar() {
+      function organizeMobileHeaderRows() {
+        const header = document.querySelector('header');
+        const playGroup = document.getElementById('btn-play-pause')?.parentElement;
+        if (!header || !playGroup) return;
+
+        // 「カメラ」ボタン(#btn-broadcast-cam)と「周回方向」ボタンを特定
+        const camBtn = document.getElementById('btn-broadcast-cam');
+        const dirBtn = Array.from(header.querySelectorAll('button')).find(
+          b => (b.textContent || '').includes('周回') || b.id.includes('dir') || b.id.includes('reverse')
+        );
+
+        const isMobile = window.innerWidth <= 900;
+
+        if (isMobile) {
+          // スマホ用2段目サブバーを作成して、ヘッダーの一番下へ配置
+          let subBar = document.getElementById('mobile-header-subbar');
+          if (!subBar) {
+            subBar = document.createElement('div');
+            subBar.id = 'mobile-header-subbar';
+            subBar.style.cssText = 'width:100%; display:flex; align-items:center; justify-content:flex-end; gap:6px; padding-top:4px; border-top:1px solid rgba(51,65,85,0.6); margin-top:4px;';
+            header.style.flexWrap = 'wrap';
+            header.appendChild(subBar);
           }
-          /* 2. ヘッダーのすぐ下にあるキャンバスコンテナ内のボタン群（周回方向・カメラ等）をヘッダーに被らせない */
-          .canvas-container {
-            position: relative !important;
-            overflow: hidden !important;
-          }
+          subBar.style.display = 'flex';
+
+          // 「周回方向」と「カメラ」ボタンを2段目サブバーへ移動（走行ボタンと絶対に重ならなくなる）
+          if (dirBtn && dirBtn.parentElement !== subBar) subBar.appendChild(dirBtn);
+          if (camBtn && camBtn.parentElement !== subBar) subBar.appendChild(camBtn);
+        } else {
+          // PC画面に戻ったときは元のヘッダー位置へ戻す
+          const subBar = document.getElementById('mobile-header-subbar');
+          if (dirBtn && dirBtn.parentElement === subBar) header.insertBefore(dirBtn, playGroup);
+          if (camBtn && camBtn.parentElement === subBar) header.insertBefore(camBtn, playGroup);
+          if (subBar) subBar.style.display = 'none';
         }
-      `;
-      document.head.appendChild(style);
-
-      // 3. キャンバス上の右上・左上に浮いているボタン群が、走行ボタン(header内)や他のボタンと重なっていたら自動で位置をずらす
-      function separateCanvasFloatingControls() {
-        if (window.innerWidth > 900) return;
-        const mainEl = document.querySelector('.canvas-container');
-        if (!mainEl) return;
-
-        // キャンバス内の全ボタン（周回方向・カメラ・データ表示など）を取得
-        const canvasBtns = Array.from(mainEl.querySelectorAll('button')).filter(b => b.offsetParent !== null);
-        const headerPlayBtn = document.getElementById('btn-play-pause');
-        const playRect = headerPlayBtn ? headerPlayBtn.getBoundingClientRect() : null;
-
-        canvasBtns.forEach(btn => {
-          // 絶対配置されている親コンテナを探す
-          let box = btn;
-          while (box.parentElement && box.parentElement !== mainEl) {
-            const pos = window.getComputedStyle(box.parentElement).position;
-            if (pos === 'absolute' || pos === 'fixed') {
-              box = box.parentElement;
-              break;
-            }
-            box = box.parentElement;
-          }
-
-          const rect = box.getBoundingClientRect();
-          // もしヘッダーの「走行」ボタンと重なっている、または画面上端(header内)に食い込んでいる場合
-          if (playRect && rect.top < playRect.bottom + 2) {
-            box.style.top = '8px'; // mainEl(.canvas-container)内での相対topなので、headerの下から8pxに配置
-          }
-        });
       }
 
-      separateCanvasFloatingControls();
-      setTimeout(separateCanvasFloatingControls, 300);
-      setTimeout(separateCanvasFloatingControls, 800);
-      window.addEventListener('resize', separateCanvasFloatingControls);
+      organizeMobileHeaderRows();
+      setTimeout(organizeMobileHeaderRows, 300);
+      setTimeout(organizeMobileHeaderRows, 800);
+      window.addEventListener('resize', organizeMobileHeaderRows);
     })();
     // =========================================================================
-    // 【スマホ画面時の「周回方向」「カメラ」ボタンと「走行」ボタンの重なり完全解消（v14.87）】 ここまで
+    // 【スマホ画面時の「周回方向」「カメラ」ボタンを専用2段目バーへ分離するパッチ（v14.87）】 ここまで
     // =========================================================================
 
   </script>
