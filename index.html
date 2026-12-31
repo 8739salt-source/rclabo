@@ -14691,118 +14691,66 @@
     // =========================================================================
     // 【コース設定ファイル保存・読込 完璧版（減速ポイント独立データ・全UI数値同期対応）（v14.76）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【v14.77補完：車両台数・個別カラー・スペックのファイル保存＆確実再構築パッチ（v14.79）】
     // =========================================================================
-    // 【共有・公開用：全タブ（コース＋AI制御＋車両/台数＋実況）完全パック保存＆復元パッチ（v14.78）】
-    // =========================================================================
-    (function enableFullShareablePresetExportImport() {
-      // 1. 他人に見せるために必要な「全タブのstate・UI入力値・実況＆ドライバー名」をすべてパッケージ化
-      function collectAllTabsShareData() {
-        // A. #sidebar 内の全 input / select の値をタブ問わず丸ごと記録
-        const allSidebarInputs = {};
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) {
-          sidebar.querySelectorAll('input, select').forEach(inp => {
-            if (!inp.id || inp.type === 'file') return;
-            allSidebarInputs[inp.id] = (inp.type === 'checkbox') ? Boolean(inp.checked) : inp.value;
-          });
-        }
-
-        // B. AI制御関連の state パラメータ
-        const aiKeys = [
-          'learnRate', 'optIters', 'racingLineAgg', 'aiSpeed', 'aiBrake',
-          'sensorLen', 'sensorFov', 'focusCycleSpeedPct', 'leadGripPGainPct',
-          'showRacingLine', 'showSensors', 'showSlipstream', 'showBoostAura'
-        ];
-        const aiState = {};
-        aiKeys.forEach(k => {
-          if (state[k] !== undefined) aiState[k] = JSON.parse(JSON.stringify(state[k]));
+    (function ensureCarRosterAndSpecsInShareFile() {
+      function collectCarSpecsForFile() {
+        const carState = {};
+        ['carCount', 'carSpec', 'slipDistCars', 'slipHalfWidth', 'slipBoostPct', 'slipDragPct', 'showSlipZone'].forEach(k => {
+          if (state[k] !== undefined) carState[k] = JSON.parse(JSON.stringify(state[k]));
         });
-        if (state.pid) aiState.pid = JSON.parse(JSON.stringify(state.pid));
-
-        // C. 実況設定＆ドライバー名（#表示・実況名・音声かな）の完全コピー
-        const commentaryPackage = {
-          driverProfiles: state.driverProfiles ? JSON.parse(JSON.stringify(state.driverProfiles)) : {},
-          voiceCfg: state.voiceCfg ? JSON.parse(JSON.stringify(state.voiceCfg)) : {},
-          voiceCommentaryRate: state.voiceCommentaryRate
-        };
-
-        return { allSidebarInputs, aiState, commentaryPackage };
+        if (Array.isArray(state.cars)) {
+          carState.perCarSpecs = state.cars.map(c => c ? ({
+            id: c.id,
+            color: c.color,
+            skill: c.skill,
+            aggression: c.aggression,
+            specScale: c.specScale ? JSON.parse(JSON.stringify(c.specScale)) : undefined
+          }) : null);
+        }
+        return carState;
       }
 
-      // 2. 読み込んだ共有ファイルから全タブの設定・実況・UIを100%復元
-      function applyAllTabsShareData(pkg) {
-        if (!pkg || !pkg.fullSharePackage) return;
-        const share = pkg.fullSharePackage;
+      function applyCarSpecsFromFile(carState) {
+        if (!carState || typeof carState !== 'object') return;
+        Object.entries(carState).forEach(([k, val]) => {
+          if (k === 'perCarSpecs' || val === undefined) return;
+          if (k === 'carSpec' && typeof val === 'object' && state.carSpec) {
+            Object.assign(state.carSpec, val);
+          } else {
+            state[k] = JSON.parse(JSON.stringify(val));
+          }
+        });
 
-        // A. AI制御パラメータの復元
-        if (share.aiState && typeof share.aiState === 'object') {
-          Object.entries(share.aiState).forEach(([k, val]) => {
-            if (k === 'pid' && typeof val === 'object' && state.pid) {
-              Object.assign(state.pid, val);
-            } else if (val !== undefined) {
-              state[k] = JSON.parse(JSON.stringify(val));
+        // 台数に合わせて車両配列を再生成し、各車の色・個性を復元
+        if (typeof resetCars === 'function') {
+          try { resetCars(false); } catch (e) {}
+        }
+        if (Array.isArray(carState.perCarSpecs) && Array.isArray(state.cars)) {
+          carState.perCarSpecs.forEach((saved, idx) => {
+            if (saved && state.cars[idx]) {
+              if (saved.color) state.cars[idx].color = saved.color;
+              if (typeof saved.skill === 'number') state.cars[idx].skill = saved.skill;
+              if (typeof saved.aggression === 'number') state.cars[idx].aggression = saved.aggression;
+              if (saved.specScale && state.cars[idx].specScale) {
+                Object.assign(state.cars[idx].specScale, saved.specScale);
+              }
             }
           });
         }
-
-        // B. 実況＆ドライバー名（#表示・実況名・かな）の復元＆ブラウザ保存
-        if (share.commentaryPackage) {
-          const cp = share.commentaryPackage;
-          if (cp.driverProfiles) {
-            state.driverProfiles = JSON.parse(JSON.stringify(cp.driverProfiles));
-            try { localStorage.setItem('rc_circuit_driver_names_v1', JSON.stringify(state.driverProfiles)); } catch (e) {}
-            for (let id = 1; id <= 6; id++) {
-              const p = state.driverProfiles[id];
-              if (!p) continue;
-              const bEl = document.querySelector(`input[data-drv-id="${id}"][data-drv-field="badge"]`);
-              const dEl = document.querySelector(`input[data-drv-id="${id}"][data-drv-field="display"]`);
-              const kEl = document.querySelector(`input[data-drv-id="${id}"][data-drv-field="kana"]`);
-              if (bEl && p.badge) bEl.value = p.badge;
-              if (dEl && p.display) dEl.value = p.display;
-              if (kEl && p.kana) kEl.value = p.kana;
-            }
-          }
-          if (cp.voiceCfg) {
-            state.voiceCfg = Object.assign(state.voiceCfg || {}, JSON.parse(JSON.stringify(cp.voiceCfg)));
-            try { localStorage.setItem('rc_circuit_voice_custom_cfg_v1', JSON.stringify(state.voiceCfg)); } catch (e) {}
-            document.querySelectorAll('#voice-custom-editor-wrap input[data-vc-chk]').forEach(chk => {
-              const k = chk.dataset.vcChk;
-              if (typeof state.voiceCfg[k] === 'boolean') chk.checked = state.voiceCfg[k];
-            });
-            document.querySelectorAll('#voice-custom-editor-wrap input[data-vc-tpl]').forEach(inp => {
-              const k = inp.dataset.vcTpl;
-              if (typeof state.voiceCfg[k] === 'string') inp.value = state.voiceCfg[k];
-            });
-          }
+        if (typeof renderCarRoster === 'function') {
+          try { renderCarRoster(); } catch (e) {}
         }
-
-        // C. 全タブのスライダー・セレクト・チェックボックスのUI表示とイベントを同期
-        if (share.allSidebarInputs && typeof share.allSidebarInputs === 'object') {
-          Object.entries(share.allSidebarInputs).forEach(([id, val]) => {
-            if (id === 'inp-course-file-name') return;
-            const elInp = document.getElementById(id);
-            if (!elInp) return;
-            if (elInp.type === 'checkbox') {
-              elInp.checked = Boolean(val);
-              elInp.dispatchEvent(new Event('change', { bubbles: true }));
-            } else {
-              elInp.value = String(val);
-              elInp.dispatchEvent(new Event('input', { bubbles: true }));
-              elInp.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-          });
-        }
-
-        if (typeof showToast === 'function') {
-          showToast(`共有セット「${pkg.courseName || 'カスタム'}」の全設定（コース・車両・AI・実況）を読み込みました！`);
+        if (typeof updateStatusUI === 'function') {
+          try { updateStatusUI(); } catch (e) {}
         }
       }
 
-      // 3. ファイル保存・読込のJSON処理に全タブデータを合体させる
       const _prevStringify = JSON.stringify;
       JSON.stringify = function(value, replacer, space) {
-        if (value && typeof value === 'object' && value.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && !value.fullSharePackage) {
-          value.fullSharePackage = collectAllTabsShareData();
+        if (value && typeof value === 'object' && value.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && !value.carTabPackage) {
+          value.carTabPackage = { carState: collectCarSpecsForFile() };
         }
         return _prevStringify.call(this, value, replacer, space);
       };
@@ -14810,14 +14758,14 @@
       const _prevParse = JSON.parse;
       JSON.parse = function(text, reviver) {
         const res = _prevParse.call(this, text, reviver);
-        if (res && typeof res === 'object' && res.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && res.fullSharePackage) {
-          setTimeout(() => applyAllTabsShareData(res), 60);
+        if (res && typeof res === 'object' && res.fileType === 'RC_CIRCUIT_COMPLETE_COURSE_V2' && res.carTabPackage?.carState) {
+          setTimeout(() => applyCarSpecsFromFile(res.carTabPackage.carState), 40);
         }
         return res;
       };
     })();
     // =========================================================================
-    // 【共有・公開用：全タブ（コース＋AI制御＋車両/台数＋実況）完全パック保存＆復元パッチ（v14.78）】 ここまで
+    // 【v14.77補完：車両台数・個別カラー・スペックのファイル保存＆確実再構築パッチ（v14.79）】 ここまで
     // =========================================================================
 
   </script>
