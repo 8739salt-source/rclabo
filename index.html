@@ -14196,6 +14196,112 @@
     // =========================================================================
     // 【ラップ更新を現在のトップ車両基準に変更 ＆ 5周ごと順位コール最優先発声パッチ（v14.66）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【車体本体ラベル・順位表・集中度バーの全表示名をカスタム表示名に統一するパッチ（v14.67）】
+    // =========================================================================
+    (function syncCustomDisplayNamesAcrossCarAndUI() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      function getDisplayNameById(id) {
+        const prof = state.driverProfiles && state.driverProfiles[id];
+        if (prof && typeof prof.display === 'string' && prof.display.trim() !== '') {
+          return prof.display.trim();
+        }
+        return `${id}号車`;
+      }
+
+      // 1. キャンバス上の「車体本体の #1〜#6 文字描画」をフックして設定された「表示名」へ差し替え
+      if (typeof ctx !== 'undefined' && ctx && typeof ctx.fillText === 'function') {
+        const _origFillText = ctx.fillText.bind(ctx);
+        ctx.fillText = function(text, x, y, maxWidth) {
+          const str = String(text ?? '').trim();
+          const match = str.match(/^#([1-6])$/);
+          if (match) {
+            const carId = parseInt(match[1], 10);
+            const customName = getDisplayNameById(carId);
+            if (customName && customName !== str) {
+              const prevFont = ctx.font;
+              // 3文字以上の名前でも車体上に綺麗に収まるよう文字サイズを自動調整
+              if (customName.length >= 4) {
+                ctx.font = 'bold 7.5px sans-serif';
+              } else if (customName.length >= 2) {
+                ctx.font = 'bold 8.5px sans-serif';
+              }
+              try {
+                return maxWidth !== undefined
+                  ? _origFillText(customName, x, y, maxWidth)
+                  : _origFillText(customName, x, y);
+              } finally {
+                ctx.font = prevFont;
+              }
+            }
+          }
+          return maxWidth !== undefined
+            ? _origFillText(text, x, y, maxWidth)
+            : _origFillText(text, x, y);
+        };
+      }
+
+      // 2. 集中度ウィンドウ・順位表（LIVE TIMING）・車両ロスターの表示名をリアルタイム同期
+      function syncAllPanelsToCustomDisplayNames() {
+        if (!Array.isArray(state.cars)) return;
+
+        // A. 集中度ウィンドウの各カード（文字数に応じてカード横幅も自動フィット）
+        const focusBody = document.getElementById('focus-win-body');
+        if (focusBody) {
+          state.cars.forEach(car => {
+            if (!car) return;
+            const card = focusBody.querySelector(`[data-analog-car-id="${car.id}"]`);
+            if (!card) return;
+            const nameEl = card.querySelector('.text-slate-200.font-bold');
+            const dispName = getDisplayNameById(car.id);
+            if (nameEl && nameEl.textContent !== dispName) {
+              nameEl.textContent = dispName;
+            }
+            const neededWidth = Math.max(74, Math.min(115, 52 + dispName.length * 8));
+            if (card.style.width !== `${neededWidth}px`) {
+              card.style.width = `${neededWidth}px`;
+            }
+          });
+        }
+
+        // B. 順位表（LIVE TIMING）および車両ロスター内の「#1」〜「#6」表記を置換
+        const targetContainers = [
+          document.getElementById('car-roster'),
+          document.getElementById('leaderboard-panel'),
+          document.getElementById('live-timing-panel'),
+          document.getElementById('race-leaderboard')
+        ].filter(Boolean);
+
+        // 見出しに LIVE TIMING や 順位表 を持つパネルも対象に追加
+        document.querySelectorAll('.glass-panel').forEach(p => {
+          const t = p.textContent || '';
+          if (t.includes('LIVE TIMING') || t.includes('順位表')) {
+            targetContainers.push(p);
+          }
+        });
+
+        targetContainers.forEach(container => {
+          container.querySelectorAll('span, div, td').forEach(el => {
+            if (el.children.length > 0) return;
+            const txt = (el.textContent || '').trim();
+            const m = txt.match(/^#([1-6])$/);
+            if (m) {
+              const id = parseInt(m[1], 10);
+              const custom = getDisplayNameById(id);
+              if (custom && custom !== txt) {
+                el.textContent = custom;
+              }
+            }
+          });
+        });
+      }
+
+      setInterval(syncAllPanelsToCustomDisplayNames, 160);
+    })();
+    // =========================================================================
+    // 【車体本体ラベル・順位表・集中度バーの全表示名をカスタム表示名に統一するパッチ（v14.67）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
