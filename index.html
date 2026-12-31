@@ -2308,6 +2308,9 @@
       state.mode = mode;
       if (mode === 'design') {
         state.isRunning = false;
+         // ★ 描画より先に「コース」タブへ即座に切り替えて「学習速度」を一瞬も出さない
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+        document.querySelector('.tab-content')?.classList.remove('hidden');
         el.btnModeDesign.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 bg-cyan-600 text-white shadow';
         el.btnModeSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white';
         el.hudTelemetryWrapper.classList.add('hidden');
