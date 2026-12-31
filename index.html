@@ -14767,6 +14767,62 @@
     // =========================================================================
     // 【v14.77補完：車両台数・個別カラー・スペックのファイル保存＆確実再構築パッチ（v14.79）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「車両/台数」タブの台数ボタン点灯状態を実際の走行台数と完全同期するパッチ（v14.80）】
+    // =========================================================================
+    (function syncCarCountButtonsHighlightWithActualCars() {
+      function updateCarCountButtonStates() {
+        const tabCar = document.getElementById('tab-car');
+        if (!tabCar) return;
+
+        // 実際の走行台数を取得（state.cars の長さ優先、なければ state.carCount）
+        const actualCount = (Array.isArray(state.cars) && state.cars.length > 0)
+          ? state.cars.length
+          : (typeof state.carCount === 'number' ? state.carCount : 4);
+
+        // #tab-car 内の「1台〜6台」または「1〜6」の台数選択ボタン群を特定
+        const countBtns = Array.from(tabCar.querySelectorAll('button')).filter(btn => {
+          const txt = (btn.textContent || '').trim();
+          return /^[1-6]台?$/.test(txt) || (btn.dataset && btn.dataset.count);
+        });
+        if (countBtns.length < 2) return;
+
+        // 現在アクティブになっているボタンのスタイルを参考に、正しい台数ボタンだけを点灯させる
+        const activeBtn = countBtns.find(b => b.className.includes('bg-cyan') || b.className.includes('bg-sky') || b.className.includes('bg-emerald') || b.className.includes('text-white'));
+        const inactiveBtn = countBtns.find(b => b !== activeBtn) || countBtns[0];
+
+        const activeCls = activeBtn ? activeBtn.className : 'flex-1 py-1.5 rounded-lg bg-cyan-600 text-white font-bold text-xs shadow';
+        const inactiveCls = inactiveBtn ? inactiveBtn.className : 'flex-1 py-1.5 rounded-lg bg-slate-900 text-slate-400 text-xs hover:text-white';
+
+        countBtns.forEach(btn => {
+          const txt = (btn.textContent || '').trim();
+          const num = btn.dataset?.count ? parseInt(btn.dataset.count, 10) : parseInt(txt.replace('台', ''), 10);
+          if (num === actualCount) {
+            if (btn.className !== activeCls) btn.className = activeCls;
+          } else {
+            if (btn.className !== inactiveCls) btn.className = inactiveCls;
+          }
+        });
+
+        // 台数スライダー(#inp-car-count)がある場合も同期
+        const countInp = document.getElementById('inp-car-count');
+        const countVal = document.getElementById('val-car-count');
+        if (countInp && parseInt(countInp.value, 10) !== actualCount) {
+          countInp.value = String(actualCount);
+        }
+        if (countVal && countVal.textContent !== `${actualCount}台`) {
+          countVal.textContent = `${actualCount}台`;
+        }
+      }
+
+      updateCarCountButtonStates();
+      setTimeout(updateCarCountButtonStates, 250);
+      setTimeout(updateCarCountButtonStates, 700);
+      setInterval(updateCarCountButtonStates, 400);
+    })();
+    // =========================================================================
+    // 【「車両/台数」タブの台数ボタン点灯状態を実際の走行台数と完全同期するパッチ（v14.80）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
