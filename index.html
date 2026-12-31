@@ -14157,7 +14157,87 @@
     // =========================================================================
     // 【バリエーション区切りをスラッシュ（半角/・全角／）に統一 ＆ 誤発音ゼロ化パッチ（v14.71）】 ここまで
     // =========================================================================
-   
+       // =========================================================================
+    // 【実況タブ「#表示（ゼッケン）」のリロード＆スロット保存時リセット防止パッチ（v14.72）】
+    // =========================================================================
+    (function persistEditableCarBadgesReliably() {
+      const DRIVER_NAME_KEY = 'rc_circuit_driver_names_v1';
+
+      // 1. localStorage から badge（#表示）を含めて確実に読み直す
+      function reloadBadgesFromStorage() {
+        try {
+          const raw = localStorage.getItem(DRIVER_NAME_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (!state.driverProfiles) state.driverProfiles = {};
+          for (let id = 1; id <= 6; id++) {
+            if (!state.driverProfiles[id]) {
+              state.driverProfiles[id] = { badge: `#${id}`, display: `${id}号車`, kana: `${id}ごうしゃ` };
+            }
+            if (saved[id] && typeof saved[id].badge === 'string' && saved[id].badge.trim() !== '') {
+              state.driverProfiles[id].badge = saved[id].badge;
+            }
+          }
+        } catch (e) {}
+      }
+
+      // 2. 入力欄の「#表示」を最新の state.driverProfiles[id].badge と同期（編集中は邪魔しない）
+      function syncBadgeInputsWithState() {
+        const drvBox = document.getElementById('driver-names-config-box');
+        if (!drvBox || !state.driverProfiles) return;
+        for (let id = 1; id <= 6; id++) {
+          const badgeInp = drvBox.querySelector(`input[data-drv-id="${id}"][data-drv-field="badge"]`);
+          const savedBadge = state.driverProfiles[id]?.badge;
+          if (badgeInp && typeof savedBadge === 'string' && document.activeElement !== badgeInp) {
+            if (badgeInp.value !== savedBadge) {
+              badgeInp.value = savedBadge;
+            }
+          }
+        }
+      }
+
+      // 3. スロット保存(createSavePayload)と復元(applySaveData)にも badge を含める
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          if (p && p.driverProfiles && state.driverProfiles) {
+            for (let id = 1; id <= 6; id++) {
+              if (p.driverProfiles[id] && state.driverProfiles[id]?.badge) {
+                p.driverProfiles[id].badge = state.driverProfiles[id].badge;
+              }
+            }
+          }
+          return p;
+        };
+
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && data.driverProfiles) {
+            for (let id = 1; id <= 6; id++) {
+              if (data.driverProfiles[id]?.badge) {
+                if (!state.driverProfiles[id]) state.driverProfiles[id] = {};
+                state.driverProfiles[id].badge = data.driverProfiles[id].badge;
+              }
+            }
+            try { localStorage.setItem(DRIVER_NAME_KEY, JSON.stringify(state.driverProfiles)); } catch (e) {}
+          } else {
+            reloadBadgesFromStorage();
+          }
+          syncBadgeInputsWithState();
+        };
+      }
+
+      reloadBadgesFromStorage();
+      syncBadgeInputsWithState();
+      setTimeout(() => { reloadBadgesFromStorage(); syncBadgeInputsWithState(); }, 400);
+      setTimeout(() => { reloadBadgesFromStorage(); syncBadgeInputsWithState(); }, 900);
+    })();
+    // =========================================================================
+    // 【実況タブ「#表示（ゼッケン）」のリロード＆スロット保存時リセット防止パッチ（v14.72）】 ここまで
+    // =========================================================================
+
   </script>
 </body>
 </html>
