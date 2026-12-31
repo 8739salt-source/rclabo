@@ -14523,41 +14523,40 @@
     // =========================================================================
     // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
+        // =========================================================================
+    // 【設定タブ切替時の一瞬「学習速度」チラつき完全防止パッチ（v14.76）】
     // =========================================================================
-    // 【設定タブ切替時の一瞬の別画面チラつき防止（キャプチャ即時切替）パッチ（v14.76）】
-    // =========================================================================
-    (function preventTabSwitchFlash() {
+    (function preventTabSwitchFlashExact() {
       document.addEventListener('pointerdown', (e) => {
         const btn = e.target.closest('#sidebar button');
         if (!btn) return;
 
-        // 既存タブ（data-tab持ち）または「実況」タブ(#tab-btn-commentary)が押された瞬間を最速検知
         const isExistingTab = Boolean(btn.dataset && btn.dataset.tab);
         const isCommentaryTab = (btn.id === 'tab-btn-commentary');
         if (!isExistingTab && !isCommentaryTab) return;
 
-        const tabAi = document.getElementById('tab-ai');
-        if (!tabAi || !tabAi.parentElement) return;
+        const cPane = document.getElementById('tab-commentary');
 
-        // ブラウザが画面を描画する直前に、まず全タブの中身を即座に非表示にして重なりチラつきを防止
-        Array.from(tabAi.parentElement.children).forEach(pane => {
-          if (pane.id && pane.id.startsWith('tab-')) {
-            pane.classList.add('hidden');
+        if (isExistingTab) {
+          // 既存タブ（コース・AI・車両）が押された時は、「実況」タブだけを即座に隠す
+          // （どの既存タブを表示するかは元の本体ボタン処理に100%任せるため、AIタブが誤爆しない）
+          if (cPane) cPane.classList.add('hidden');
+        } else if (isCommentaryTab) {
+          // 「実況」タブが押された時だけ、他タブを隠して実況タブを表示
+          const tabAi = document.getElementById('tab-ai');
+          if (tabAi && tabAi.parentElement) {
+            Array.from(tabAi.parentElement.children).forEach(pane => {
+              if (pane.id && pane.id.startsWith('tab-')) {
+                pane.classList.add('hidden');
+              }
+            });
           }
-        });
-
-        // 押されたタブだけを表示
-        if (isCommentaryTab) {
-          const cPane = document.getElementById('tab-commentary');
           if (cPane) cPane.classList.remove('hidden');
-        } else if (isExistingTab) {
-          const targetPane = document.getElementById(`tab-${btn.dataset.tab}`);
-          if (targetPane) targetPane.classList.remove('hidden');
         }
       }, true);
     })();
     // =========================================================================
-    // 【設定タブ切替時の一瞬の別画面チラつき防止（キャプチャ即時切替）パッチ（v14.76）】 ここまで
+    // 【設定タブ切替時の一瞬「学習速度」チラつき完全防止パッチ（v14.76）】 ここまで
     // =========================================================================
 
   </script>
