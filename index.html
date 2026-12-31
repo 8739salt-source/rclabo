@@ -14375,6 +14375,60 @@
     // =========================================================================
     // 【車体・UIの「#1〜#6」表記自体を個別編集・保存できるゼッケン設定パッチ（v14.68）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況「話す速さ」スライダー＆音声速度リミッターを3.00倍まで拡張するパッチ（v14.69）】
+    // =========================================================================
+    (function expandCommentarySpeedTo3x() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+
+      // 1. スライダーの max を 3.00 に拡張し、操作・表示を 3.00x まで対応させる
+      function upgradeRateSliderMax3x() {
+        const rateInp = document.getElementById('inp-vc-rate');
+        const rateVal = document.getElementById('val-vc-rate');
+        if (!rateInp) return;
+
+        if (parseFloat(rateInp.max) < 3.0) {
+          rateInp.setAttribute('max', '3.00');
+          rateInp.max = '3.00';
+          rateInp.step = '0.05';
+
+          const curRate = Math.max(0.7, Math.min(3.0, safeNum(state.voiceCfg?.rate, 1.25)));
+          rateInp.value = String(curRate);
+          if (rateVal) rateVal.textContent = `${curRate.toFixed(2)}x`;
+
+          rateInp.oninput = () => {
+            const v = Math.max(0.7, Math.min(3.0, parseFloat(rateInp.value) || 1.25));
+            if (!state.voiceCfg) state.voiceCfg = {};
+            state.voiceCfg.rate = v;
+            if (rateVal) rateVal.textContent = `${v.toFixed(2)}x`;
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          };
+        }
+      }
+
+      // 2. 音声合成エンジン側の速度上限ガード（従来の1.8制限）を 3.0 まで解放
+      if ('speechSynthesis' in window) {
+        const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+        SpeechSynthesis.prototype.speak = function(utter) {
+          if (utter && typeof utter === 'object') {
+            const targetRate = Math.max(0.7, Math.min(3.0, safeNum(state.voiceCfg?.rate, utter.rate || 1.25)));
+            // 抑揚チャンクの微調整差分を保ちつつ、上限を 3.0 まで許容
+            if (targetRate > 1.75) {
+              utter.rate = Math.max(0.7, Math.min(3.0, targetRate));
+            }
+          }
+          return rawProtoSpeak.call(this, utter);
+        };
+      }
+
+      upgradeRateSliderMax3x();
+      setTimeout(upgradeRateSliderMax3x, 300);
+      setInterval(upgradeRateSliderMax3x, 400);
+    })();
+    // =========================================================================
+    // 【実況「話す速さ」スライダー＆音声速度リミッターを3.00倍まで拡張するパッチ（v14.69）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
