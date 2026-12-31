@@ -14823,6 +14823,55 @@
     // =========================================================================
     // 【「車両/台数」タブの台数ボタン点灯状態を実際の走行台数と完全同期するパッチ（v14.80）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム全スライダーの縮尺(min/max/値)一致 ＆ バー色標準化パッチ（v14.81）】
+    // =========================================================================
+    (function fixSlipstreamSlidersScaleAndBarStyle() {
+      const SLIP_SPECS = [
+        { id: 'inp-slip-dist',  min: 1.0, max: 6.0, step: 0.5, getVal: () => state.slipDistCars },
+        { id: 'inp-slip-width', min: 10,  max: 80,  step: 2,   getVal: () => state.slipHalfWidth },
+        { id: 'inp-slip-boost', min: 0,   max: 20,  step: 1,   getVal: () => state.slipBoostPct },
+        { id: 'inp-slip-drag',  min: 0,   max: 20,  step: 1,   getVal: () => state.slipDragPct }
+      ];
+
+      function normalizeSlipstreamSliders() {
+        SLIP_SPECS.forEach(spec => {
+          const inp = document.getElementById(spec.id);
+          if (!inp) return;
+
+          // 1. 水色グラデーション背景を削除し、他のスライダーと同じ標準の暗いバー(#1e293b)に戻す
+          if (inp.style.background && inp.style.background.includes('linear-gradient')) {
+            inp.style.background = '#1e293b';
+          }
+
+          // 2. 本来の min / max / step を強制適用して、つまみ位置と数値の縮尺を100%一致させる
+          if (parseFloat(inp.min) !== spec.min || parseFloat(inp.max) !== spec.max) {
+            inp.setAttribute('min', String(spec.min));
+            inp.setAttribute('max', String(spec.max));
+            inp.setAttribute('step', String(spec.step));
+            inp.min = spec.min;
+            inp.max = spec.max;
+            inp.step = spec.step;
+          }
+
+          const curVal = spec.getVal();
+          if (typeof curVal === 'number' && Number.isFinite(curVal) && document.activeElement !== inp) {
+            const clamped = Math.max(spec.min, Math.min(spec.max, curVal));
+            if (parseFloat(inp.value) !== clamped) {
+              inp.value = String(clamped);
+            }
+          }
+        });
+      }
+
+      normalizeSlipstreamSliders();
+      setTimeout(normalizeSlipstreamSliders, 250);
+      setTimeout(normalizeSlipstreamSliders, 600);
+      setInterval(normalizeSlipstreamSliders, 300);
+    })();
+    // =========================================================================
+    // 【スリップストリーム全スライダーの縮尺(min/max/値)一致 ＆ バー色標準化パッチ（v14.81）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
