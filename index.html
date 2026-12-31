@@ -14873,6 +14873,59 @@
     // =========================================================================
     // 【スリップストリーム全スライダーの縮尺(min/max/値)一致 ＆ バー色標準化パッチ（v14.81）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【「被スリップ減速」スライダーの縮尺(min/max/数値)完全一致 ＆ バー色標準化パッチ（v14.82）】
+    // =========================================================================
+    (function fixBeSlipDecelSliderScale() {
+      function syncSlipDragSliderByLabel() {
+        const box = document.getElementById('slipstream-settings-box');
+        if (!box) return;
+
+        // 「被スリップ減速」というラベルを含むブロックを直接探す
+        const blocks = Array.from(box.querySelectorAll('div'));
+        for (const blk of blocks) {
+          const span = blk.querySelector('span');
+          const inp = blk.querySelector('input[type="range"]');
+          if (!span || !inp) continue;
+
+          if ((span.textContent || '').includes('被スリップ')) {
+            // 水色バーを他のスライダーと同じ標準の暗いバーに統一
+            if (inp.style.background && inp.style.background.includes('linear-gradient')) {
+              inp.style.background = '#1e293b';
+            }
+
+            // 表示されている数値（例: "-4%" や "4%"）とスライダーの min / max / value を完全一致させる
+            const valSpan = blk.querySelector('.font-mono-tech') || blk.querySelectorAll('span')[1];
+            const numMatch = valSpan ? (valSpan.textContent || '').match(/-?\d+(\.\d+)?/) : null;
+            const displayedNum = numMatch ? Math.abs(parseFloat(numMatch[0])) : NaN;
+
+            if (parseFloat(inp.min) !== 0 || parseFloat(inp.max) !== 50) {
+              inp.setAttribute('min', '0');
+              inp.setAttribute('max', '50');
+              inp.setAttribute('step', '1');
+              inp.min = 0;
+              inp.max = 50;
+              inp.step = 1;
+            }
+
+            if (!Number.isNaN(displayedNum) && document.activeElement !== inp) {
+              const clamped = Math.max(0, Math.min(50, displayedNum));
+              if (parseFloat(inp.value) !== clamped) {
+                inp.value = String(clamped);
+              }
+            }
+          }
+        }
+      }
+
+      syncSlipDragSliderByLabel();
+      setTimeout(syncSlipDragSliderByLabel, 250);
+      setTimeout(syncSlipDragSliderByLabel, 650);
+      setInterval(syncSlipDragSliderByLabel, 300);
+    })();
+    // =========================================================================
+    // 【「被スリップ減速」スライダーの縮尺(min/max/数値)完全一致 ＆ バー色標準化パッチ（v14.82）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
