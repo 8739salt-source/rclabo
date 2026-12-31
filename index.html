@@ -14237,6 +14237,34 @@
     // =========================================================================
     // 【実況タブ「#表示（ゼッケン）」のリロード＆スロット保存時リセット防止パッチ（v14.72）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スロットコース名・全テキスト入力欄のカーソル入力モード完全復旧パッチ（v14.74）】
+    // =========================================================================
+    (function fixSidebarTextInputCursorFocus() {
+      // 設定パネル（#sidebar）内のテキスト入力欄をクリック・タッチした際、
+      // 他のタブ切替や再描画イベントに邪魔されず確実にカーソル入力モードに入るようにする
+      function enableDirectInputFocus(e) {
+        const inp = e.target.closest('input[type="text"], input:not([type]), textarea');
+        if (!inp) return;
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar && sidebar.contains(inp)) {
+          e.stopPropagation();
+          inp.removeAttribute('readonly');
+          inp.removeAttribute('disabled');
+          inp.style.pointerEvents = 'auto';
+          inp.style.userSelect = 'text';
+          if (document.activeElement !== inp) {
+            inp.focus();
+          }
+        }
+      }
+
+      document.addEventListener('pointerdown', enableDirectInputFocus, true);
+      document.addEventListener('click', enableDirectInputFocus, true);
+    })();
+    // =========================================================================
+    // 【スロットコース名・全テキスト入力欄のカーソル入力モード完全復旧パッチ（v14.74）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
