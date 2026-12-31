@@ -14523,66 +14523,7 @@
     // =========================================================================
     // 【集中度・テレメトリー等の車番号チラつき（書き換え合戦）完全根絶パッチ（v14.75）】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【設定タブ切替時の一瞬「学習速度」チラつき完全防止パッチ（v14.76）】
-    // =========================================================================
-    (function preventTabSwitchFlashExact() {
-      document.addEventListener('pointerdown', (e) => {
-        const btn = e.target.closest('#sidebar button');
-        if (!btn) return;
-
-        const isExistingTab = Boolean(btn.dataset && btn.dataset.tab);
-        const isCommentaryTab = (btn.id === 'tab-btn-commentary');
-        if (!isExistingTab && !isCommentaryTab) return;
-
-        const cPane = document.getElementById('tab-commentary');
-
-        if (isExistingTab) {
-          // 既存タブ（コース・AI・車両）が押された時は、「実況」タブだけを即座に隠す
-          // （どの既存タブを表示するかは元の本体ボタン処理に100%任せるため、AIタブが誤爆しない）
-          if (cPane) cPane.classList.add('hidden');
-        } else if (isCommentaryTab) {
-          // 「実況」タブが押された時だけ、他タブを隠して実況タブを表示
-          const tabAi = document.getElementById('tab-ai');
-          if (tabAi && tabAi.parentElement) {
-            Array.from(tabAi.parentElement.children).forEach(pane => {
-              if (pane.id && pane.id.startsWith('tab-')) {
-                pane.classList.add('hidden');
-              }
-            });
-          }
-          if (cPane) cPane.classList.remove('hidden');
-        }
-      }, true);
-    })();
-    // =========================================================================
-    // 【設定タブ切替時の一瞬「学習速度」チラつき完全防止パッチ（v14.76）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【ヘッダー「コース設定」選択時の一瞬「学習速度」チラつき完全消去パッチ（v14.77）】
-    // =========================================================================
-    (function eliminateCourseModeSwitchAiFlash() {
-      // 「コース設定」ボタンが押された瞬間、タブ切替が完了するまでのごく短い間(90ms)だけ
-      // #tab-ai（学習速度）の描画を一瞬だけ抑えて、最初からコースタブがスッと出るようにする
-      document.addEventListener('pointerdown', (e) => {
-        const btn = e.target.closest('button');
-        if (!btn) return;
-        const txt = (btn.textContent || '').trim();
-        if (!txt.includes('コース設定') && !txt.includes('コース編集')) return;
-
-        const tabAi = document.getElementById('tab-ai');
-        if (!tabAi) return;
-
-        tabAi.style.visibility = 'hidden';
-        setTimeout(() => {
-          tabAi.style.removeProperty('visibility');
-        }, 90);
-      }, true);
-    })();
-    // =========================================================================
-    // 【ヘッダー「コース設定」選択時の一瞬「学習速度」チラつき完全消去パッチ（v14.77）】 ここまで
-    // =========================================================================
-
+    
   </script>
 </body>
 </html>
