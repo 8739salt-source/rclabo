@@ -16143,39 +16143,6 @@
       }
       requestAnimationFrame(stepCountdownAndSingleCollision);
 
-      // 3. 最前面DOMオーバーレイによる「3・2・1・GO!」表示（Canvasの上書きに絶対に消されない方式）
-      function renderCountdownOverlayDOM() {
-        let banner = document.getElementById('master-countdown-banner');
-        if (!banner) {
-          banner = document.createElement('div');
-          banner.id = 'master-countdown-banner';
-          banner.style.cssText = 'position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:9998; pointer-events:none; display:none; align-items:center; justify-content:center; width:150px; height:62px; border-radius:14px; background:rgba(2,6,23,0.92); font-family:"JetBrains Mono",monospace; font-weight:700; font-size:36px; box-shadow:0 8px 24px rgba(0,0,0,0.6);';
-          document.body.appendChild(banner);
-        }
-
-        const showCd = (state.mode === 'sim' && state.isRunning && (state.countdownActive || safeNum(state.goBannerTimer, 0) > 0));
-        if (!showCd) {
-          banner.style.display = 'none';
-          requestAnimationFrame(renderCountdownOverlayDOM);
-          return;
-        }
-
-        const isGo = !state.countdownActive;
-        const step = Math.max(1, Math.round(safeNum(state.countdownStep, 3)));
-        const label = isGo ? 'GO!' : String(step);
-        const color = isGo ? '#10b981' : (step === 1 ? '#f43f5e' : '#f59e0b');
-
-        banner.style.display = 'flex';
-        banner.style.border = `2.5px solid ${color}`;
-        banner.style.color = color;
-        banner.style.textShadow = `0 0 14px ${color}`;
-        if (banner.textContent !== label) {
-          banner.textContent = label;
-        }
-
-        requestAnimationFrame(renderCountdownOverlayDOM);
-      }
-      requestAnimationFrame(renderCountdownOverlayDOM);
     })();
     // =========================================================================
     // 【統合バトルAI ＆ 重複ループ停止 ＆ カウントダウン復活（v14.96）】 ここまで
