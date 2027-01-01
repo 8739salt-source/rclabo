@@ -19267,6 +19267,106 @@
     // =========================================================================
     // 【スターティンググリッド前後間隔3倍拡大パッチ（v15.24）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）再々出現バグ完全防止・絶対クールダウンパッチ（v15.25）】
+    // =========================================================================
+    (function enforceStrictHotCamCooldownV1525() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.25';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const COOLDOWN_MIN_SEC = 25.0; // 一度閉じたあと最低25秒間は絶対に出さない
+      const COOLDOWN_MIN_LAPS = 4;   // かつトップ車両が4周進むまでは絶対に出さない
+
+      let blockUntilTime = 0;
+      let blockUntilLeaderLap = 0;
+      let prevHotId = null;
+
+      // リセット時はクールダウンを初期化
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          blockUntilTime = 0;
+          blockUntilLeaderLap = 0;
+          prevHotId = null;
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      // トップ車両の現在の完了周回数を取得
+      function getLeaderCompletedLaps(n) {
+        if (!Array.isArray(state.cars) || n < 12) return 0;
+        let maxProg = 0;
+        for (let i = 0; i < state.cars.length; i++) {
+          const c = state.cars[i];
+          if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
+          const lap = safeNum(c.raceCompletedLaps, safeNum(c.lap, 0));
+          const prog = (typeof c.totalProgress === 'number' && Number.isFinite(c.totalProgress))
+            ? c.totalProgress
+            : lap + (getNearestTrackInfo(c.x, c.y).index / n);
+          if (prog > maxProg) maxProg = prog;
+        }
+        return Math.floor(Math.max(0, maxProg));
+      }
+
+      // 2. 毎フレーム最優先監視：閉じた直後からクールダウン完了まで過去の全パッチの書き込みを遮断
+      function stepAbsoluteCooldownLock() {
+        const hp = state ? state.hotPaceState : null;
+        const s = state ? state.trackSamples : null;
+        const n = s ? s.length : 0;
+
+        if (hp && state.mode === 'sim' && n >= 12) {
+          const now = performance.now();
+          const curLeaderLap = getLeaderCompletedLaps(n);
+          const curId = hp.targetCarId;
+
+          // 手動「×」で閉じられた場合も即座にクールダウンを発動
+          if (curId !== null && hp.dismissedForId === curId) {
+            hp.targetCarId = null;
+            hp.gainSec = 0;
+            hp.gainPct = 0;
+            blockUntilTime = now + COOLDOWN_MIN_SEC * 1000;
+            blockUntilLeaderLap = curLeaderLap + COOLDOWN_MIN_LAPS;
+            prevHotId = null;
+            requestAnimationFrame(stepAbsoluteCooldownLock);
+            return;
+          }
+
+          // 表示中だったカメラが閉じた（curId が null になった）瞬間を検知してクールダウン開始
+          if (prevHotId !== null && curId === null) {
+            blockUntilTime = now + COOLDOWN_MIN_SEC * 1000;
+            blockUntilLeaderLap = curLeaderLap + COOLDOWN_MIN_LAPS;
+          }
+
+          // クールダウン期間中は、v15.16 や v15.21 が勝手に再セットしても強制的に null へ戻して完全ブロック
+          if (now < blockUntilTime || curLeaderLap < blockUntilLeaderLap) {
+            if (hp.targetCarId !== null) {
+              hp.targetCarId = null;
+              hp.gainSec = 0;
+              hp.gainPct = 0;
+            }
+            prevHotId = null;
+            requestAnimationFrame(stepAbsoluteCooldownLock);
+            return;
+          }
+
+          prevHotId = hp.targetCarId;
+        }
+
+        requestAnimationFrame(stepAbsoluteCooldownLock);
+      }
+
+      requestAnimationFrame(stepAbsoluteCooldownLock);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）再々出現バグ完全防止・絶対クールダウンパッチ（v15.25）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
