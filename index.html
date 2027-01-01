@@ -18386,66 +18386,9 @@
       }
 
       // 開くときの効果音：スッと立ち上がるスキャン音 ＋ 2段階ロックオン電子音（約1.5秒）
-      window.playHotCamOpenSound = function() {
-        try {
-          const ctxA = getAudioContext();
-          if (!ctxA) return;
-          const now = ctxA.currentTime;
+            window.playHotCamOpenSound = function() {};
+      window.playHotCamCloseSound = function() {};
 
-          // 上昇スウィープ（スリット展開に同期）
-          const osc1 = ctxA.createOscillator();
-          const gain1 = ctxA.createGain();
-          osc1.type = 'sine';
-          osc1.frequency.setValueAtTime(180, now);
-          osc1.frequency.exponentialRampToValueAtTime(760, now + 0.85);
-          gain1.gain.setValueAtTime(0.001, now);
-          gain1.gain.linearRampToValueAtTime(0.11, now + 0.25);
-          gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
-          osc1.connect(gain1);
-          gain1.connect(ctxA.destination);
-          osc1.start(now);
-          osc1.stop(now + 0.98);
-
-          // 「ピピッ！」ロックオン確定ビープ（0.65秒時点＆0.82秒時点）
-          [0.65, 0.82].forEach((offset, i) => {
-            const oscB = ctxA.createOscillator();
-            const gainB = ctxA.createGain();
-            oscB.type = 'triangle';
-            oscB.frequency.setValueAtTime(i === 0 ? 1180 : 1560, now + offset);
-            gainB.gain.setValueAtTime(0.001, now + offset);
-            gainB.gain.linearRampToValueAtTime(0.14, now + offset + 0.02);
-            gainB.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.22);
-            oscB.connect(gainB);
-            gainB.connect(ctxA.destination);
-            oscB.start(now + offset);
-            oscB.stop(now + offset + 0.25);
-          });
-        } catch (e) {}
-      };
-
-      // 閉じるときの効果音：上下にたたまれながら電源が落ちる下降音（約1.5秒）
-      window.playHotCamCloseSound = function() {
-        try {
-          const ctxA = getAudioContext();
-          if (!ctxA) return;
-          const now = ctxA.currentTime;
-
-          const osc = ctxA.createOscillator();
-          const gain = ctxA.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(640, now);
-          osc.frequency.exponentialRampToValueAtTime(110, now + 1.35);
-
-          gain.gain.setValueAtTime(0.001, now);
-          gain.gain.linearRampToValueAtTime(0.11, now + 0.12);
-          gain.gain.exponentialRampToValueAtTime(0.001, now + 1.40);
-
-          osc.connect(gain);
-          gain.connect(ctxA.destination);
-          osc.start(now);
-          osc.stop(now + 1.45);
-        } catch (e) {}
-      };
 
       // 3. 上下にゆっくり展開・収納するアニメーション ＆ 画面80%特大 "LOCK ON" CSS
       const styleId = 'hot-pip-cinema-style-v1519';
