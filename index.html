@@ -17522,6 +17522,151 @@
     // =========================================================================
     // 【全体の見直し ステップ①：処理拮抗の解消（ハイパワー車伸び復活・並走レーン一本化）v15.14】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【他車性能・設定ラップごとの自動再抽選システムパッチ（v15.15）】
+    // =========================================================================
+    (function initAutoRerollByLapV1515() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.15';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // デフォルトは 0（OFF）。1〜20周に設定するとその周回ごとに自動再抽選を実行
+      state.autoRerollLaps = Math.max(0, Math.min(20, Math.round(safeNum(state.autoRerollLaps, 0))));
+
+      let lastRerollMilestoneLap = 0;
+      let prevLeaderProg = 0;
+
+      // リスタート・リセット時は周回カウントもリセット
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          lastRerollMilestoneLap = 0;
+          prevLeaderProg = 0;
+        };
+      }
+
+      // 2. トップ車両の周回進行を監視し、設定ラップごとに自動再抽選を実行
+      function stepAutoRerollMonitor() {
+        if (
+          state && state.isRunning && state.mode === 'sim' && !state.countdownActive &&
+          Array.isArray(state.cars) && state.cars.length >= 2
+        ) {
+          const intervalLaps = Math.max(0, Math.round(safeNum(state.autoRerollLaps, 0)));
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+
+          if (intervalLaps > 0 && n >= 12) {
+            let maxProg = -1;
+            for (let i = 0; i < state.cars.length; i++) {
+              const car = state.cars[i];
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) continue;
+              const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+              const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+                ? car.totalProgress
+                : lap + (getNearestTrackInfo(car.x, car.y).index / n);
+              if (prog > maxProg) maxProg = prog;
+            }
+
+            if (maxProg >= 0) {
+              const completedLaps = Math.floor(maxProg);
+              if (
+                completedLaps >= intervalLaps &&
+                (completedLaps % intervalLaps === 0) &&
+                completedLaps > lastRerollMilestoneLap &&
+                prevLeaderProg > 0.2
+              ) {
+                lastRerollMilestoneLap = completedLaps;
+
+                if (typeof window.assignStrongRandomSpecs === 'function') {
+                  window.assignStrongRandomSpecs(true);
+                }
+                if (typeof showToast === 'function') {
+                  showToast(`${completedLaps}周経過：他車のマシン性能を自動再抽選しました！`);
+                }
+              }
+              prevLeaderProg = maxProg;
+            }
+          }
+        }
+
+        requestAnimationFrame(stepAutoRerollMonitor);
+      }
+      requestAnimationFrame(stepAutoRerollMonitor);
+
+      // 3. 右サイドバー「車両/台数」タブに「自動再抽選の間隔（ラップ）」スライダーを追加
+      function mountAutoRerollSliderUI() {
+        const varInp = document.getElementById('inp-rival-variance');
+        if (!varInp || document.getElementById('inp-auto-reroll-laps')) return;
+
+        const varBox = varInp.parentElement;
+        if (!varBox || !varBox.parentElement) return;
+
+        const box = document.createElement('div');
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-1';
+
+        const curVal = Math.max(0, Math.min(20, Math.round(safeNum(state.autoRerollLaps, 0))));
+        box.innerHTML = `
+          <div class="flex justify-between items-center text-xs">
+            <span class="text-purple-200 font-semibold"><i class="fa-solid fa-arrows-rotate mr-1"></i>他車性能 自動再抽選間隔</span>
+            <span id="val-auto-reroll-laps" class="font-mono-tech text-purple-300 font-bold">${curVal === 0 ? 'OFF' : `${curVal}周ごと`}</span>
+          </div>
+          <input id="inp-auto-reroll-laps" type="range" min="0" max="20" step="1" value="${curVal}" class="w-full" />
+          <div class="flex justify-between text-[10px] text-slate-500">
+            <span>0周 (OFF)</span><span>5周</span><span>10周</span><span>20周</span>
+          </div>
+        `;
+
+        varBox.insertAdjacentElement('afterend', box);
+
+        const inp = document.getElementById('inp-auto-reroll-laps');
+        const valSpan = document.getElementById('val-auto-reroll-laps');
+
+        inp.oninput = () => {
+          const v = Math.max(0, Math.min(20, parseInt(inp.value, 10) || 0));
+          state.autoRerollLaps = v;
+          valSpan.textContent = v === 0 ? 'OFF' : `${v}周ごと`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      // 4. スロット保存（SLOT 1〜6）＆ JSONファイル保存・読込との完全連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.autoRerollLaps = state.autoRerollLaps;
+          return p;
+        };
+
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.autoRerollLaps === 'number') {
+            state.autoRerollLaps = Math.max(0, Math.min(20, Math.round(data.autoRerollLaps)));
+          }
+          mountAutoRerollSliderUI();
+          const inp = document.getElementById('inp-auto-reroll-laps');
+          const valSpan = document.getElementById('val-auto-reroll-laps');
+          if (inp) inp.value = String(state.autoRerollLaps);
+          if (valSpan) valSpan.textContent = state.autoRerollLaps === 0 ? 'OFF' : `${state.autoRerollLaps}周ごと`;
+        };
+      }
+
+      mountAutoRerollSliderUI();
+      setTimeout(mountAutoRerollSliderUI, 350);
+      setTimeout(mountAutoRerollSliderUI, 750);
+      document.addEventListener('click', () => setTimeout(mountAutoRerollSliderUI, 45));
+    })();
+    // =========================================================================
+    // 【他車性能・設定ラップごとの自動再抽選システムパッチ（v15.15）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
