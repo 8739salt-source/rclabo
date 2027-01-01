@@ -17203,43 +17203,16 @@
     // =========================================================================
     // 【黄色枠線廃止・異常加速遮断・タイヤグリップ横スリップ発光切替パッチ（v15.02）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【全カメラ対応・スリップ発光完全OFF修正 ＆ バージョン確定更新パッチ（v15.03）】
-    // =========================================================================
-    (function initFullCameraDriftGlowOffAndVersionV1503() {
-      applyVer1503();
-
-      // 2. 「スリップ発光」チェックボックスがOFFの時は、全カメラモードで発光の計算元(currentSlideRatio)を0にロック
-      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.draw === 'function') {
-        const _prevDraw = RCCar.prototype.draw;
-        RCCar.prototype.draw = function(ctx) {
-          if (!state.showDriftGlow) {
-            this.currentSlideRatio = 0;
-          }
-          return _prevDraw.apply(this, arguments);
-        };
-      }
-
-      // 毎フレームの描画直前（clearRect時）にも全車のスリップ発光値を0にリセットして確実に消去
-      const _prevClearRect = ctx.clearRect.bind(ctx);
-      ctx.clearRect = function() {
-        if (!state.showDriftGlow && Array.isArray(state.cars)) {
-          for (let i = 0; i < state.cars.length; i++) {
-            if (state.cars[i]) state.cars[i].currentSlideRatio = 0;
-          }
-        }
-        return _prevClearRect.apply(this, arguments);
-      };
-    })();
-    // =========================================================================
-    // 【全カメラ対応・スリップ発光完全OFF修正 ＆ バージョン確定更新パッチ（v15.03）】 ここまで
-    // =========================================================================
-    // =========================================================================
+        // =========================================================================
     // 【全カメラ対応・スリップ発光描画直前(ctx.restore)完全ロックパッチ（v15.04）】
     // =========================================================================
     (function initExactRestoreDriftGlowOffV1504() {
-      const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v15.04';
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.04';
+      };
+      setVer();
+      setTimeout(setVer, 250);
 
       // 描画直前（initCleanSlideGlowEffect が動く ctx.restore のコンマ0秒前）に確実に 0 へ上書き
       const _prevRestore = ctx.restore.bind(ctx);
