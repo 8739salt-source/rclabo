@@ -19367,6 +19367,56 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）再々出現バグ完全防止・絶対クールダウンパッチ（v15.25）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）同一車両への連続ロック防止パッチ（v15.26）】
+    // =========================================================================
+    (function preventConsecutiveSameCarHotLockV1526() {
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.26';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      let lastLockedCarId = null;
+
+      // リセット時は直前ロック履歴もクリア
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          lastLockedCarId = null;
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      // 2. 毎フレーム監視：前回と同じ車への連続ロックを弾き、他のマシンの見せ場を作る
+      function stepPreventDuplicateHotTarget() {
+        const hp = state ? state.hotPaceState : null;
+        if (hp && state.mode === 'sim' && Array.isArray(state.cars) && state.cars.length >= 2) {
+          const curId = hp.targetCarId;
+
+          if (curId !== null) {
+            // 直前にロックした車と同じIDが再び選ばれた場合は強制キャンセル
+            if (lastLockedCarId !== null && curId === lastLockedCarId) {
+              hp.targetCarId = null;
+              hp.gainSec = 0;
+              hp.gainPct = 0;
+            } else {
+              // 新しい車両としてロック確定したIDを記憶
+              lastLockedCarId = curId;
+            }
+          }
+        }
+
+        requestAnimationFrame(stepPreventDuplicateHotTarget);
+      }
+
+      requestAnimationFrame(stepPreventDuplicateHotTarget);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）同一車両への連続ロック防止パッチ（v15.26）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
