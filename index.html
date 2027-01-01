@@ -19321,6 +19321,64 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）即座遮断・完全割り込み実況パッチ（v15.33）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【5周ごと順位読み上げの注目カメラ割り込みキャンセル ＆ 被り防止パッチ（v15.34）】
+    // =========================================================================
+    (function cancelMilestoneStandingOnHotCamV1534() {
+      if (!('speechSynthesis' in window)) return;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.34';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const synth = window.speechSynthesis;
+      const rawProtoCancel = SpeechSynthesis.prototype.cancel;
+      const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+
+      let blockMilestoneUntil = 0;
+
+      // 2. 注目カメラの起動（triggerStamp変化）を監視し、5周ごとの順位読み上げを即座に強制停止＆遮断
+      let lastObservedHotStamp = 0;
+
+      function watchHotCamCutInForMilestone() {
+        const hp = state ? state.hotPaceState : null;
+        if (hp && state.mode === 'sim' && hp.targetCarId !== null && hp.dismissedForId !== hp.targetCarId) {
+          if (hp.triggerStamp && hp.triggerStamp !== lastObservedHotStamp) {
+            lastObservedHotStamp = hp.triggerStamp;
+            // 割り込み直前〜直後 3.5秒間は、タイマー予約済みの5周ごと順位読み上げも一切発声させない
+            blockMilestoneUntil = performance.now() + 3500;
+
+            try {
+              rawProtoCancel.call(synth);
+            } catch (e) {}
+          }
+        }
+        requestAnimationFrame(watchHotCamCutInForMilestone);
+      }
+      requestAnimationFrame(watchHotCamCutInForMilestone);
+
+      // 3. 最下層プロトタイプの speak で、5周ごとの順位読み上げが割り込み直後に遅れて鳴るのを完全ブロック
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+          const isMilestoneText = utter.text.includes('周消化') ||
+            utter.text.includes('現在順位は') ||
+            utter.text.includes('スタートライン通過時の');
+
+          // 注目カメラ割り込み直後（3.5秒以内）の5周ごと順位読み上げは破棄して注目カメラ実況を優先
+          if (isMilestoneText && performance.now() < blockMilestoneUntil) {
+            return;
+          }
+        }
+        return rawProtoSpeak.call(this, utter);
+      };
+    })();
+    // =========================================================================
+    // 【5周ごと順位読み上げの注目カメラ割り込みキャンセル ＆ 被り防止パッチ（v15.34）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
