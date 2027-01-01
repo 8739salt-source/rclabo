@@ -17083,6 +17083,155 @@
     // =========================================================================
     // 【バトル時強制加速の完全撤廃（車両本来の速さのみで自然に抜く）パッチ（v15.01）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【黄色枠線廃止・異常加速遮断・タイヤグリップ横スリップ発光切替パッチ（v15.02）】
+    // =========================================================================
+    (function initCleanNoBoxAndDriftGlowToggleV1502() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. バージョン表記を v15.02 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v15.02';
+
+      // スリップ発光（テール周りのオレンジ弧）の表示フラグ（デフォルトON）
+      state.showDriftGlow = state.showDriftGlow !== false;
+
+      // 2. 描画フック：
+      //    ① 車体全体を囲む古い黄色・水色の四角い枠線(roundRect)をスキップ
+      //    ② スリップ発光がOFFの時は、テール周りのオレンジ弧(arc(-6, 0, ...))をスキップ
+      const _origRoundRect = CanvasRenderingContext2D.prototype.roundRect;
+      if (typeof _origRoundRect === 'function') {
+        CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+          if (state && state.mode === 'sim' && x === -16 && y === -11 && w === 32 && h === 22) {
+            return; // 古い並走・スリップ四角枠のパス生成をスキップ
+          }
+          return _origRoundRect.apply(this, arguments);
+        };
+      }
+
+      const _origArc = CanvasRenderingContext2D.prototype.arc;
+      CanvasRenderingContext2D.prototype.arc = function(x, y, radius, startAngle, endAngle, ccw) {
+        if (state && state.mode === 'sim' && !state.showDriftGlow) {
+          // テール周りのオレンジ色のスリップ発光弧（x === -6, y === 0, strokeStyleがアンバー色）をスキップ
+          if (x === -6 && y === 0) {
+            const sStyle = String(this.strokeStyle || '').toLowerCase();
+            if (sStyle.includes('251, 191, 36') || sStyle.includes('#fbbf24')) {
+              return;
+            }
+          }
+        }
+        return _origArc.apply(this, arguments);
+      };
+
+      // 3. バトル・追い越しループによる「異常加速（速度の水増し）」を完全に遮断
+      //    RCCar.prototype.update（本体物理）直後のスピードを基準とし、他パッチがそれを超えて加速させるのを防ぐ
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          // 前のフレームで他パッチが不当に押し上げた速度があれば、まず正規上限へ戻す
+          if (Number.isFinite(this._naturalPhysicsSpeed) && this._naturalPhysicsSpeed > 1) {
+            const cur = Math.hypot(safeNum(this.vx, 0), safeNum(this.vy, 0)) || safeNum(this.speed, 0);
+            if (cur > this._naturalPhysicsSpeed + 0.5) {
+              const sc = this._naturalPhysicsSpeed / cur;
+              if (Number.isFinite(this.vx)) this.vx *= sc;
+              if (Number.isFinite(this.vy)) this.vy *= sc;
+              this.speed = this._naturalPhysicsSpeed;
+            }
+          }
+
+          const res = _prevUpdate.apply(this, arguments);
+
+          // 本体物理演算が終わった直後の「正規スピード」を記録
+          this._naturalPhysicsSpeed = Math.hypot(safeNum(this.vx, 0), safeNum(this.vy, 0)) || safeNum(this.speed, 0);
+          return res;
+        };
+      }
+
+      // 毎フレームの描画直前（全バトルパッチ実行後）に、正規スピード（＋正規スリップ・反撃ブースト分）を超える加速をブロック
+      function enforcePureNaturalAcceleration() {
+        if (state && state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+          const comebackPct = Math.max(0, safeNum(state.comebackBoostPct, 15)) / 100;
+
+          state.cars.forEach(car => {
+            if (!car || !Number.isFinite(car.vx) || !Number.isFinite(car.vy)) return;
+            const baseSpd = safeNum(car._naturalPhysicsSpeed, 0);
+            if (baseSpd <= 1) return;
+
+            // 許可されるのは「正規のスリップトウ効果」と「反撃ブースト」による上昇分のみ
+            const slipAllow = car.slipstreamActive ? (1.0 + boostRatio) : 1.0;
+            const comebackAllow = safeNum(car.comebackBoostTimer, 0) > 0 ? (1.0 + comebackPct * 1.35) : 1.0;
+            const maxAllowedNow = baseSpd * slipAllow * comebackAllow;
+
+            const curSpd = Math.hypot(car.vx, car.vy);
+            if (curSpd > maxAllowedNow + 0.2) {
+              const sc = maxAllowedNow / curSpd;
+              car.vx *= sc;
+              car.vy *= sc;
+              car.speed = maxAllowedNow;
+            }
+          });
+        }
+        requestAnimationFrame(enforcePureNaturalAcceleration);
+      }
+      requestAnimationFrame(enforcePureNaturalAcceleration);
+
+      // 4. 設定パネル「車両/台数」タブの「タイヤグリップ」横に「スリップ発光」チェックボックスを設置
+      function mountDriftGlowCheckbox() {
+        const gripInp = document.getElementById('inp-car-grip');
+        if (!gripInp || document.getElementById('chk-show-driftglow')) return;
+
+        const rowWrap = gripInp.parentElement;
+        const headerRow = rowWrap ? rowWrap.firstElementChild : null;
+        const valSpan = document.getElementById('val-car-grip');
+        if (!headerRow || !valSpan) return;
+
+        const rightBox = document.createElement('div');
+        rightBox.className = 'flex items-center gap-2';
+
+        const lbl = document.createElement('label');
+        lbl.className = 'flex items-center gap-1 text-[10px] text-amber-300 cursor-pointer select-none';
+        lbl.title = 'ドリフト（横滑り）発生時のテール発光エフェクトを表示します';
+        lbl.innerHTML = `<input id="chk-show-driftglow" type="checkbox" ${state.showDriftGlow ? 'checked' : ''} class="accent-amber-400" /><span>スリップ発光</span>`;
+
+        headerRow.insertBefore(rightBox, valSpan);
+        rightBox.appendChild(lbl);
+        rightBox.appendChild(valSpan);
+
+        const chk = document.getElementById('chk-show-driftglow');
+        chk.onchange = (e) => {
+          state.showDriftGlow = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      // セーブ・復元・JSONファイル保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.showDriftGlow = state.showDriftGlow;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.showDriftGlow === 'boolean') {
+            state.showDriftGlow = data.showDriftGlow;
+          }
+          mountDriftGlowCheckbox();
+          const chk = document.getElementById('chk-show-driftglow');
+          if (chk) chk.checked = state.showDriftGlow;
+        };
+      }
+
+      mountDriftGlowCheckbox();
+      setTimeout(mountDriftGlowCheckbox, 350);
+      document.addEventListener('click', () => setTimeout(mountDriftGlowCheckbox, 45));
+    })();
+    // =========================================================================
+    // 【黄色枠線廃止・異常加速遮断・タイヤグリップ横スリップ発光切替パッチ（v15.02）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
