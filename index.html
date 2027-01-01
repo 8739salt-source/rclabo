@@ -19521,6 +19521,103 @@
     // =========================================================================
     // 【純正ネイティブcancel取得 ＆ 注目カメラ（HOT CAM）絶対割り込みパッチ（v15.35）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ割り込み後の実況停止（ロック残留・一時停止）完全復旧パッチ（v15.36）】
+    // =========================================================================
+    (function fixSpeechStallAfterHotCamInterruptV1536() {
+      if (!('speechSynthesis' in window)) return;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.36';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const synth = window.speechSynthesis;
+
+      // 2. v15.35 の注目カメラ割り込み関数をラップし、終了後に音声エンジンとロック状態を確実にクリーン復帰
+      if (typeof window.triggerImmediateHotCamVoice === 'function') {
+        const _origTrigger = window.triggerImmediateHotCamVoice;
+        window.triggerImmediateHotCamVoice = function(targetCarId) {
+          // 割り込み前にブラウザの音声キューが一時停止(paused)していたら解除
+          try { if (synth.paused) synth.resume(); } catch (e) {}
+
+          _origTrigger.apply(this, arguments);
+
+          // 注目カメラ発話が開始された後（120ms後）と完了想定後（2.8秒後）にエンジン状態を健全化
+          setTimeout(() => {
+            try { if (synth.paused) synth.resume(); } catch (e) {}
+          }, 120);
+
+          setTimeout(() => {
+            try {
+              if (synth.paused) synth.resume();
+              // 発話が完了しているのに pending が詰まっている場合は軽くリセットして次を通す
+              if (!synth.speaking && synth.pending) {
+                synth.cancel();
+              }
+            } catch (e) {}
+          }, 2800);
+        };
+      }
+
+      // 3. v14.65 の「言い切りロック残留」をバイパスするウォッチドッグ：
+      //    実際には何も喋っていない（!synth.speaking && !synth.pending）状態が 1.2秒 以上続いているのに
+      //    v14.65 側の synth.speak が発話を握りつぶしている場合、最下層プロトタイプへ直接バイパスして再生させる
+      let silentIdleSince = performance.now();
+      function monitorSpeechEngineIdleHealth() {
+        if (synth.speaking || synth.pending) {
+          silentIdleSince = performance.now();
+        }
+        requestAnimationFrame(monitorSpeechEngineIdleHealth);
+      }
+      requestAnimationFrame(monitorSpeechEngineIdleHealth);
+
+      const _prevSynthSpeak = synth.speak.bind(synth);
+      synth.speak = function(utter) {
+        if (!utter || typeof utter !== 'object' || typeof utter.text !== 'string') {
+          return _prevSynthSpeak(utter);
+        }
+        if (!state || !state.voiceCommentaryEnabled) return;
+
+        // まず通常のパイプライン（v14.65抑揚エンジン等）へ渡す
+        _prevSynthSpeak(utter);
+
+        // もし 60ms 経っても「喋り始めていない（!synth.speaking）」かつ「1.2秒以上無音だった」場合は、
+        // v14.65 のロック変数が残留して握りつぶされたと判断し、直接再生で確実に喋らせる
+        const idleDuration = performance.now() - silentIdleSince;
+        if (idleDuration > 1200 && !utter._isFallbackRescued) {
+          const savedText = utter.text;
+          setTimeout(() => {
+            if (!state.voiceCommentaryEnabled) return;
+            if (!synth.speaking && !synth.pending && (performance.now() - silentIdleSince > 1200)) {
+              try { if (synth.paused) synth.resume(); } catch (e) {}
+
+              const rescueUtter = new SpeechSynthesisUtterance(savedText);
+              rescueUtter.lang = 'ja-JP';
+              rescueUtter._isFallbackRescued = true;
+
+              const cfg = state.voiceCfg || {};
+              const voices = synth.getVoices() || [];
+              if (cfg.voiceName) {
+                const found = voices.find(v => v.name === cfg.voiceName);
+                if (found) rescueUtter.voice = found;
+              }
+              rescueUtter.pitch = Math.max(0.5, Math.min(2.0, Number(cfg.pitch) || 1.12));
+              rescueUtter.rate = Math.max(0.7, Math.min(1.8, Number(cfg.rate) || 1.25));
+              rescueUtter.volume = Math.max(0, Math.min(1, typeof cfg.volume === 'number' ? cfg.volume : 0.85));
+
+              SpeechSynthesis.prototype.speak.call(synth, rescueUtter);
+            }
+          }, 60);
+        }
+      };
+    })();
+    // =========================================================================
+    // 【注目カメラ割り込み後の実況停止（ロック残留・一時停止）完全復旧パッチ（v15.36）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
