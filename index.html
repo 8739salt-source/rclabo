@@ -17074,6 +17074,100 @@
         b.innerText = 'v15.00';
       }
     })();
+    // =========================================================================
+    // 【バトル時強制加速の完全撤廃（車両本来の速さのみで自然に抜く）パッチ（v15.01）】
+    // =========================================================================
+    (function initPureNaturalSpeedOvertakeV1501() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. 左上のバージョン表記を v15.01 に確定更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        try { delete badge.textContent; } catch (e) {}
+        Object.defineProperty(badge, 'textContent', {
+          get() { return 'v15.01'; },
+          set() {},
+          configurable: true
+        });
+        badge.innerText = 'v15.01';
+      }
+
+      // 2. 本体 RCCar.prototype.update をラップ：
+      //    ① 追い越し状態(overtakingNow)による不自然な+3%追い越しボーナスを無効化
+      //    ② v14.99・v15.00 のバトルループが「本来出せる最高速(myTop)」を超えて速度を水増しするのを防止
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+          const isMain = (this.id === 1 || this.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(this.randomSpecMult && this.randomSpecMult.maxSpeed, 1.0);
+          const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+          const comebackRatio = safeNum(this.comebackBoostTimer, 0) > 0
+            ? (Math.max(0, safeNum(state.comebackBoostPct, 15)) / 100) * 1.35
+            : 0;
+
+          // 正規の要素（マシン本来の最高速 ＋ スリップ効果 ＋ 反撃ブースト）だけで決まる真の上限速度
+          const slipAllowance = this.slipstreamActive ? boostRatio : 0;
+          const trueNaturalCeiling = maxSpd * spdMult * (1.0 + slipAllowance + comebackRatio);
+
+          // 過去のバトルパッチ(v14.99/v15.00)が不当に引き上げた速度があれば、フレーム開始時に正規上限へ戻す
+          const curSpd = Math.hypot(safeNum(this.vx, 0), safeNum(this.vy, 0)) || safeNum(this.speed, 0);
+          if (curSpd > trueNaturalCeiling && curSpd > 1) {
+            const sc = trueNaturalCeiling / curSpd;
+            if (Number.isFinite(this.vx)) this.vx *= sc;
+            if (Number.isFinite(this.vy)) this.vy *= sc;
+            this.speed = trueNaturalCeiling;
+          }
+
+          // 本体内の overTaking 強制ブースト(+3%)を抑えるため、一時的にフラグを調整して実行
+          const wasOvertaking = this.isOvertaking;
+          this.isOvertaking = false;
+          const res = _prevUpdate.apply(this, arguments);
+          this.isOvertaking = wasOvertaking;
+
+          return res;
+        };
+      }
+
+      // 3. v14.99・v15.00 のバトルループによる「追い越し時の強制加速(vx, vy水増し)」を毎フレーム最終クランプ
+      let lastTick = performance.now();
+      function clampArtificialBattleBoost(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        if (state && state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+          const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+          const comebackPct = Math.max(0, safeNum(state.comebackBoostPct, 15)) / 100;
+
+          state.cars.forEach(car => {
+            if (!car || !Number.isFinite(car.vx) || !Number.isFinite(car.vy)) return;
+            const isMain = (car.id === 1 || car.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+            const slipBonus = car.slipstreamActive ? boostRatio : 0;
+            const comebackBonus = safeNum(car.comebackBoostTimer, 0) > 0 ? (comebackPct * 1.35) : 0;
+
+            // バトル中（並走・追い越し中）であっても、マシン本来の最高速＋正規ブースト分を1ミリも超えさせない
+            const strictCeiling = maxSpd * spdMult * (1.0 + slipBonus + comebackBonus);
+            const curSpd = Math.hypot(car.vx, car.vy);
+
+            if (curSpd > strictCeiling && curSpd > 1) {
+              const sc = strictCeiling / curSpd;
+              car.vx *= sc;
+              car.vy *= sc;
+              car.speed = strictCeiling;
+            }
+          });
+        }
+
+        requestAnimationFrame(clampArtificialBattleBoost);
+      }
+
+      requestAnimationFrame(clampArtificialBattleBoost);
+    })();
+    // =========================================================================
+    // 【バトル時強制加速の完全撤廃（車両本来の速さのみで自然に抜く）パッチ（v15.01）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
