@@ -19103,6 +19103,74 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）起動時の熱血実況 ＆ 実況タブ編集UI追加パッチ（v15.30）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【実況セリフ連続完全回避パッチ（テンプレートインデックス履歴管理）v15.31】
+    // =========================================================================
+    (function preventConsecutiveDuplicateCommentaryV1531() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.31';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // カテゴリー別の直前使用インデックス履歴（直前2回まで記憶）
+      const categoryHistoryMap = new Map();
+
+      // テンプレート配列から、直前と同じインデックスを避けて1つ選ぶ関数
+      window.pickNonConsecutivePhrase = function(categoryKey, rawTemplate) {
+        const str = String(rawTemplate || '').trim();
+        if (!str) return '';
+
+        const parts = str.split(/[\/／|｜]/).map(s => s.trim()).filter(Boolean);
+        if (parts.length === 0) return '';
+        if (parts.length === 1) return parts[0];
+
+        const history = categoryHistoryMap.get(categoryKey) || [];
+        // 候補が3つ以上ある場合は直前2回を除外、2つの場合は直前1回を除外
+        const excludeCount = parts.length >= 3 ? 2 : 1;
+        const recentIndices = history.slice(-excludeCount);
+
+        let validIndices = [];
+        for (let i = 0; i < parts.length; i++) {
+          if (!recentIndices.includes(i)) validIndices.push(i);
+        }
+        if (validIndices.length === 0) {
+          validIndices = parts.map((_, idx) => idx);
+        }
+
+        const chosenIdx = validIndices[Math.floor(Math.random() * validIndices.length)];
+        history.push(chosenIdx);
+        if (history.length > 5) history.shift();
+        categoryHistoryMap.set(categoryKey, history);
+
+        return parts[chosenIdx];
+      };
+
+      // 2. 既存の全実況テンプレートの「候補構造（構造パターン）」からカテゴリーを逆引きして重複回避
+      if ('speechSynthesis' in window) {
+        const synth = window.speechSynthesis;
+        const _prevSpeak = synth.speak.bind(synth);
+
+        synth.speak = function(utter) {
+          if (utter && typeof utter === 'object' && typeof utter.text === 'string' && /[\/／|｜]/.test(utter.text)) {
+            const parts = utter.text.split(/[\/／|｜]/).map(s => s.trim()).filter(Boolean);
+            if (parts.length > 1) {
+              // 車名などの固有名詞を除いたテンプレート構造（先頭候補の骨格）をキーにして、別の車でも同じ型が連続するのを防ぐ
+              const structureKey = parts.join('|').replace(/[ぁ-んァ-ヶ一-龠a-zA-Z0-9＃#\-]+(ごうしゃ|号車)/g, '{CAR}');
+              utter.text = window.pickNonConsecutivePhrase(structureKey, utter.text);
+            }
+          }
+          return _prevSpeak(utter);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【実況セリフ連続完全回避パッチ（テンプレートインデックス履歴管理）v15.31】 ここまで
+    // =========================================================================
 
   </script>
 </body>
