@@ -17365,6 +17365,200 @@
     // =========================================================================
     // 【横一文字LEDブレーキライトバー ＆ 横ライン残像フェード演出パッチ（v15.06）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【並走時の高速振動（くっつき・離れ繰り返し）完全解消パッチ（v15.07）】
+    // =========================================================================
+    (function initZeroVibrationSideBySideV1507() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.07';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 不感帯（遊び幅）：この範囲内の横間隔なら一切の横補正・反発を行わずピタッと並走させる
+      const DEADZONE_MIN_LAT = 18.5;
+      const DEADZONE_MAX_LAT = 21.5;
+      const IDEAL_SIDE_LAT = 20.0;
+      const HARD_CONTACT_DIST = 13.5; // 本当の車体接触（これ未満だけ粘性押し出し）
+
+      // 2. 古い v14.30 の「2.5px瞬間ワープ反発」を無効化するため、各車のcontactCooldownMapを常に満タン維持
+      function blockLegacyDoorWarp(car) {
+        if (!car) return;
+        if (!car.contactCooldownMap) car.contactCooldownMap = new Map();
+        if (Array.isArray(state.cars)) {
+          for (let i = 0; i < state.cars.length; i++) {
+            const other = state.cars[i];
+            if (other && other !== car) {
+              car.contactCooldownMap.set(other.id, 1.0);
+            }
+          }
+        }
+      }
+
+      // 3. 本体 RCCar.prototype.update をラップ：
+      //    並走状態では「18.5px〜21.5pxの不感帯」に収まった目標オフセットを滑らかに供給し、古い回避ステアを打ち消す
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          blockLegacyDoorWarp(this);
+
+          const savedAngle = this.angle;
+          const res = _prevUpdate.apply(this, arguments);
+
+          // 並走不感帯ロック中なら、古いパッチ(v14.30等)が横へねじろうとした角度変化をダンピング平滑化
+          if (this._inSideDeadzone) {
+            let diff = this.angle - savedAngle;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            // 急激な左右切り返しを抑え、コースの曲がりに沿った滑らかな旋回だけを通す
+            this.angle = savedAngle + Math.max(-2.8 * dt, Math.min(2.8 * dt, diff));
+          }
+
+          return res;
+        };
+      }
+
+      // 4. フレーム開始座標の記録 ＆ 描画直前の「不感帯並走＆粘性ダンピング解決」
+      const preStepPos = new Map();
+      const _prevClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        if (Array.isArray(state.cars)) {
+          preStepPos.clear();
+          for (let i = 0; i < state.cars.length; i++) {
+            const c = state.cars[i];
+            if (c && Number.isFinite(c.x) && Number.isFinite(c.y)) {
+              preStepPos.set(c.id, { x: c.x, y: c.y, angle: safeNum(c.angle, 0) });
+              blockLegacyDoorWarp(c);
+            }
+          }
+        }
+        return _prevClearRect.apply(this, arguments);
+      };
+
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isStabilizingSide = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isStabilizingSide || !state || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        const cars = state.cars;
+        if (!Array.isArray(cars) || cars.length < 2) return;
+
+        isStabilizingSide = true;
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const safeMaxLat = halfTrack - 6.5;
+
+        // 全車の最新トラック座標を取得
+        const infos = cars.map(c => {
+          if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) return null;
+          c._inSideDeadzone = false;
+          return { car: c, info: getNearestTrackInfo(c.x, c.y) };
+        }).filter(Boolean);
+
+        // 【A】並走ペアの検出と「不感帯（18.5px〜21.5px）」安定化
+        for (let i = 0; i < infos.length; i++) {
+          const A = infos[i];
+          const fx = Math.cos(A.car.angle), fy = Math.sin(A.car.angle);
+          const rx = -fy, ry = fx;
+
+          for (let j = i + 1; j < infos.length; j++) {
+            const B = infos[j];
+            const dx = B.car.x - A.car.x, dy = B.car.y - A.car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+            const absLat = Math.abs(lat);
+
+            // 進行方向がほぼ同じ（並走中）かチェック
+            let angDiff = Math.abs(A.car.angle - B.car.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.65) continue;
+
+            // 前後 -24px 〜 +24px の横並び状態
+            if (fwd >= -24 && fwd <= 24 && absLat < 28) {
+              // 1. 不感帯（18.5px 〜 21.5px）に収まっている場合：
+              //    古いカプセル衝突(v14.11)などが勝手に外側へ押し出した分を打ち消し、微振動をゼロにする！
+              if (absLat >= DEADZONE_MIN_LAT && absLat <= DEADZONE_MAX_LAT) {
+                A.car._inSideDeadzone = true;
+                B.car._inSideDeadzone = true;
+
+                // 現在の車体向きを揃えて並行走行を安定させる
+                const midAng = A.car.angle + Math.atan2(Math.sin(B.car.angle - A.car.angle), Math.cos(B.car.angle - A.car.angle)) * 0.5;
+                A.car.angle += Math.atan2(Math.sin(midAng - A.car.angle), Math.cos(midAng - A.car.angle)) * 0.18;
+                B.car.angle += Math.atan2(Math.sin(midAng - B.car.angle), Math.cos(midAng - B.car.angle)) * 0.18;
+              }
+              // 2. 18.5px より近づきすぎた場合：
+              //    弾き飛ばさず、1フレーム最大 0.35px ずつ「粘性ダンピング」でゆっくり 20.0px へ戻す
+              else if (absLat < DEADZONE_MIN_LAT) {
+                A.car._inSideDeadzone = true;
+                B.car._inSideDeadzone = true;
+
+                const dirB = lat >= 0 ? 1 : -1;
+                const deficit = IDEAL_SIDE_LAT - absLat;
+                const gentlePush = Math.min(0.35, deficit * 0.12); // 超低速粘性押し出し
+
+                // コース外にはみ出さない範囲でゆっくり横間隔を広げる
+                const canMoveA = Math.abs(A.info.signedLat - dirB * gentlePush) <= safeMaxLat;
+                const canMoveB = Math.abs(B.info.signedLat + dirB * gentlePush) <= safeMaxLat;
+
+                if (canMoveA && canMoveB) {
+                  A.car.x -= rx * dirB * (gentlePush * 0.5);
+                  A.car.y -= ry * dirB * (gentlePush * 0.5);
+                  B.car.x += rx * dirB * (gentlePush * 0.5);
+                  B.car.y += ry * dirB * (gentlePush * 0.5);
+                } else if (canMoveB) {
+                  B.car.x += rx * dirB * gentlePush;
+                  B.car.y += ry * dirB * gentlePush;
+                } else if (canMoveA) {
+                  A.car.x -= rx * dirB * gentlePush;
+                  A.car.y -= ry * dirB * gentlePush;
+                }
+              }
+
+              // 3. 万が一車体同士が本当にめり込む距離(13.5px未満)になった時だけ最低限の分離
+              const dist = Math.hypot(dx, dy);
+              if (dist > 0.01 && dist < HARD_CONTACT_DIST) {
+                const minSep = (HARD_CONTACT_DIST - dist) * 0.45;
+                const nx = dx / dist, ny = dy / dist;
+                A.car.x -= nx * minSep;
+                A.car.y -= ny * minSep;
+                B.car.x += nx * minSep;
+                B.car.y += ny * minSep;
+              }
+            }
+          }
+        }
+
+        // 【B】1フレーム内の「横方向ワープ（古いパッチによる突然の横飛び）」を最終カット
+        infos.forEach(({ car }) => {
+          const prev = preStepPos.get(car.id);
+          if (!prev) return;
+          const fx = Math.cos(prev.angle), fy = Math.sin(prev.angle);
+          const rx = -fy, ry = fx;
+          const dx = car.x - prev.x, dy = car.y - prev.y;
+
+          const moveFwd = dx * fx + dy * fy;
+          const moveLat = dx * rx + dy * ry;
+
+          // 1フレームに横方向へ 1.6px 以上急移動していたら、古いパッチの反発ワープとみなして 1.6px に制限
+          if (Math.abs(moveLat) > 1.6) {
+            const clampedLat = Math.sign(moveLat) * 1.6;
+            car.x = prev.x + fx * moveFwd + rx * clampedLat;
+            car.y = prev.y + fy * moveFwd + ry * clampedLat;
+          }
+        });
+
+        isStabilizingSide = false;
+      };
+    })();
+    // =========================================================================
+    // 【並走時の高速振動（くっつき・離れ繰り返し）完全解消パッチ（v15.07）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
