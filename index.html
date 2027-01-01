@@ -1975,12 +1975,7 @@
       ctx.lineWidth = state.trackWidth - 8;
       ctx.stroke();
 
-      buildPath();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([7, 9]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      
 
       if (state.showRacingLine && s[0].rx !== undefined) {
         const agg = state.ai.racingLineAgg;
