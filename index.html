@@ -9620,7 +9620,7 @@
       let currentBrush = 4; // 初期ブラシ: 🔴減速
 
       const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v14.15';
+      
 
       // サンプルへ手動ゾーンを反映
       function applyZonesToSamples() {
@@ -10139,92 +10139,7 @@
     // =========================================================================
     // 【スリップストリーム範囲表示（四角形・長方形ゾーン化）パッチ（v14.21）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【バージョン表記の完全クリーン化＆上書き干渉ブロックパッチ（v14.22）】
-    // =========================================================================
-    (function fixAndLockCleanVersionDisplay() {
-      const FINAL_VERSION = 'v14.23';
 
-      // 1. 過去のパッチが仕込んだ古いバージョン番号への書き換えを完全にブロック
-      const badge = document.getElementById('header-version-badge');
-      if (badge) {
-        badge.textContent = FINAL_VERSION;
-        const verObserver = new MutationObserver(() => {
-          if (badge.textContent !== FINAL_VERSION) {
-            badge.textContent = FINAL_VERSION;
-          }
-        });
-        verObserver.observe(badge, { childList: true, characterData: true, subtree: true });
-      }
-
-      // 2. 右サイドパネル・右上エリアに残っている古いバージョンテキストを完全除去
-      function cleanSidebarVersionInfo() {
-        const sidebar = document.getElementById('sidebar');
-        if (sidebar) {
-          sidebar.querySelectorAll('div, p, span').forEach(el => {
-            if (el.querySelector('input, button, select')) return;
-            const txt = (el.textContent || '').trim();
-            if (/^v\d+(\.\d+)?/.test(txt) || txt.includes('の進化点') || txt.includes('v13') || txt.includes('v12')) {
-              el.remove();
-            }
-          });
-        }
-      }
-
-      cleanSidebarVersionInfo();
-      setTimeout(cleanSidebarVersionInfo, 300);
-      setTimeout(cleanSidebarVersionInfo, 900);
-    })();
-    // =========================================================================
-    // 【バージョン表記の完全クリーン化＆上書き干渉ブロックパッチ（v14.22）】 ここまで
-    // =========================================================================
-    
-    // =========================================================================
-    // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】
-    // =========================================================================
-    (function autoDetectLatestPatchVersion() {
-      // 1. 現在の <script> 内にある「v14.xx」表記をすべてスキャンし、一番大きい（最新の）番号を自動取得
-      function detectMaxVersion() {
-        let maxMinor = 0;
-        document.querySelectorAll('script').forEach(sc => {
-          const text = sc.textContent || '';
-          const matches = text.match(/v14\.(\d+)/g);
-          if (matches) {
-            matches.forEach(m => {
-              const num = parseInt(m.replace('v14.', ''), 10);
-              if (!Number.isNaN(num) && num > maxMinor) maxMinor = num;
-            });
-          }
-        });
-        return maxMinor > 0 ? `v14.${maxMinor}` : 'v14.25';
-      }
-
-      const AUTO_VERSION = detectMaxVersion();
-
-      // 2. 古いパッチのタイマー（v14.15 / v14.20 等）による書き戻しを無効化し、最新番号のみを維持
-      function applyAutoVersion() {
-        const badge = document.getElementById('header-version-badge');
-        if (!badge) return;
-        if (badge.textContent !== AUTO_VERSION) {
-          badge.textContent = AUTO_VERSION;
-        }
-        // 過去の MutationObserver 等との無限ループを防ぐため、Setter自体を最新値固定にラップ
-        if (!badge.dataset.autoVerLocked) {
-          badge.dataset.autoVerLocked = 'true';
-          Object.defineProperty(badge, 'textContent', {
-            get() { return AUTO_VERSION; },
-            set() { /* 古いパッチからの上書きを無視 */ }
-          });
-        }
-      }
-
-      applyAutoVersion();
-      setTimeout(applyAutoVersion, 200);
-      setTimeout(applyAutoVersion, 800);
-    })();
-    // =========================================================================
-    // 【バージョン表記 自動検出＆上書きバグ完全防止システム（v14.25）】 ここまで
-    // =========================================================================
         // =========================================================================
     // 【1本化オーバーテイク ＆ 車体1/5追突防止統合パッチ（v14.29）】
     // =========================================================================
