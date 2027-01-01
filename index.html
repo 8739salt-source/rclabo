@@ -16188,6 +16188,370 @@
     // =========================================================================
     // 【吹っ飛び変数完全封印 ＆ フレーム最終座標ロックパッチ（v14.95）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【統合バトルAI（並走・追走）＆ 重複ループ停止 ＆ カウントダウン復活（v14.96）】（1/3）
+    // =========================================================================
+    (function initMasterBattlePart1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. バージョン表記更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v14.96';
+
+      // 2. 古い二重押し出しの無効化（v14.96単一コリジョンへ一本化）
+      if (typeof resolveCarSeparations === 'function') {
+        resolveCarSeparations = function() {};
+      }
+
+      // 3. 本体 RCCar.prototype.update をラップ：古いターゲット変数を毎フレーム掃除し、新統合レーンを注入
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          this.directPassTargetId = null;
+          this.earlyExitTargetId = null;
+          this.cleanPassTargetId = null;
+          this.passingTargetId = null;
+          this.smoothPassOffset = 0;
+
+          if (this._hasMasterLane && Number.isFinite(this._masterLaneLat)) {
+            this.isOvertaking = Boolean(this._masterIsOvertaking);
+            this.isSideBySide = Boolean(this._masterIsSideBySide);
+            this.targetBattleOffset = this._masterLaneLat;
+            this.battleOffset = safeNum(this.battleOffset, 0) + (this._masterLaneLat - safeNum(this.battleOffset, 0)) * Math.min(1, dt * 8.5);
+          }
+          return _prevUpdate.apply(this, arguments);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【統合バトルAI（並走・追走・オーバーテイク・安全ブロック）（v14.96）】（2/3）
+    // =========================================================================
+    (function initMasterBattlePart2() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      const SIDE_LANE_GAP = 19.0;    // 並走時の理想横間隔（接触せず綺麗に並ぶ幅）
+      const TTN_PULL_DIST = 40.0;    // テールトゥノーズで引きつける車間距離（約1.65台分）
+      const BLOCK_SAFE_DIST = 44.0;  // ブロック（進路カバー）を許可する安全マージン（約1.8台分）
+
+      const blockStateMap = new Map();
+      let lastBattleTick = performance.now();
+
+      function stepUnifiedBattleEngine(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastBattleTick) / 1000));
+        lastBattleTick = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepUnifiedBattleEngine);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepUnifiedBattleEngine);
+          return;
+        }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec?.accel, 300));
+        const baseBrake = Math.max(50, safeNum(state.carSpec?.brake, 440));
+        const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+
+        // 全車のコース位置と速度を1回だけ計測してキャッシュ
+        const snapshot = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          return { car, info, spd };
+        }).filter(Boolean);
+
+        snapshot.forEach(({ car, info, spd }) => {
+          car._hasMasterLane = false;
+          car._masterIsOvertaking = false;
+          car._masterIsSideBySide = false;
+
+          if (safeNum(car.crashNoControlTimer, 0) > 0 || spd < 45) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const myTop = maxSpd * spdMult;
+
+          const curPt = s[info.index];
+          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+          const isInCorner = curRelCurv > 0.28;
+
+          // 並走相手と直前の前車を特定
+          let sideCar = null, minSideLat = Infinity;
+          let frontCar = null, minFrontFwd = Infinity;
+
+          for (let i = 0; i < snapshot.length; i++) {
+            const otherObj = snapshot[i];
+            const other = otherObj.car;
+            if (other === car) continue;
+
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.70) continue;
+
+            if (fwd >= -24 && fwd <= 26 && Math.abs(lat) < trkWidth * 0.75 && Math.abs(lat) < minSideLat) {
+              minSideLat = Math.abs(lat);
+              sideCar = { other, oInfo: otherObj.info, oSpd: otherObj.spd, fwd, lat };
+            }
+            if (fwd > 16 && fwd < 88 && Math.abs(lat) < trkWidth * 0.65 && fwd < minFrontFwd) {
+              minFrontFwd = fwd;
+              frontCar = { other, oInfo: otherObj.info, oSpd: otherObj.spd, fwd, lat };
+            }
+          }
+
+          // 【1】サイドバイサイド（並走）レーン固定・綺麗な並走コーナリング
+          if (sideCar) {
+            const { oInfo } = sideCar;
+            const mySideSign = (info.signedLat >= oInfo.signedLat) ? 1 : -1;
+            const safeMaxLat = halfTrack - 7;
+            const targetLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + mySideSign * SIDE_LANE_GAP));
+
+            car._hasMasterLane = true;
+            car._masterLaneLat = targetLat;
+            car._masterIsSideBySide = true;
+            car._masterIsOvertaking = sideCar.fwd > 0;
+
+            const latDiff = targetLat - info.signedLat;
+            const steerAdj = Math.max(-0.24, Math.min(0.24, latDiff / Math.max(20, trkWidth * 0.40)));
+            car.angle += steerAdj * dt * 2.6;
+            return;
+          }
+
+          // 【2】テールトゥノーズ（追走）＆ スリップ引きつけオーバーテイク
+          if (frontCar) {
+            const { oInfo, oSpd, fwd, lat } = frontCar;
+            const safeMaxLat = halfTrack - 7;
+            const spacePos = safeMaxLat - oInfo.signedLat;
+            const spaceNeg = oInfo.signedLat - (-safeMaxLat);
+            const openSide = spacePos >= spaceNeg ? 1 : -1;
+
+            // A. 40pxより手前はテールトゥノーズへ引きつけ＆コーナー手前のイン窺い
+            if (fwd > TTN_PULL_DIST && !car.brakeLightOn) {
+              const peekOffset = isInCorner ? (openSide * 7.5) : 0;
+              car._hasMasterLane = true;
+              car._masterLaneLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + peekOffset));
+
+              // ブレーキング時は車間を詰める
+              if (frontCar.other.brakeLightOn && fwd > 34 && spd > oSpd) {
+                car.brakeLightOn = false;
+                car.isBrakingNow = false;
+              }
+              return;
+            }
+
+            // B. 車間 40px 以内まで詰まったら、一気に横レーンへ出てスパッと抜き切る
+            if (fwd <= TTN_PULL_DIST && !car.brakeLightOn && !isInCorner) {
+              const passLane = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + openSide * (SIDE_LANE_GAP + 2)));
+              car._hasMasterLane = true;
+              car._masterLaneLat = passLane;
+              car._masterIsOvertaking = true;
+
+              const latDiff = passLane - info.signedLat;
+              const desiredAng = Math.atan2(info.sample.ty, info.sample.tx) + Math.max(-0.34, Math.min(0.34, latDiff / Math.max(18, trkWidth * 0.35)));
+              let angDiff = desiredAng - car.angle;
+              while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+              while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+
+              const turnStep = angDiff * Math.min(1, dt * 6.5);
+              car.angle += turnStep;
+              if (Number.isFinite(car.vx) && Number.isFinite(car.vy)) {
+                const c = Math.cos(turnStep), sn = Math.sin(turnStep);
+                const nvx = car.vx * c - car.vy * sn;
+                const nvy = car.vx * sn + car.vy * c;
+                car.vx = nvx;
+                car.vy = nvy;
+              }
+
+              if (Math.abs(lat) >= 11.0) {
+                const passTop = Math.max(myTop * (1.0 + boostRatio), oSpd * 1.07);
+                if (spd < passTop) {
+                  const nextSpd = Math.min(passTop, spd + baseAccel * accMult * 0.55 * dt);
+                  const sc = nextSpd / Math.max(1, spd);
+                  if (Number.isFinite(car.vx)) car.vx *= sc;
+                  if (Number.isFinite(car.vy)) car.vy *= sc;
+                  car.speed = nextSpd;
+                }
+              } else if (fwd < 26 && spd > oSpd) {
+                const safeSpd = Math.max(oSpd * 0.97, spd - baseBrake * 0.85 * dt);
+                const sc = safeSpd / Math.max(1, spd);
+                if (Number.isFinite(car.vx)) car.vx *= sc;
+                if (Number.isFinite(car.vy)) car.vy *= sc;
+                car.speed = safeSpd;
+              }
+              return;
+            }
+          }
+
+          // 【3】オーバーテイク完了後の安全カバーリング（1.8台分以上離れた時のみ）
+          const blk = blockStateMap.get(car.id);
+          if (blk && blk.timer > 0) {
+            blk.timer = Math.max(0, blk.timer - dt);
+            const behindObj = snapshot.find(item => item.car.id === blk.targetId);
+            if (behindObj && !isInCorner && !car.brakeLightOn) {
+              const dx = behindObj.car.x - car.x, dy = behindObj.car.y - car.y;
+              const fwdBehind = dx * fx + dy * fy;
+              if (fwdBehind <= -BLOCK_SAFE_DIST && fwdBehind >= -95) {
+                car._hasMasterLane = true;
+                car._masterLaneLat = Math.max(-(halfTrack - 7), Math.min(halfTrack - 7, behindObj.info.signedLat));
+              }
+            }
+          }
+        });
+
+        // 抜き切り完了の検出と安全カバーリング予約
+        for (let i = 0; i < snapshot.length; i++) {
+          for (let j = i + 1; j < snapshot.length; j++) {
+            const A = snapshot[i], B = snapshot[j];
+            const dx = B.car.x - A.car.x, dy = B.car.y - A.car.y;
+            if (Math.hypot(dx, dy) > 90) continue;
+            const fwdB = dx * Math.cos(A.car.angle) + dy * Math.sin(A.car.angle);
+            if (fwdB <= -BLOCK_SAFE_DIST && A.spd >= B.spd * 0.98 && !blockStateMap.has(A.car.id)) {
+              blockStateMap.set(A.car.id, { targetId: B.car.id, timer: 1.8 });
+            } else if (fwdB >= BLOCK_SAFE_DIST && B.spd >= A.spd * 0.98 && !blockStateMap.has(B.car.id)) {
+              blockStateMap.set(B.car.id, { targetId: A.car.id, timer: 1.8 });
+            }
+          }
+        }
+
+        requestAnimationFrame(stepUnifiedBattleEngine);
+      }
+
+      requestAnimationFrame(stepUnifiedBattleEngine);
+    })();
+    // =========================================================================
+    // 【単一コリジョン ＆ 3・2・1・GO! カウントダウン復活描画（v14.96）】（3/3）
+    // =========================================================================
+    (function initMasterBattlePart3() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. カウントダウンタイマー管理（リスタート・走行開始時に 3 → 2 → 1 → GO! を進行）
+      let cdLastTime = performance.now();
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          state.countdownActive = true;
+          state.countdownStep = 3;
+          state.countdownTimer = 0;
+          state.goBannerTimer = 0;
+          state.launchHoldTimer = 0;
+        };
+      }
+
+      if (typeof setMode === 'function') {
+        const _origSetMode = setMode;
+        setMode = function(mode) {
+          _origSetMode.apply(this, arguments);
+          if (mode === 'sim') {
+            state.countdownActive = true;
+            state.countdownStep = 3;
+            state.countdownTimer = 0;
+            state.goBannerTimer = 0;
+          }
+        };
+      }
+
+      // 2. カウントダウン進行 ＆ 単一コリジョン（重なり防止）
+      function stepCountdownAndSingleCollision(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - cdLastTime) / 1000));
+        cdLastTime = now;
+
+        if (state.goBannerTimer > 0) {
+          state.goBannerTimer = Math.max(0, state.goBannerTimer - dt);
+        }
+
+        if (state.mode === 'sim' && state.isRunning) {
+          if (state.countdownActive) {
+            state.countdownTimer = safeNum(state.countdownTimer, 0) + dt;
+            if (state.countdownTimer >= 0.85) {
+              state.countdownTimer = 0;
+              state.countdownStep = safeNum(state.countdownStep, 3) - 1;
+              if (state.countdownStep <= 0) {
+                state.countdownActive = false;
+                state.goBannerTimer = 1.1;
+                state.launchHoldTimer = 2.0;
+              }
+            }
+          } else if (Array.isArray(state.cars) && state.cars.length >= 2) {
+            // 単一カプセル押し出し（穏やかな重なり防止・最大1.4px/frame）
+            const minDist = 14.5;
+            for (let i = 0; i < state.cars.length; i++) {
+              const a = state.cars[i];
+              if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
+              for (let j = i + 1; j < state.cars.length; j++) {
+                const b = state.cars[j];
+                if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+                const dx = b.x - a.x, dy = b.y - a.y;
+                const d = Math.hypot(dx, dy);
+                if (d > 0.01 && d < minDist) {
+                  const push = Math.min(1.4, (minDist - d) * 0.45);
+                  const nx = dx / d, ny = dy / d;
+                  a.x -= nx * push;
+                  a.y -= ny * push;
+                  b.x += nx * push;
+                  b.y += ny * push;
+                }
+              }
+            }
+          }
+        }
+
+        requestAnimationFrame(stepCountdownAndSingleCollision);
+      }
+      requestAnimationFrame(stepCountdownAndSingleCollision);
+
+      // 3. 最前面DOMオーバーレイによる「3・2・1・GO!」表示（Canvasの上書きに絶対に消されない方式）
+      function renderCountdownOverlayDOM() {
+        let banner = document.getElementById('master-countdown-banner');
+        if (!banner) {
+          banner = document.createElement('div');
+          banner.id = 'master-countdown-banner';
+          banner.style.cssText = 'position:fixed; top:56px; left:50%; transform:translateX(-50%); z-index:9998; pointer-events:none; display:none; align-items:center; justify-content:center; width:150px; height:62px; border-radius:14px; background:rgba(2,6,23,0.92); font-family:"JetBrains Mono",monospace; font-weight:700; font-size:36px; box-shadow:0 8px 24px rgba(0,0,0,0.6);';
+          document.body.appendChild(banner);
+        }
+
+        const showCd = (state.mode === 'sim' && state.isRunning && (state.countdownActive || safeNum(state.goBannerTimer, 0) > 0));
+        if (!showCd) {
+          banner.style.display = 'none';
+          requestAnimationFrame(renderCountdownOverlayDOM);
+          return;
+        }
+
+        const isGo = !state.countdownActive;
+        const step = Math.max(1, Math.round(safeNum(state.countdownStep, 3)));
+        const label = isGo ? 'GO!' : String(step);
+        const color = isGo ? '#10b981' : (step === 1 ? '#f43f5e' : '#f59e0b');
+
+        banner.style.display = 'flex';
+        banner.style.border = `2.5px solid ${color}`;
+        banner.style.color = color;
+        banner.style.textShadow = `0 0 14px ${color}`;
+        if (banner.textContent !== label) {
+          banner.textContent = label;
+        }
+
+        requestAnimationFrame(renderCountdownOverlayDOM);
+      }
+      requestAnimationFrame(renderCountdownOverlayDOM);
+    })();
+    // =========================================================================
+    // 【統合バトルAI ＆ 重複ループ停止 ＆ カウントダウン復活（v14.96）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
