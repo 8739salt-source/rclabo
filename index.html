@@ -16986,6 +16986,94 @@
     // =========================================================================
     // 【車速感応ステアリング ＆ コーナリング姿勢リアル化（直線斜め・白煙解消）パッチ（v15.09）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【コース中央のセンターライン（白破線）表示ON/OFF切替パッチ（v15.10）】
+    // =========================================================================
+    (function initCenterLineToggleV1510() {
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.10';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // デフォルトは表示（true）
+      state.showCenterLine = state.showCenterLine !== false;
+
+      // 2. drawTrack() 内のセンターライン（白破線：strokeStyle === 'rgba(255, 255, 255, 0.22)' かつ lineDash [7, 9]）をスキップ制御
+      const _origStroke = CanvasRenderingContext2D.prototype.stroke;
+      CanvasRenderingContext2D.prototype.stroke = function() {
+        if (state && !state.showCenterLine) {
+          const sStyle = String(this.strokeStyle || '').replace(/\s+/g, '');
+          const dash = this.getLineDash();
+          if (
+            sStyle === 'rgba(255,255,255,0.22)' &&
+            Array.isArray(dash) && dash.length === 2 && dash[0] === 7 && dash[1] === 9
+          ) {
+            return; // センターラインの描画をスキップ
+          }
+        }
+        return _origStroke.apply(this, arguments);
+      };
+
+      // 3. 右下の「理想ライン」ボタンの隣に「センターライン」ボタンを追加
+      function syncCenterLineButtonUI() {
+        const btn = document.getElementById('btn-toggle-centerline');
+        if (!btn) return;
+        btn.className = state.showCenterLine
+          ? 'px-2.5 py-1.5 rounded-lg glass-panel text-[11px] font-semibold text-slate-100 border-slate-400/50 hover:bg-slate-800 transition flex items-center gap-1.5'
+          : 'px-2.5 py-1.5 rounded-lg glass-panel text-[11px] font-semibold text-slate-500 border-slate-700/60 hover:bg-slate-800 transition flex items-center gap-1.5';
+      }
+
+      function mountCenterLineButton() {
+        const btnLine = document.getElementById('btn-toggle-racingline');
+        if (!btnLine || !btnLine.parentElement || document.getElementById('btn-toggle-centerline')) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'btn-toggle-centerline';
+        btn.type = 'button';
+        btn.title = 'コース中央のセンターライン表示切替';
+        btn.innerHTML = '<i class="fa-solid fa-road"></i><span>センターライン</span>';
+
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          state.showCenterLine = !state.showCenterLine;
+          syncCenterLineButtonUI();
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+
+        btnLine.insertAdjacentElement('afterend', btn);
+        syncCenterLineButtonUI();
+      }
+
+      // 4. セーブ・復元・JSONファイル保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.showCenterLine = state.showCenterLine;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && typeof data.showCenterLine === 'boolean') {
+            state.showCenterLine = data.showCenterLine;
+          }
+          mountCenterLineButton();
+          syncCenterLineButtonUI();
+        };
+      }
+
+      mountCenterLineButton();
+      setTimeout(mountCenterLineButton, 300);
+      document.addEventListener('click', () => setTimeout(mountCenterLineButton, 45));
+    })();
+    // =========================================================================
+    // 【コース中央のセンターライン（白破線）表示ON/OFF切替パッチ（v15.10）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
