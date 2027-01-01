@@ -17001,21 +17001,18 @@
       // デフォルトは表示（true）
       state.showCenterLine = state.showCenterLine !== false;
 
-      // 2. drawTrack() 内のセンターライン（白破線：strokeStyle === 'rgba(255, 255, 255, 0.22)' かつ lineDash [7, 9]）をスキップ制御
-      const _origStroke = CanvasRenderingContext2D.prototype.stroke;
-      CanvasRenderingContext2D.prototype.stroke = function() {
+            // 2. drawTrack() 内のセンターライン（白破線：lineDash [7, 9]）を直接 ctx.stroke で確実にスキップ制御
+      const _origCtxStroke = ctx.stroke.bind(ctx);
+      ctx.stroke = function() {
         if (state && !state.showCenterLine) {
-          const sStyle = String(this.strokeStyle || '').replace(/\s+/g, '');
-          const dash = this.getLineDash();
-          if (
-            sStyle === 'rgba(255,255,255,0.22)' &&
-            Array.isArray(dash) && dash.length === 2 && dash[0] === 7 && dash[1] === 9
-          ) {
-            return; // センターラインの描画をスキップ
+          const dash = ctx.getLineDash();
+          if (Array.isArray(dash) && dash.length === 2 && dash[0] === 7 && dash[1] === 9) {
+            return; // センターラインの描画を確実にスキップ
           }
         }
-        return _origStroke.apply(this, arguments);
+        return _origCtxStroke();
       };
+
 
       // 3. 右下の「理想ライン」ボタンの隣に「センターライン」ボタンを追加
       function syncCenterLineButtonUI() {
