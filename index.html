@@ -19238,6 +19238,89 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）ロックオン時の最優先割り込み実況パッチ（v15.32）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）即座遮断・完全割り込み実況パッチ（v15.33）】
+    // =========================================================================
+    (function forceImmediateHotCamCutInV1533() {
+      if (!('speechSynthesis' in window)) return;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.33';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const synth = window.speechSynthesis;
+      const rawProtoCancel = SpeechSynthesis.prototype.cancel;
+      const rawProtoSpeak = SpeechSynthesis.prototype.speak;
+
+      // 割り込み遮断タイマー（この時刻までは直前の実況の残りチャンクを一切再生させない）
+      let mutePreviousUntil = 0;
+
+      // 2. 最下層プロトタイプの speak をラップ：
+      //    注目カメラ割り込み直後の「直前実況の残りチャンク（追いかけ再生）」を完全にブロックする
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object') {
+          if (!utter._isHotCamPriority && performance.now() < mutePreviousUntil) {
+            return; // 遮断された直前実況の残りチャンクを破棄
+          }
+        }
+        return rawProtoSpeak.call(this, utter);
+      };
+
+      // 3. 注目カメラ（HOT CAM）の実況が飛んできた瞬間に、現在の音声を即座に強制停止＆割り込み再生
+      const _prevSpeak = synth.speak.bind(synth);
+      synth.speak = function(utter) {
+        if (utter && typeof utter === 'object' && typeof utter.text === 'string') {
+          const hotTpl = String(state.voiceCfg?.tplHotCam || '');
+          const hotParts = hotTpl.split(/[\/／|｜]/).map(s => s.trim().replace(/\{A\}/g, '')).filter(Boolean);
+          const isHotCamSpeech = utter.text.includes('注目カメラ') ||
+            utter.text.includes('オンボード映像') ||
+            hotParts.some(p => p.length >= 4 && utter.text.includes(p.slice(0, 6)));
+
+          if (isHotCamSpeech && state.voiceCommentaryEnabled) {
+            // 直前の実況の残りチャンクが後から再生されないよう 0.45秒間 ブロック
+            mutePreviousUntil = performance.now() + 450;
+
+            // 保持中の発話オブジェクトの onend / onerror を無効化してから即座に強制停止
+            if (Array.isArray(window.__activeSpeechUtterances)) {
+              window.__activeSpeechUtterances.forEach(u => {
+                if (u) {
+                  u.onend = null;
+                  u.onerror = null;
+                }
+              });
+              window.__activeSpeechUtterances = [];
+            }
+
+            try {
+              rawProtoCancel.call(synth);
+            } catch (e) {}
+
+            const chosenText = (typeof window.pickNonConsecutivePhrase === 'function')
+              ? window.pickNonConsecutivePhrase('hotcam_interrupt', utter.text)
+              : utter.text;
+
+            // 即座（25ms後）に注目カメラ実況だけを優先再生
+            setTimeout(() => {
+              if (!state.voiceCommentaryEnabled) return;
+              const priorityUtter = new SpeechSynthesisUtterance(chosenText);
+              priorityUtter.lang = 'ja-JP';
+              priorityUtter._isHotCamPriority = true;
+              SpeechSynthesis.prototype.speak.call(synth, priorityUtter);
+            }, 25);
+
+            return;
+          }
+        }
+        return _prevSpeak(utter);
+      };
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）即座遮断・完全割り込み実況パッチ（v15.33）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
