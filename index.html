@@ -18722,6 +18722,228 @@
     // =========================================================================
     // 【リロード時のコース座標二重加算ずれ完全防止パッチ（v15.20）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目フラッグ厳選化（タイム急上昇 ＋ バトル発生の複合条件 ＆ 3ラップ間隔）v15.21】
+    // =========================================================================
+    (function refineHotPaceWithBattleAndCooldownV1521() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.21';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const COOLDOWN_LAPS = 3; // 一度終了してから次に発動するまでの最低待機ラップ数
+      const lapStatsMap = new Map();     // carId -> { completedCount, prevIdx, passedHalf, lapTime, invalid, times: number[] }
+      const battleTimerMap = new Map();  // carId -> number (連続バトル秒数)
+
+      let activeLockedId = null;
+      let activeLockedLapFloor = -1;
+      let cooldownUntilLeaderLap = 0; // トップ車両がこの周回数に達するまで次の発動をブロック
+
+      function clearAllHotData() {
+        lapStatsMap.clear();
+        battleTimerMap.clear();
+        activeLockedId = null;
+        activeLockedLapFloor = -1;
+        cooldownUntilLeaderLap = 0;
+        if (state && state.hotPaceState) {
+          state.hotPaceState.targetCarId = null;
+          state.hotPaceState.gainSec = 0;
+          state.hotPaceState.gainPct = 0;
+          state.hotPaceState.dismissedForId = null;
+        }
+      }
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          clearAllHotData();
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      // 2. 「タイム急上昇（1周目除外・過去5ラップ評価）」を満たしている候補のスコアを算出
+      function getPaceSurgeCandidateScore(car) {
+        if (!car || car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) return null;
+        const st = lapStatsMap.get(car.id);
+        // 1周目除外後の有効ラップが3周以上溜まってから評価
+        if (!st || st.times.length < 3) return null;
+
+        const times = st.times;
+        const baseCount = Math.min(2, times.length - 1);
+        let baseSum = 0;
+        for (let i = 0; i < baseCount; i++) baseSum += times[i];
+        const baseAvg = baseSum / baseCount;
+
+        const latestLap = times[times.length - 1];
+        const prevLap = times[times.length - 2];
+
+        const gainSec = baseAvg - latestLap;
+        const gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
+
+        // 厳格条件：基準平均から 3.5%以上（または0.45秒以上）短縮 ＋ 直近ラップも悪化していない
+        if ((gainPct >= 3.5 || gainSec >= 0.45) && latestLap <= prevLap * 1.002) {
+          return { gainSec, gainPct, score: gainPct };
+        }
+        return null;
+      }
+
+      // 3. 毎フレーム監視：v15.16の甘い判定を上書きし、「タイム急上昇 AND バトル発生」＋「3ラップ間隔」で厳格制御
+      let lastTick = performance.now();
+      function stepStrictHotCamController(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        const hp = state ? state.hotPaceState : null;
+        const s = state ? state.trackSamples : null;
+        const n = s ? s.length : 0;
+
+        if (!hp || !state.isRunning || state.mode !== 'sim' || state.countdownActive || n < 12 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepStrictHotCamController);
+          return;
+        }
+
+        // 現在のトップ周回数（整数部）を取得
+        let leaderMaxProg = 0;
+        const carProgs = new Map();
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+            ? car.totalProgress
+            : lap + (idx / n);
+          carProgs.set(car.id, { idx, prog });
+          if (prog > leaderMaxProg) leaderMaxProg = prog;
+        });
+        const currentLeaderLapFloor = Math.floor(Math.max(0, leaderMaxProg));
+
+        // 各車の周回記録更新（1周目＝スタンディングスタート周は除外）
+        state.cars.forEach(car => {
+          if (!car || !carProgs.has(car.id)) return;
+          const { idx } = carProgs.get(car.id);
+
+          let st = lapStatsMap.get(car.id);
+          if (!st) {
+            st = { completedCount: 0, prevIdx: idx, passedHalf: false, lapTime: 0, invalid: false, times: [] };
+            lapStatsMap.set(car.id, st);
+          }
+
+          st.lapTime += dt;
+          if (car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) st.invalid = true;
+          if (idx > n * 0.40 && idx < n * 0.65) st.passedHalf = true;
+
+          if (st.passedHalf && st.prevIdx > n * 0.80 && idx < n * 0.15) {
+            st.completedCount += 1;
+            // 1周目(completedCount === 1)は停止発進で遅いため評価から完全除外！2周目以降のみ記録
+            if (st.completedCount >= 2 && !st.invalid && st.lapTime > 2.5 && st.lapTime < 120) {
+              st.times.push(st.lapTime);
+              if (st.times.length > 5) st.times.shift();
+            }
+            st.lapTime = 0;
+            st.passedHalf = false;
+            st.invalid = false;
+          }
+          st.prevIdx = idx;
+
+          // バトル継続時間の計測（車間48px以内で進行方向が同じ接近戦が1.2秒以上続いているか）
+          let isBattlingNow = false;
+          for (let j = 0; j < state.cars.length; j++) {
+            const other = state.cars[j];
+            if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+            const dist = Math.hypot(other.x - car.x, other.y - car.y);
+            if (dist <= 48) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff <= 0.65) {
+                isBattlingNow = true;
+                break;
+              }
+            }
+          }
+
+          const prevBt = safeNum(battleTimerMap.get(car.id), 0);
+          battleTimerMap.set(car.id, isBattlingNow ? Math.min(5.0, prevBt + dt) : Math.max(0, prevBt - dt * 2.0));
+        });
+
+        // 【ケースA】すでに注目カメラ発動中の場合：そのラップが完了するまで維持し、完了時にクールダウン開始
+        if (activeLockedId !== null) {
+          const pInfo = carProgs.get(activeLockedId);
+          const curFloor = pInfo ? Math.floor(Math.max(0, pInfo.prog)) : activeLockedLapFloor;
+
+          if (curFloor === activeLockedLapFloor) {
+            // まだ同じラップの途中：v15.16の判定を完全に上書きして維持
+            hp.targetCarId = activeLockedId;
+            requestAnimationFrame(stepStrictHotCamController);
+            return;
+          } else {
+            // 注目ラップが完了した → 注目解除し、次の3ラップ間はクールダウンに設定
+            activeLockedId = null;
+            activeLockedLapFloor = -1;
+            cooldownUntilLeaderLap = currentLeaderLapFloor + COOLDOWN_LAPS;
+            hp.targetCarId = null;
+            hp.gainSec = 0;
+            hp.gainPct = 0;
+            requestAnimationFrame(stepStrictHotCamController);
+            return;
+          }
+        }
+
+        // 【ケースB】未発動時：v15.16が勝手に出そうとした甘い判定を常に一旦クリアしてから厳格判定
+        hp.targetCarId = null;
+
+        // クールダウン期間中（前回の注目終了から3ラップ未満）は絶対に発動しない
+        if (currentLeaderLapFloor < cooldownUntilLeaderLap) {
+          requestAnimationFrame(stepStrictHotCamController);
+          return;
+        }
+
+        // 全車の中から「条件①：過去5ラップのタイム急上昇」AND「条件②：連続1.2秒以上のバトル発生」を両方満たす1台を探索
+        let chosenCar = null;
+        let chosenMetrics = null;
+        let topScore = 0;
+
+        state.cars.forEach(car => {
+          if (!car) return;
+          const surge = getPaceSurgeCandidateScore(car);
+          if (!surge) return;
+
+          const battleDuration = safeNum(battleTimerMap.get(car.id), 0);
+          if (battleDuration >= 1.2) {
+            const totalScore = surge.score + battleDuration * 2.0;
+            if (totalScore > topScore) {
+              topScore = totalScore;
+              chosenCar = car;
+              chosenMetrics = surge;
+            }
+          }
+        });
+
+        if (chosenCar && chosenMetrics) {
+          const pInfo = carProgs.get(chosenCar.id);
+          activeLockedId = chosenCar.id;
+          activeLockedLapFloor = pInfo ? Math.floor(Math.max(0, pInfo.prog)) : 0;
+
+          hp.targetCarId = chosenCar.id;
+          hp.gainSec = chosenMetrics.gainSec;
+          hp.gainPct = chosenMetrics.gainPct;
+          hp.dismissedForId = null;
+          hp.triggerStamp = performance.now();
+        }
+
+        requestAnimationFrame(stepStrictHotCamController);
+      }
+
+      requestAnimationFrame(stepStrictHotCamController);
+    })();
+    // =========================================================================
+    // 【注目フラッグ厳選化（タイム急上昇 ＋ バトル発生の複合条件 ＆ 3ラップ間隔）v15.21】 ここまで
+    // =========================================================================
 
   </script>
 </body>
