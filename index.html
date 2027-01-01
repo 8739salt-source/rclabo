@@ -19579,6 +19579,87 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）上下スリット収納アニメーション 100%確実動作パッチ（v15.27）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【リロード時の全画面コース位置記憶の保持パッチ（v15.28）】
+    // =========================================================================
+    (function preserveFullscreenOffsetAcrossReloadV1528() {
+      const OFFSET_STORAGE_KEY = 'rc_circuit_view_offsets_v1';
+      const FS_BACKUP_KEY = 'rc_circuit_fs_offset_backup_v1';
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.28';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. 全画面用オフセット専用の独立バックアップから復元（v15.20の初期化に消されないように保護）
+      function loadFsBackup() {
+        try {
+          const raw = localStorage.getItem(FS_BACKUP_KEY);
+          if (raw) {
+            const p = JSON.parse(raw);
+            if (p && typeof p.dx === 'number' && typeof p.dy === 'number') {
+              return { dx: p.dx, dy: p.dy };
+            }
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      function saveFsBackup(off) {
+        if (!off || typeof off.dx !== 'number' || typeof off.dy !== 'number') return;
+        try {
+          localStorage.setItem(FS_BACKUP_KEY, JSON.stringify({ dx: off.dx, dy: off.dy }));
+        } catch (e) {}
+      }
+
+      // 3. 起動直後（v15.20 が消去した直後）に全画面用オフセットだけを確実に復元セット
+      const restoreFsOffsetOnly = () => {
+        if (!state) return;
+        if (!state.viewCourseOffsets) {
+          state.viewCourseOffsets = { normal: { dx: 0, dy: 0 }, fullscreen: { dx: 0, dy: 0 } };
+        }
+        const backed = loadFsBackup();
+        if (backed) {
+          state.viewCourseOffsets.fullscreen = { dx: backed.dx, dy: backed.dy };
+          try {
+            localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(state.viewCourseOffsets));
+          } catch (e) {}
+        }
+      };
+
+      restoreFsOffsetOnly();
+      setTimeout(restoreFsOffsetOnly, 100);
+      setTimeout(restoreFsOffsetOnly, 550);
+
+      // 4. 全画面中にコース全体をドラッグ移動した際、全画面用オフセットを独立バックアップへ即座に保存
+      window.addEventListener('pointerup', () => {
+        const isFs = Boolean(
+          document.fullscreenElement ||
+          document.webkitFullscreenElement ||
+          document.mozFullScreenElement ||
+          document.msFullscreenElement
+        );
+        if (isFs && state && state.viewCourseOffsets && state.viewCourseOffsets.fullscreen) {
+          saveFsBackup(state.viewCourseOffsets.fullscreen);
+        }
+      });
+
+      // スロット読込・ファイル読込（applySaveData）後も全画面用オフセットを維持
+      if (typeof applySaveData === 'function') {
+        const _prevApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          const res = _prevApply.apply(this, arguments);
+          restoreFsOffsetOnly();
+          return res;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【リロード時の全画面コース位置記憶の保持パッチ（v15.28）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
