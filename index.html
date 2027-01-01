@@ -15455,6 +15455,206 @@
     // =========================================================================
     // 【追従カメラ完全動作版（drawGrid直前フックによる他パッチ干渉ゼロ化）（v14.89）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ブレーキランプ完全正確化・統合判定 ＆ 二重描画解消パッチ（v14.90）】
+    // =========================================================================
+    (function initPrecisionBrakeLightSystem() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.90 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = 'v14.90';
+      }
+
+      // 2. 過去のパッチによる「ズレた位置の丸い赤ランプ二重描画」を無効化
+      // （RCCar.prototype.draw 内の車体リア左右の正規テールランプ描画に一本化）
+      const _rawArc = CanvasRenderingContext2D.prototype.arc;
+      CanvasRenderingContext2D.prototype.arc = function(x, y, radius, startAngle, endAngle, ccw) {
+        if (state && state.mode === 'sim' && Math.abs(radius - 2.3) < 0.05) {
+          const fStyle = String(this.fillStyle || '').toLowerCase();
+          if (fStyle.includes('255, 30, 60') || fStyle.includes('#ff1e3c')) {
+            return; // 過去の浮いた丸ランプ描画をスキップ
+          }
+        }
+        return _rawArc.call(this, x, y, radius, startAngle, endAngle, ccw);
+      };
+
+      // 3. RCCar.prototype.draw を拡張し、car.brakeLightOn に連動した高視認性テールランプを描画
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.draw === 'function') {
+        const _origDraw = RCCar.prototype.draw;
+        RCCar.prototype.draw = function(ctx) {
+          // 描画直前に正規の点灯状態(brakeLightOn)を this.brake へ同期
+          const isLit = Boolean(this.brakeLightOn);
+          const origBrake = this.brake;
+          this.brake = isLit ? Math.max(0.5, safeNum(this.brakeLightIntensity, 0.8)) : 0;
+
+          _origDraw.call(this, ctx);
+
+          // 点灯時は車体リアの左右テールランプ位置（CAR_SCALE=2/3基準で x=-9.5, y=±3.5）に鮮明な赤色グローを追加
+          if (isLit && Number.isFinite(this.x) && Number.isFinite(this.y) && Number.isFinite(this.angle)) {
+            const intensity = Math.max(0.45, Math.min(1.0, safeNum(this.brakeLightIntensity, 0.85)));
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.angle);
+            ctx.scale(CAR_SCALE, CAR_SCALE);
+
+            // テールランプ本体（左右2灯）
+            ctx.fillStyle = `rgba(255, 23, 68, ${(0.85 + 0.15 * intensity).toFixed(2)})`;
+            ctx.fillRect(-14.8, -6.5, 2.6, 3.6);
+            ctx.fillRect(-14.8, 2.9, 2.6, 3.6);
+
+            // 軽量な赤色ハロー（shadowBlurを使わず高速描画）
+            ctx.fillStyle = `rgba(244, 63, 94, ${(0.32 * intensity).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(-14.5, -4.7, 4.2, 0, Math.PI * 2);
+            ctx.arc(-14.5, 4.7, 4.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+          }
+
+          this.brake = origBrake;
+        };
+      }
+
+      // 4. 全車の実減速度（加速度 G）と「本当のブレーキング要因」を統合監視して点灯を一本化
+      let lastEvalTime = performance.now();
+
+      function evaluateTrueBrakeLights(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastEvalTime) / 1000));
+        lastEvalTime = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || !Array.isArray(state.cars)) {
+          requestAnimationFrame(evaluateTrueBrakeLights);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseBrake = Math.max(50, safeNum(state.carSpec?.brake, 440));
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const cornerBrakeFactor = Math.max(0.01, safeNum(state.ai?.cornerBrake, 0.15));
+        const stepDist = n > 0 ? Math.max(4, (state.trackLength || (n * 12)) / n) : 10;
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          const prevSpd = safeNum(car._prevEvalSpeed, curSpd);
+          car._prevEvalSpeed = curSpd;
+
+          // 実際の減速度（px/s²）を算出（プラスなら減速中）
+          const actualDecel = (prevSpd - curSpd) / dt;
+
+          // 【消灯ルール1】カウントダウン中・極低速・コース外減速・スピン中は点灯しない
+          if (
+            state.countdownActive ||
+            curSpd < 45 ||
+            car.isOffTrack ||
+            safeNum(car.crashNoControlTimer, 0) > 0
+          ) {
+            car.brakeLightOn = false;
+            car.brakeLightIntensity = 0;
+            car.isBrakingNow = false;
+            return;
+          }
+
+          let activeBrakeReason = false;
+          let brakeStrength = 0;
+
+          if (n >= 12) {
+            const info = getNearestTrackInfo(car.x, car.y);
+            const idx = ((Math.round(info.index) % n) + n) % n;
+            const curPt = s[idx];
+            const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+            const absSteer = Math.abs(safeNum(car.steer, 0));
+
+            // 【点灯要因A】コーナー進入前の「本格ブレーキング区間」の逆算判定
+            // （ストレート全開パッチに消されないよう、ここで独立して正確に算出）
+            const isAlreadyTurningHard = (curRelCurv > 0.36 || absSteer > 0.32);
+            if (!isAlreadyTurningHard) {
+              const lookSteps = Math.max(18, Math.min(58, Math.round((curSpd / Math.max(100, baseBrake)) * 44 + 16)));
+              for (let k = 4; k <= lookSteps; k += 2) {
+                const fPt = s[(idx + k) % n];
+                if (!fPt) continue;
+                const relCurv = Math.min(1.0, safeNum(fPt.absCurv, 0) / maxCurv);
+                if (relCurv <= 0.24) continue;
+
+                const brakeScale = Math.min(0.75, (0.28 + cornerBrakeFactor * 1.45) * Math.pow(relCurv, 0.85));
+                const targetCornerSpd = maxSpd * Math.max(0.28, 1.0 - brakeScale);
+
+                if (curSpd > targetCornerSpd + 8) {
+                  const dist = Math.max(5, (k - 3) * stepDist);
+                  const reqDecel = ((curSpd * curSpd) - (targetCornerSpd * targetCornerSpd)) / (2.0 * dist);
+                  const ratio = reqDecel / (baseBrake * 0.78);
+                  if (ratio > 0.28) {
+                    activeBrakeReason = true;
+                    brakeStrength = Math.max(brakeStrength, Math.min(1.0, ratio));
+                  }
+                }
+              }
+            }
+
+            // 【点灯要因B】手動で塗った「減速ポイント（赤・橙ゾーン）」への進入ブレーキング
+            if (Array.isArray(state.customLineZones) && state.customLineZones.length > 0) {
+              for (let k = 0; k <= 26; k += 2) {
+                const fPt = s[(idx + k) % n];
+                if (fPt && (fPt.manualZone === 4 || fPt.manualZone === 3)) {
+                  const zRatio = fPt.manualZone === 4 ? 0.42 : 0.60;
+                  if (curSpd > maxSpd * zRatio + 10) {
+                    activeBrakeReason = true;
+                    brakeStrength = Math.max(brakeStrength, fPt.manualZone === 4 ? 0.95 : 0.65);
+                  }
+                }
+              }
+            }
+          }
+
+          // 【点灯要因C】前車への追突回避（車間距離が詰まり、強い減速度が発生している時）
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+          for (let i = 0; i < state.cars.length; i++) {
+            const other = state.cars[i];
+            if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+            const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+
+            if (fwd > 10 && fwd < 42 && Math.abs(lat) < 14 && curSpd > otherSpd + 12) {
+              activeBrakeReason = true;
+              brakeStrength = Math.max(brakeStrength, 0.85);
+            }
+          }
+
+          // 【最終判定】「明確なブレーキング要因がある」かつ「実際に一定以上の減速度が出ている（エンブレや空気抵抗以上の制動）」時のみ点灯
+          // ※ 被スリップ減速（空気抵抗）や単なるアクセルオフ（エンブレ）は actualDecel が小さいため自然に除外される
+          const minDecelThreshold = baseBrake * 0.22;
+          const shouldLight = activeBrakeReason && (actualDecel >= minDecelThreshold || brakeStrength >= 0.35);
+
+          // 瞬き（1フレームだけのチラつき）を防ぐため、点灯後最低0.12秒は維持
+          if (shouldLight) {
+            car._brakeHoldTimer = 0.12;
+          } else if (safeNum(car._brakeHoldTimer, 0) > 0) {
+            car._brakeHoldTimer = Math.max(0, car._brakeHoldTimer - dt);
+          }
+
+          const finalOn = shouldLight || (safeNum(car._brakeHoldTimer, 0) > 0);
+          car.brakeLightOn = finalOn;
+          car.brakeLightIntensity = finalOn ? Math.max(0.5, brakeStrength) : 0;
+          car.isBrakingNow = finalOn;
+        });
+
+        requestAnimationFrame(evaluateTrueBrakeLights);
+      }
+
+      requestAnimationFrame(evaluateTrueBrakeLights);
+    })();
+    // =========================================================================
+    // 【ブレーキランプ完全正確化・統合判定 ＆ 二重描画解消パッチ（v14.90）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
