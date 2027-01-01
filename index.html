@@ -15860,6 +15860,171 @@
     // =========================================================================
     // 【追い越し時の後方失速・減速ロック完全解除（スパッと抜き切り）パッチ（v14.93）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【並走・団子状態のはじけ飛び防止 ＆ クルクルスピン強化パッチ（v14.94）】
+    // =========================================================================
+    (function initAntiBounceAndSpinEnhancement() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.94 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = 'v14.94';
+      }
+
+      // 2. RCCar.prototype.update をラップ：
+      //    ① 並走・密集時は v14.93 の強制速度維持を自動オフにして玉突き・弾け飛びを防止
+      //    ② スピン操舵不能中(crashNoControlTimer > 0)は本体PIDによる角度引き戻しを無効化して綺麗に回転させる
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          // 周囲の密集度をカウント
+          let nearbyCount = 0;
+          if (Array.isArray(allCars)) {
+            for (let i = 0; i < allCars.length; i++) {
+              const other = allCars[i];
+              if (!other || other === this || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+              if (Math.hypot(other.x - this.x, other.y - this.y) < 42) {
+                nearbyCount++;
+              }
+            }
+          }
+
+          // 2台以上がすぐ近くに密集（団子状態）している場合、無理な追い越し強制加速を解除
+          if (nearbyCount >= 2 || safeNum(this.crashNoControlTimer, 0) > 0) {
+            this.directPassTargetId = null;
+            this._passEntrySpeed = 0;
+          }
+
+          const savedAngle = this.angle;
+          const isSpinning = safeNum(this.crashNoControlTimer, 0) > 0;
+
+          const res = _prevUpdate.apply(this, arguments);
+
+          // スピン中は本体のステアリング角度補正を打ち消し、クルクル回転する慣性を優先
+          if (isSpinning) {
+            this.angle = savedAngle;
+            this.steer = 0;
+            this.throttle = 0;
+          }
+
+          return res;
+        };
+      }
+
+      // 3. フレームごとの位置保存（ワープ防止リミッター用）＆ カプセル押し出しの穏やか化
+      const frameStartPos = new Map();
+      const _origClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        if (Array.isArray(state.cars)) {
+          frameStartPos.clear();
+          state.cars.forEach(c => {
+            if (c && Number.isFinite(c.x) && Number.isFinite(c.y)) {
+              frameStartPos.set(c.id, { x: c.x, y: c.y, speed: safeNum(c.speed, 0) });
+            }
+          });
+        }
+        return _origClearRect.apply(this, arguments);
+      };
+
+      // 4. 描画直前の統合物理ガード：
+      //    ① 並走・低速団子状態での「大事故スピン・吹っ飛び誤爆」を完全ブロック
+      //    ② 高速衝突時のスピンを「1.5〜2.5回転クルクル回る」挙動へ強化
+      //    ③ 1フレームあたりの異常な座標押し出し（弾け飛びワープ）を強制クランプ
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isGuardActive = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isGuardActive || !state || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        const cars = state.cars;
+        if (!Array.isArray(cars) || cars.length < 2) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+
+        isGuardActive = true;
+
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const lowSpeedCutoff = maxSpd * 0.45; // 最高速の45%未満（スタート直後・低速ヘアピン団子）では大事故スピン禁止
+
+        cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+          const start = frameStartPos.get(car.id);
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+
+          // 【A】新たにスピン(crashNoControlTimer)がセットされた瞬間の精査と強化
+          if (safeNum(car.crashNoControlTimer, 0) > 0 && !car._spinEnhancedApplied) {
+            // 低速域（団子・スタート直後）や並走中の誤爆なら即座にキャンセルして弾け飛びを防ぐ
+            const wasLowSpeed = (start ? start.speed : curSpd) < lowSpeedCutoff;
+            const isParallelSafe = Boolean(car.isSideBySide && Math.abs(safeNum(car.crashSpinVel, 0)) < 6.0);
+
+            if (wasLowSpeed || isParallelSafe) {
+              car.crashNoControlTimer = 0;
+              car.crashGripLossTimer = 0;
+              car.crashSpinVel = 0;
+              car.crashSlideSpeed = 0;
+            } else {
+              // 本当の高速衝突と判定された場合：約1.65秒間、1.5〜2.5回転クルクル回るスピンへ強化！
+              car._spinEnhancedApplied = true;
+              const dir = Math.sign(safeNum(car.crashSpinVel, 1)) || 1;
+              car.crashNoControlTimer = 1.65;
+              car.crashGripLossTimer = 1.50;
+              // 初期回転速度を高め（約9.5〜12.5 rad/s）に設定してクルクル回す
+              car.crashSpinVel = dir * (9.5 + Math.random() * 3.0);
+              // 横への吹っ飛び速度は控えめに抑え、不自然なワープではなく「その場で回転しながら滑る」動きにする
+              car.crashSlideSpeed = Math.min(maxSpd * 0.38, safeNum(car.crashSlideSpeed, 60) * 0.65);
+            }
+          }
+
+          // 【B】クルクルスピン中の持続減衰調整と白煙エフェクト
+          if (safeNum(car.crashNoControlTimer, 0) > 0) {
+            // 過去の急減衰(0.18^dt)を打ち消して回転を粘り強く持続させ、1.5〜2.5回転させる
+            car.crashSpinVel *= Math.pow(2.4, dt);
+            car.crashSpinVel = Math.max(-13.5, Math.min(13.5, car.crashSpinVel));
+
+            // 回転中はタイヤロックの白煙を発生
+            if (Array.isArray(state.particles) && Math.random() < 0.75) {
+              state.particles.push({
+                x: car.x + (Math.random() - 0.5) * 8,
+                y: car.y + (Math.random() - 0.5) * 8,
+                vx: (Math.random() - 0.5) * 20,
+                vy: (Math.random() - 0.5) * 20,
+                life: 0.45,
+                maxLife: 0.45,
+                size: 2.5 + Math.random() * 2.5,
+                color: 'rgba(226, 232, 240, 0.42)'
+              });
+            }
+          } else {
+            car._spinEnhancedApplied = false;
+          }
+
+          // 【C】1フレームあたりの最大移動距離リミッター（密集押し出しによる「弾け飛びワープ」の完全防止）
+          if (start) {
+            const moveDx = car.x - start.x;
+            const moveDy = car.y - start.y;
+            const moveDist = Math.hypot(moveDx, moveDy);
+            // 1フレームに物理的に進める最大距離（速度移動分 ＋ 最大押し出し猶予 3.0px）
+            const maxAllowedStep = Math.max(curSpd, start.speed, 60) * dt * 1.45 + 3.0;
+
+            if (moveDist > maxAllowedStep && moveDist > 0.01) {
+              const clampScale = maxAllowedStep / moveDist;
+              car.x = start.x + moveDx * clampScale;
+              car.y = start.y + moveDy * clampScale;
+            }
+          }
+        });
+
+        isGuardActive = false;
+      };
+    })();
+    // =========================================================================
+    // 【並走・団子状態のはじけ飛び防止 ＆ クルクルスピン強化パッチ（v14.94）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
