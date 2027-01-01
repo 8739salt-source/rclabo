@@ -19178,6 +19178,95 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）早期消滅防止：丸々1周分＋最低8秒間ホールドパッチ（v15.23）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スターティンググリッド前後間隔3倍拡大パッチ（v15.24）】
+    // =========================================================================
+    (function expandStartingGridSpacing3xV1524() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.24';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. リセット（スタート整列）直後に各車の前後間隔を従来の3倍へ再配置
+      function apply3xGridPositions() {
+        if (!Array.isArray(state.cars) || state.cars.length === 0) return;
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 20) return;
+
+        const latOffset = Math.min(safeNum(state.trackWidth, 96) * 0.26, 20);
+        const startAnchorIdx = (n - 5 + n) % n;
+
+        state.cars.forEach((car, idx) => {
+          if (!car) return;
+          const row = Math.floor(idx / 2);
+          const col = idx % 2;
+
+          // 従来の3倍の間隔（row * 27、千鳥ズラし 12）
+          // コース一周を超えて先頭車と重ならないよう上限を n * 0.85 に安全制限
+          const rawBackSteps = 5 + row * 27 + (col === 1 ? 12 : 0);
+          const backSteps = Math.min(Math.floor(n * 0.85), rawBackSteps);
+          const gIdx = (n - backSteps + n) % n;
+          const pt = s[gIdx];
+          if (!pt) return;
+
+          const lat = (col === 0 ? -latOffset : latOffset);
+          car.x = pt.x + pt.nx * lat;
+          car.y = pt.y + pt.ny * lat;
+          car.angle = Math.atan2(pt.ty, pt.tx);
+          car.prevIdx = gIdx;
+
+          // 1周目カウントの整合性維持（後方グリッド配置でも正常に1周目を計測させる）
+          car.passedHalf = false;
+          if (typeof car.resetSectorTracking === 'function') {
+            car.resetSectorTracking(pt.sector || 0);
+          }
+        });
+      }
+
+      // 3. カウントダウン中に旧グリッド位置へ戻されないよう、3倍配置の座標でロックを上書き
+      let locked3xPositions = null;
+
+      if (typeof resetCars === 'function') {
+        const _prevResetCars = resetCars;
+        resetCars = function() {
+          _prevResetCars.apply(this, arguments);
+          apply3xGridPositions();
+          locked3xPositions = state.cars.map(car => ({
+            id: car.id,
+            x: car.x,
+            y: car.y,
+            angle: car.angle
+          }));
+        };
+      }
+
+      function enforce3xGridDuringCountdown() {
+        if (state && state.mode === 'sim' && state.isRunning && state.countdownActive && Array.isArray(locked3xPositions)) {
+          state.cars.forEach(car => {
+            const lock = locked3xPositions.find(p => p.id === car.id);
+            if (lock) {
+              car.x = lock.x;
+              car.y = lock.y;
+              car.angle = lock.angle;
+            }
+          });
+        } else if (!state.countdownActive) {
+          locked3xPositions = null;
+        }
+        requestAnimationFrame(enforce3xGridDuringCountdown);
+      }
+
+      requestAnimationFrame(enforce3xGridDuringCountdown);
+    })();
+    // =========================================================================
+    // 【スターティンググリッド前後間隔3倍拡大パッチ（v15.24）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
