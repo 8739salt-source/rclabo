@@ -17065,6 +17065,15 @@
     // =========================================================================
     // 【斜め後ろ引っかかり解消 ＆ 追い越しレーン直線安定化パッチ（v15.00）】 ここまで
     // =========================================================================
+    // バージョン表示ロック解除 ＆ v15.00 更新
+    (function() {
+      const b = document.getElementById('header-version-badge');
+      if (b) {
+        delete b.textContent;
+        Object.defineProperty(b, 'textContent', { get() { return 'v15.00'; }, set() {}, configurable: true });
+        b.innerText = 'v15.00';
+      }
+    })();
 
   </script>
 </body>
