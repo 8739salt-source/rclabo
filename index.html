@@ -12658,7 +12658,7 @@
                   .map((item, idx) => `${idx + 1}位、${getKanaName(item.car.id)}`)
                   .join('、');
 
-                const milestoneMsg = `${completedLaps}周消化！スタートライン通過時の現在順位は、${standingText}、となっています！`;
+                const milestoneMsg = `${completedLaps}周目突入！スタートライン通過時の現在順位は、${standingText}、となっています！`;
 
                 // 少し間を置いて（80ms後）最下層プロトタイプで確実に発声（v14.65のスキップガードをバイパス）
                 setTimeout(() => {
