@@ -16998,13 +16998,7 @@
       // 1. 左上のバージョン表記を v15.01 に確定更新
       const badge = document.getElementById('header-version-badge');
       if (badge) {
-        try { delete badge.textContent; } catch (e) {}
-        Object.defineProperty(badge, 'textContent', {
-          get() { return 'v15.01'; },
-          set() {},
-          configurable: true
-        });
-        badge.innerText = 'v15.01';
+        badge.textContent = 'v15.01';
       }
 
       // 2. 本体 RCCar.prototype.update をラップ：
