@@ -16564,6 +16564,262 @@
     // =========================================================================
     // 【並走時の高速振動（くっつき・離れ繰り返し）完全解消パッチ（v15.07）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップストリーム調整UI ＆ 気流線・トウ加速 クリーン復活パッチ（v15.08）】（1/2）
+    // =========================================================================
+    (function restoreCleanSlipstreamPart1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.08';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      state.slipDistCars = safeNum(state.slipDistCars, 3.5);
+      state.slipHalfWidth = safeNum(state.slipHalfWidth, 38);
+      state.slipBoostPct = safeNum(state.slipBoostPct, 8);
+      state.showSlipLines = state.showSlipLines !== false;
+      state.showSlipZone = Boolean(state.showSlipZone);
+
+      // 1. スリップ判定 ＆ トウ加速（後続車ブースト）物理ループ
+      let lastTick = performance.now();
+      function stepCleanSlipstreamPhysics(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepCleanSlipstreamPhysics);
+          return;
+        }
+
+        const zLen = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+        const zHalfW = Math.max(10, safeNum(state.slipHalfWidth, 38));
+        const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec?.accel, 300));
+        const activePairs = [];
+
+        state.cars.forEach(chaser => {
+          if (!chaser || !Number.isFinite(chaser.x) || !Number.isFinite(chaser.y) || !Number.isFinite(chaser.angle)) return;
+          chaser.slipstreamActive = false;
+
+          const curSpd = Math.hypot(safeNum(chaser.vx, 0), safeNum(chaser.vy, 0)) || safeNum(chaser.speed, 0);
+          if (curSpd < 45 || chaser.isBrakingNow) return;
+
+          let bestLead = null;
+          let minFwd = Infinity;
+
+          for (let i = 0; i < state.cars.length; i++) {
+            const lead = state.cars[i];
+            if (!lead || lead === chaser || !Number.isFinite(lead.x) || !Number.isFinite(lead.y) || !Number.isFinite(lead.angle)) continue;
+
+            let angDiff = Math.abs(lead.angle - chaser.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.75) continue;
+
+            const fx = Math.cos(lead.angle), fy = Math.sin(lead.angle);
+            const rx = -fy, ry = fx;
+            const dx = chaser.x - lead.x, dy = chaser.y - lead.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd < -12 && fwd >= -zLen && Math.abs(lat) <= zHalfW) {
+              const dist = Math.abs(fwd);
+              if (dist < minFwd) {
+                minFwd = dist;
+                bestLead = lead;
+              }
+            }
+          }
+
+          if (bestLead) {
+            chaser.slipstreamActive = true;
+            activePairs.push({ lead: bestLead, chaser, dist: minFwd, zLen });
+
+            if (boostRatio > 0) {
+              const isMain = (chaser.id === 1 || chaser.isMain === true);
+              const spdMult = isMain ? 1.0 : safeNum(chaser.randomSpecMult && chaser.randomSpecMult.maxSpeed, 1.0);
+              const accMult = isMain ? 1.0 : safeNum(chaser.randomSpecMult && chaser.randomSpecMult.accel, 1.0);
+              const proximity = 1.0 - (minFwd / zLen);
+              const effBoost = boostRatio * (0.55 + 0.45 * proximity);
+              const slipTop = maxSpd * spdMult * (1.0 + effBoost);
+
+              if (curSpd < slipTop) {
+                const nextSpd = Math.min(slipTop, curSpd + baseAccel * accMult * (effBoost * 1.8) * dt);
+                const sc = nextSpd / Math.max(1, curSpd);
+                if (Number.isFinite(chaser.vx)) chaser.vx *= sc;
+                if (Number.isFinite(chaser.vy)) chaser.vy *= sc;
+                chaser.speed = nextSpd;
+              }
+            }
+          }
+        });
+
+        state._activeSlipPairs = activePairs;
+        requestAnimationFrame(stepCleanSlipstreamPhysics);
+      }
+      requestAnimationFrame(stepCleanSlipstreamPhysics);
+
+      // 2. スリップ気流線（青い点線アニメーション）の描画（1フレーム1回）
+      let slipLinesDrawn = false;
+      const _prevClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        slipLinesDrawn = false;
+        return _prevClearRect.apply(this, arguments);
+      };
+
+      const _prevRestore = ctx.restore.bind(ctx);
+      ctx.restore = function() {
+        _prevRestore();
+        if (slipLinesDrawn || !state.showSlipLines || state.mode !== 'sim') return;
+        const pairs = state._activeSlipPairs;
+        if (!Array.isArray(pairs) || pairs.length === 0) return;
+
+        slipLinesDrawn = true;
+        const phase = (performance.now() * 0.08) % 16;
+
+        ctx.save();
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([8, 8]);
+        ctx.lineDashOffset = -phase;
+
+        pairs.forEach(({ lead, chaser, dist, zLen }) => {
+          const dx = chaser.x - lead.x, dy = chaser.y - lead.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const alpha = Math.max(0.28, 0.65 * (1.0 - (dist / zLen) * 0.5));
+
+          [-5.2, 5.2].forEach(off => {
+            ctx.beginPath();
+            ctx.moveTo(lead.x + nx * off, lead.y + ny * off);
+            ctx.lineTo(chaser.x + nx * off, chaser.y + ny * off);
+            ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+            ctx.stroke();
+          });
+        });
+
+        ctx.setLineDash([]);
+        ctx.restore();
+      };
+    })();
+    // =========================================================================
+    // 【スリップストリーム調整UI ＆ 気流線・トウ加速 クリーン復活パッチ（v15.08）】（2/2）
+    // =========================================================================
+    (function restoreCleanSlipstreamPart2() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      function mountSlipstreamSettingsBox() {
+        const roster = document.getElementById('car-roster');
+        if (!roster || !roster.parentElement || document.getElementById('slipstream-settings-box')) return;
+
+        const box = document.createElement('div');
+        box.id = 'slipstream-settings-box';
+        box.className = 'mt-2.5 pt-2.5 border-t border-slate-800 space-y-2';
+        box.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold text-sky-300 uppercase tracking-wider"><i class="fa-solid fa-wind mr-1"></i>スリップストリームエリア調整</span>
+            <div class="flex items-center gap-2">
+              <label class="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer"><input id="chk-show-sliplines" type="checkbox" ${state.showSlipLines ? 'checked' : ''} class="accent-sky-400" /><span>気流線</span></label>
+              <label class="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer"><input id="chk-show-slipzone" type="checkbox" ${state.showSlipZone ? 'checked' : ''} class="accent-sky-400" /><span>範囲</span></label>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効距離（後方）</span><span id="val-slip-dist" class="font-mono-tech text-sky-300 font-bold">${state.slipDistCars.toFixed(1)}台分</span></div>
+            <input id="inp-slip-dist" type="range" min="1.0" max="15.0" step="0.5" value="${state.slipDistCars}" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">有効横幅（判定幅）</span><span id="val-slip-width" class="font-mono-tech text-sky-300 font-bold">±${Math.round(state.slipHalfWidth)}px</span></div>
+            <input id="inp-slip-width" type="range" min="10" max="200" step="2" value="${state.slipHalfWidth}" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">トウ加速効果（後続）</span><span id="val-slip-boost" class="font-mono-tech text-sky-300 font-bold">+${Math.round(state.slipBoostPct)}%</span></div>
+            <input id="inp-slip-boost" type="range" min="0" max="50" step="1" value="${state.slipBoostPct}" class="w-full" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-0.5"><span class="text-slate-300">被スリップ減速（前走車）</span><span id="val-slip-leaddrag" class="font-mono-tech text-rose-300 font-bold">-${Math.round(safeNum(state.slipLeadDragPct, 4))}%</span></div>
+            <input id="inp-slip-leaddrag" type="range" min="0" max="50" step="1" value="${safeNum(state.slipLeadDragPct, 4)}" class="w-full" />
+          </div>
+        `;
+
+        roster.parentElement.appendChild(box);
+
+        document.getElementById('chk-show-sliplines').onchange = (e) => {
+          state.showSlipLines = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        document.getElementById('chk-show-slipzone').onchange = (e) => {
+          state.showSlipZone = e.target.checked;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+
+        const dInp = document.getElementById('inp-slip-dist'), dVal = document.getElementById('val-slip-dist');
+        const wInp = document.getElementById('inp-slip-width'), wVal = document.getElementById('val-slip-width');
+        const bInp = document.getElementById('inp-slip-boost'), bVal = document.getElementById('val-slip-boost');
+        const lInp = document.getElementById('inp-slip-leaddrag'), lVal = document.getElementById('val-slip-leaddrag');
+
+        dInp.oninput = () => {
+          state.slipDistCars = parseFloat(dInp.value) || 3.5;
+          dVal.textContent = `${state.slipDistCars.toFixed(1)}台分`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        wInp.oninput = () => {
+          state.slipHalfWidth = parseFloat(wInp.value) || 38;
+          wVal.textContent = `±${Math.round(state.slipHalfWidth)}px`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        bInp.oninput = () => {
+          state.slipBoostPct = parseFloat(bInp.value) || 0;
+          bVal.textContent = `+${Math.round(state.slipBoostPct)}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+        lInp.oninput = () => {
+          state.slipLeadDragPct = parseFloat(lInp.value) || 0;
+          lVal.textContent = `-${Math.round(state.slipLeadDragPct)}%`;
+          if (typeof saveLabData === 'function') saveLabData();
+        };
+      }
+
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.slipDistCars = state.slipDistCars;
+          p.slipHalfWidth = state.slipHalfWidth;
+          p.slipBoostPct = state.slipBoostPct;
+          p.slipLeadDragPct = state.slipLeadDragPct;
+          p.showSlipLines = state.showSlipLines;
+          p.showSlipZone = state.showSlipZone;
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data) {
+            if (typeof data.slipDistCars === 'number') state.slipDistCars = data.slipDistCars;
+            if (typeof data.slipHalfWidth === 'number') state.slipHalfWidth = data.slipHalfWidth;
+            if (typeof data.slipBoostPct === 'number') state.slipBoostPct = data.slipBoostPct;
+            if (typeof data.slipLeadDragPct === 'number') state.slipLeadDragPct = data.slipLeadDragPct;
+            if (typeof data.showSlipLines === 'boolean') state.showSlipLines = data.showSlipLines;
+            if (typeof data.showSlipZone === 'boolean') state.showSlipZone = data.showSlipZone;
+          }
+          mountSlipstreamSettingsBox();
+          const sChk = document.getElementById('chk-show-sliplines');
+          const zChk = document.getElementById('chk-show-slipzone');
+          if (sChk) sChk.checked = state.showSlipLines;
+          if (zChk) zChk.checked = state.showSlipZone;
+        };
+      }
+
+      mountSlipstreamSettingsBox();
+      setTimeout(mountSlipstreamSettingsBox, 350);
+      document.addEventListener('click', () => setTimeout(mountSlipstreamSettingsBox, 45));
+    })();
+    // =========================================================================
+    // 【スリップストリーム調整UI ＆ 気流線・トウ加速 クリーン復活パッチ（v15.08）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
