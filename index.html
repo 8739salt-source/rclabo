@@ -17667,6 +17667,484 @@
     // =========================================================================
     // 【他車性能・設定ラップごとの自動再抽選システムパッチ（v15.15）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【v15.16 パート1/3：過去5ラップ総合 注目マシン厳選判定 ＆ 自動解除エンジン】
+    // =========================================================================
+    (function initV1516Part1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.16';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 注目車両ステート（null = 現在注目に値するマシンなし）
+      state.hotPaceState = {
+        targetCarId: null,
+        gainSec: 0,
+        gainPct: 0,
+        dismissedForId: null, // 手動「×」で閉じたID（別の車が選ばれるか再条件達成まで非表示）
+        triggerStamp: 0
+      };
+
+      const lapHistoryMap = new Map(); // carId -> number[] (直近最大5周の有効ラップタイム)
+      const carLapTrackMap = new Map(); // carId -> { prevIdx, passedHalf, lapTime, invalid }
+
+      function clearHotPaceState() {
+        state.hotPaceState.targetCarId = null;
+        state.hotPaceState.gainSec = 0;
+        state.hotPaceState.gainPct = 0;
+      }
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          lapHistoryMap.clear();
+          carLapTrackMap.clear();
+          clearHotPaceState();
+          state.hotPaceState.dismissedForId = null;
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      // 過去5ラップのタイム推移から「最も注目に値する1台」を厳格評価
+      function evaluateAllCarsHotPace() {
+        if (!Array.isArray(state.cars) || state.cars.length === 0) {
+          clearHotPaceState();
+          return;
+        }
+
+        let bestCandidate = null;
+        let bestScore = 0;
+
+        state.cars.forEach(car => {
+          if (!car) return;
+          // コースアウト中・スピン中は注目資格なし
+          if (car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.1) return;
+
+          const times = lapHistoryMap.get(car.id);
+          if (!Array.isArray(times) || times.length < 3) return; // 最低3周完了が必要
+
+          // 前半（古い側1〜2周の平均）を基準タイムとし、直近ラップの短縮幅を評価
+          const baseCount = Math.min(2, times.length - 1);
+          let baseSum = 0;
+          for (let i = 0; i < baseCount; i++) baseSum += times[i];
+          const baseAvg = baseSum / baseCount;
+
+          const latestLap = times[times.length - 1];
+          const prevLap = times[times.length - 2];
+
+          const gainSec = baseAvg - latestLap; // プラスならタイム短縮
+          const gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
+
+          // 【注目に値する厳格条件】
+          // ① 基準ラップから 2.5% 以上（または 0.35秒以上）明確にタイムが縮んでいる
+          // ② 直近ラップが1周前より悪化していない（上昇トレンド維持）
+          const isSignificantGain = (gainPct >= 2.5 || gainSec >= 0.35);
+          const isImprovingTrend = (latestLap <= prevLap * 1.004);
+
+          if (isSignificantGain && isImprovingTrend) {
+            // 直近2周の連続短縮ボーナスを加味した総合スコア
+            const recentDrop = Math.max(0, prevLap - latestLap);
+            const score = gainPct + (recentDrop / Math.max(1, baseAvg)) * 60;
+            if (score > bestScore) {
+              bestScore = score;
+              bestCandidate = { carId: car.id, gainSec, gainPct };
+            }
+          }
+        });
+
+        if (bestCandidate) {
+          const prevId = state.hotPaceState.targetCarId;
+          state.hotPaceState.targetCarId = bestCandidate.carId;
+          state.hotPaceState.gainSec = bestCandidate.gainSec;
+          state.hotPaceState.gainPct = bestCandidate.gainPct;
+
+          // 新たな注目マシンに切り替わったら演出スタンプ更新＆手動クローズ解除
+          if (prevId !== bestCandidate.carId) {
+            state.hotPaceState.dismissedForId = null;
+            state.hotPaceState.triggerStamp = performance.now();
+          }
+        } else {
+          // 誰も条件を満たさなくなったら自動で注目状態を解除（消滅）
+          clearHotPaceState();
+        }
+      }
+
+      // 全車の周回計測ループ
+      let lastTick = performance.now();
+      function stepHotPaceTracker(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        if (state && state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const s = state.trackSamples;
+          const n = s ? s.length : 0;
+
+          if (n >= 12) {
+            // 注目中のマシンがコースアウトやスピンを起こしたら即座に注目解除
+            const curHotId = state.hotPaceState.targetCarId;
+            if (curHotId !== null) {
+              const hotCar = state.cars.find(c => c && c.id === curHotId);
+              if (!hotCar || hotCar.isOffTrack || safeNum(hotCar.crashNoControlTimer, 0) > 0.15) {
+                clearHotPaceState();
+              }
+            }
+
+            state.cars.forEach(car => {
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+              const info = getNearestTrackInfo(car.x, car.y);
+              const idx = ((Math.round(info.index) % n) + n) % n;
+
+              let rec = carLapTrackMap.get(car.id);
+              if (!rec) {
+                rec = { prevIdx: idx, passedHalf: false, lapTime: 0, invalid: false };
+                carLapTrackMap.set(car.id, rec);
+              }
+
+              rec.lapTime += dt;
+              if (car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) {
+                rec.invalid = true;
+              }
+              if (idx > n * 0.40 && idx < n * 0.65) {
+                rec.passedHalf = true;
+              }
+
+              // コントロールライン通過（1周完了）
+              if (rec.passedHalf && rec.prevIdx > n * 0.80 && idx < n * 0.15) {
+                if (!rec.invalid && rec.lapTime > 2.5 && rec.lapTime < 120) {
+                  const arr = lapHistoryMap.get(car.id) || [];
+                  arr.push(rec.lapTime);
+                  if (arr.length > 5) arr.shift(); // 過去5ラップ分を保持
+                  lapHistoryMap.set(car.id, arr);
+                }
+                rec.lapTime = 0;
+                rec.passedHalf = false;
+                rec.invalid = false;
+                evaluateAllCarsHotPace();
+              }
+              rec.prevIdx = idx;
+            });
+          }
+        }
+
+        requestAnimationFrame(stepHotPaceTracker);
+      }
+
+      requestAnimationFrame(stepHotPaceTracker);
+    })();
+    // =========================================================================
+    // 【v15.16 パート2/3：マシン頭上 ＆ 集中度バーへの注目フラッグマーク表示】
+    // =========================================================================
+    (function initV1516Part2() {
+      // 1. メインコース上の注目マシン頭上に、風になびくゴールドフラッグアイコンを描画
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.draw === 'function') {
+        const _origDraw = RCCar.prototype.draw;
+        RCCar.prototype.draw = function(ctx) {
+          _origDraw.call(this, ctx);
+
+          const hotId = state.hotPaceState ? state.hotPaceState.targetCarId : null;
+          if (hotId === null || this.id !== hotId) return;
+          if (!Number.isFinite(this.x) || !Number.isFinite(this.y)) return;
+
+          const now = performance.now();
+          const wave = Math.sin(now * 0.012) * 1.6;
+          const pulse = 0.85 + 0.15 * Math.sin(now * 0.008);
+
+          // SC! 表示がある場合は少し高めにずらして重なりを回避
+          const baseY = this.y - (this.shortcutAlertTimer > 0 ? 31 : 19);
+          const baseX = this.x - 4;
+
+          ctx.save();
+          ctx.translate(baseX, baseY);
+
+          // 発光リング（背景アクセント）
+          ctx.fillStyle = `rgba(250, 204, 21, ${(0.28 * pulse).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(4, -5, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // フラッグポール（旗竿）
+          ctx.strokeStyle = '#f8fafc';
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(0, 1);
+          ctx.lineTo(0, -11);
+          ctx.stroke();
+
+          // なびくゴールドフラッグ本体
+          ctx.fillStyle = '#facc15';
+          ctx.strokeStyle = '#713f12';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(0.5, -11);
+          ctx.quadraticCurveTo(5.5, -12.5 + wave, 11, -10.5 - wave * 0.5);
+          ctx.lineTo(9.5, -5.5 - wave * 0.5);
+          ctx.quadraticCurveTo(5.0, -7.2 + wave, 0.5, -6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.restore();
+        };
+      }
+
+      // 2. 集中度ウィンドウ（#focus-win-body）内の該当マシンカードにも注目フラッグマークを表示
+      function syncHotFlagToFocusWindow() {
+        const body = document.getElementById('focus-win-body');
+        if (!body) return;
+
+        const hotId = state.hotPaceState ? state.hotPaceState.targetCarId : null;
+        const cards = body.querySelectorAll('[data-analog-car-id]');
+
+        cards.forEach(card => {
+          const carId = parseInt(card.dataset.analogCarId, 10);
+          const isHot = (hotId !== null && carId === hotId);
+          let flagEl = card.querySelector('.hot-pace-focus-flag');
+
+          if (isHot) {
+            if (!flagEl) {
+              flagEl = document.createElement('i');
+              flagEl.className = 'fa-solid fa-flag text-amber-300 text-[9px] ml-0.5 hot-pace-focus-flag animate-pulse';
+              flagEl.title = '過去5ラップで最もタイムが伸びている注目マシン';
+              const leftGroup = card.firstElementChild;
+              if (leftGroup) leftGroup.appendChild(flagEl);
+            }
+            card.style.boxShadow = '0 0 8px rgba(250, 204, 21, 0.45)';
+            card.style.borderColor = 'rgba(250, 204, 21, 0.85)';
+          } else {
+            if (flagEl) flagEl.remove();
+            if (card.style.boxShadow) card.style.boxShadow = '';
+          }
+        });
+      }
+
+      setInterval(syncHotFlagToFocusWindow, 140);
+    })();
+    // =========================================================================
+    // 【v15.16 パート3A/3：画面1/4サイズ 移動可能 ズーム小窓UI構築】
+    // =========================================================================
+    (function initV1516Part3A() {
+      const PIP_POS_KEY = 'rc_circuit_hot_pip_pos_v1';
+
+      if (!document.getElementById('hot-pace-pip-style-v1516')) {
+        const st = document.createElement('style');
+        st.id = 'hot-pace-pip-style-v1516';
+        st.textContent = `
+          @keyframes hotPipRevealAnim {
+            0% { opacity: 0; transform: scaleX(0.92) scaleY(0.04); filter: brightness(2.4); box-shadow: 0 0 35px rgba(250, 204, 21, 0.95); }
+            45% { opacity: 1; transform: scaleX(1.01) scaleY(1.03); filter: brightness(1.4); }
+            100% { opacity: 1; transform: scaleX(1) scaleY(1); filter: brightness(1); }
+          }
+          .hot-pip-reveal { animation: hotPipRevealAnim 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+          @keyframes hotPipScanSweep { 0% { top: -15%; opacity: 0.9; } 100% { top: 110%; opacity: 0; } }
+          .hot-pip-scanline {
+            position: absolute; left: 0; right: 0; height: 18%; pointer-events: none;
+            background: linear-gradient(180deg, transparent, rgba(250, 204, 21, 0.35), rgba(34, 211, 238, 0.45), transparent);
+            animation: hotPipScanSweep 0.65s ease-out forwards;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      window.ensureHotPacePipWindow = function() {
+        let pipWin = document.getElementById('hot-pace-pip-window');
+        if (pipWin) return pipWin;
+
+        pipWin = document.createElement('div');
+        pipWin.id = 'hot-pace-pip-window';
+        pipWin.style.cssText = 'position:fixed;z-index:42;display:none;';
+        pipWin.className = 'rounded-xl overflow-hidden border-2 border-amber-400/85 bg-slate-950 shadow-2xl shadow-amber-500/25 select-none flex flex-col';
+
+        pipWin.innerHTML = `
+          <div id="hot-pip-header" class="h-7 px-2.5 bg-gradient-to-r from-slate-950 via-slate-900 to-amber-950/70 border-b border-amber-400/40 flex items-center justify-between cursor-grab active:cursor-grabbing shrink-0">
+            <div class="flex items-center gap-1.5 truncate">
+              <span class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-mono-tech font-extrabold text-[9px] tracking-wider flex items-center gap-1">
+                <i class="fa-solid fa-flag"></i>HOT CAM
+              </span>
+              <span id="hot-pip-car-label" class="font-mono-tech font-bold text-xs text-white truncate"></span>
+              <span id="hot-pip-gain-label" class="font-mono-tech font-bold text-[11px] text-emerald-400 shrink-0"></span>
+            </div>
+            <button id="btn-close-hot-pip" type="button" title="注目カメラを閉じる" class="w-6 h-6 -mr-1 rounded-md bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-sm flex items-center justify-center shadow transition cursor-pointer">×</button>
+          </div>
+          <div id="hot-pip-body" class="relative flex-1 w-full h-full bg-slate-950 overflow-hidden">
+            <canvas id="hot-pip-canvas" class="w-full h-full block"></canvas>
+            <div id="hot-pip-scan-fx"></div>
+            <div class="pointer-events-none absolute top-2 left-2 w-3.5 h-3.5 border-t-2 border-l-2 border-amber-400/80"></div>
+            <div class="pointer-events-none absolute top-2 right-2 w-3.5 h-3.5 border-t-2 border-r-2 border-amber-400/80"></div>
+            <div class="pointer-events-none absolute bottom-2 left-2 w-3.5 h-3.5 border-b-2 border-l-2 border-amber-400/80"></div>
+            <div class="pointer-events-none absolute bottom-2 right-2 w-3.5 h-3.5 border-b-2 border-r-2 border-amber-400/80"></div>
+            <div class="pointer-events-none absolute bottom-1.5 right-2.5 text-[9px] font-mono-tech text-amber-300/80 tracking-widest">LIVE LOCK-ON</div>
+          </div>
+        `;
+        document.body.appendChild(pipWin);
+
+        const applySizeAndPos = () => {
+          const w = Math.max(260, Math.round(window.innerWidth * 0.48));
+          const h = Math.max(170, Math.round(window.innerHeight * 0.48));
+          pipWin.style.width = `${w}px`;
+          pipWin.style.height = `${h}px`;
+
+          let left = window.innerWidth - w - 16;
+          let top = window.innerHeight - h - 44;
+          try {
+            const saved = JSON.parse(localStorage.getItem(PIP_POS_KEY) || 'null');
+            if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+              left = Math.max(8, Math.min(window.innerWidth - w - 8, saved.left));
+              top = Math.max(46, Math.min(window.innerHeight - h - 8, saved.top));
+            }
+          } catch (e) {}
+
+          pipWin.style.left = `${left}px`;
+          pipWin.style.top = `${top}px`;
+        };
+        applySizeAndPos();
+        window.addEventListener('resize', applySizeAndPos);
+
+        document.getElementById('btn-close-hot-pip').onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (state.hotPaceState) state.hotPaceState.dismissedForId = state.hotPaceState.targetCarId;
+          pipWin.style.display = 'none';
+        };
+
+        const hdr = document.getElementById('hot-pip-header');
+        let isDragging = false, offX = 0, offY = 0;
+
+        hdr.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('#btn-close-hot-pip')) return;
+          e.preventDefault();
+          isDragging = true;
+          const rect = pipWin.getBoundingClientRect();
+          offX = e.clientX - rect.left;
+          offY = e.clientY - rect.top;
+        });
+
+        window.addEventListener('pointermove', (e) => {
+          if (!isDragging) return;
+          const w = pipWin.offsetWidth || 320;
+          const h = pipWin.offsetHeight || 200;
+          pipWin.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, e.clientX - offX))}px`;
+          pipWin.style.top = `${Math.max(46, Math.min(window.innerHeight - h - 8, e.clientY - offY))}px`;
+        });
+
+        window.addEventListener('pointerup', () => {
+          if (!isDragging) return;
+          isDragging = false;
+          try {
+            const rect = pipWin.getBoundingClientRect();
+            localStorage.setItem(PIP_POS_KEY, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+          } catch (e) {}
+        });
+
+        return pipWin;
+      };
+    })();
+    // =========================================================================
+    // 【v15.16 パート3B/3：注目マシン追従ズーム映像のリアルタイム描画ループ】
+    // =========================================================================
+    (function initV1516Part3B() {
+      let lastRenderedTargetId = null;
+      let lastRenderedStamp = 0;
+      let smoothPipX = 0;
+      let smoothPipY = 0;
+
+      function renderHotPipLoop() {
+        const pipWin = typeof window.ensureHotPacePipWindow === 'function' ? window.ensureHotPacePipWindow() : null;
+        if (!pipWin) {
+          requestAnimationFrame(renderHotPipLoop);
+          return;
+        }
+
+        const hp = state.hotPaceState;
+        const targetId = (hp && state.mode === 'sim') ? hp.targetCarId : null;
+        const shouldShow = (targetId !== null && hp.dismissedForId !== targetId);
+
+        if (!shouldShow || !Array.isArray(state.cars)) {
+          if (pipWin.style.display !== 'none') pipWin.style.display = 'none';
+          lastRenderedTargetId = null;
+          requestAnimationFrame(renderHotPipLoop);
+          return;
+        }
+
+        const targetCar = state.cars.find(c => c && c.id === targetId);
+        if (!targetCar || !Number.isFinite(targetCar.x) || !Number.isFinite(targetCar.y)) {
+          pipWin.style.display = 'none';
+          requestAnimationFrame(renderHotPipLoop);
+          return;
+        }
+
+        // 新規出現または別マシンへの切り替え時にスリット展開＆スキャンライン演出を発動
+        if (lastRenderedTargetId !== targetId || lastRenderedStamp !== hp.triggerStamp) {
+          lastRenderedTargetId = targetId;
+          lastRenderedStamp = hp.triggerStamp;
+          smoothPipX = targetCar.x;
+          smoothPipY = targetCar.y;
+
+          pipWin.style.display = 'flex';
+          pipWin.classList.remove('hot-pip-reveal');
+          void pipWin.offsetWidth;
+          pipWin.classList.add('hot-pip-reveal');
+
+          const scanContainer = document.getElementById('hot-pip-scan-fx');
+          if (scanContainer) scanContainer.innerHTML = '<div class="hot-pip-scanline"></div>';
+
+          const prof = state.driverProfiles && state.driverProfiles[targetCar.id];
+          const badgeTxt = (prof && prof.badge && prof.badge.trim()) ? prof.badge.trim() : `#${targetCar.id}`;
+          const dispTxt = (prof && prof.display && prof.display.trim()) ? prof.display.trim() : '';
+          const lblEl = document.getElementById('hot-pip-car-label');
+          const gainEl = document.getElementById('hot-pip-gain-label');
+          if (lblEl) lblEl.textContent = `${badgeTxt} ${dispTxt}`.trim();
+          if (gainEl) gainEl.textContent = `(-${hp.gainSec.toFixed(2)}s / +${hp.gainPct.toFixed(1)}%)`;
+        } else if (pipWin.style.display === 'none') {
+          pipWin.style.display = 'flex';
+        }
+
+        const pipCanvas = document.getElementById('hot-pip-canvas');
+        const pipCtx = pipCanvas ? pipCanvas.getContext('2d') : null;
+        if (pipCanvas && pipCtx && canvas) {
+          const bodyRect = pipCanvas.parentElement.getBoundingClientRect();
+          const bw = Math.max(100, Math.round(bodyRect.width));
+          const bh = Math.max(80, Math.round(bodyRect.height));
+          if (pipCanvas.width !== bw || pipCanvas.height !== bh) {
+            pipCanvas.width = bw;
+            pipCanvas.height = bh;
+          }
+
+          smoothPipX += (targetCar.x - smoothPipX) * 0.22;
+          smoothPipY += (targetCar.y - smoothPipY) * 0.22;
+
+          const dpr = canvas.width / Math.max(1, canvasW || canvas.clientWidth || 800);
+          const zoomLevel = 2.15;
+          const srcW = (bw / zoomLevel) * dpr;
+          const srcH = (bh / zoomLevel) * dpr;
+
+          const tf = ctx.getTransform();
+          const screenX = (tf.a * smoothPipX + tf.e);
+          const screenY = (tf.d * smoothPipY + tf.f);
+
+          let sx = screenX - srcW * 0.5;
+          let sy = screenY - srcH * 0.5;
+          sx = Math.max(0, Math.min(Math.max(0, canvas.width - srcW), sx));
+          sy = Math.max(0, Math.min(Math.max(0, canvas.height - srcH), sy));
+
+          pipCtx.fillStyle = '#070a12';
+          pipCtx.fillRect(0, 0, bw, bh);
+          pipCtx.drawImage(canvas, sx, sy, srcW, srcH, 0, 0, bw, bh);
+        }
+
+        requestAnimationFrame(renderHotPipLoop);
+      }
+
+      requestAnimationFrame(renderHotPipLoop);
+    })();
+    // =========================================================================
+    // 【v15.16 パート3/3：画面1/4サイズ 移動可能 注目マシン追従ズーム小窓】 ここまで
+    // =========================================================================
 
   </script>
 </body>
