@@ -18145,525 +18145,7 @@
     // =========================================================================
     // 【v15.16 パート3/3：画面1/4サイズ 移動可能 注目マシン追従ズーム小窓】 ここまで
     // =========================================================================
-        // =========================================================================
-    // 【注目カメラ（HOT CAM）超スロー開閉 ＆ 中央ビッグ "LOCK ON" 演出（v15.18）】
-    // =========================================================================
-    (function upgradeHotPipSlowFadeAndBigLockOnV1518() {
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.18';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      // 2. 出現(1.5秒)・消滅(1.5秒)の超スローアニメーション ＆ 中央大型 "LOCK ON" テロップCSS
-      const styleId = 'hot-pip-big-lockon-style-v1518';
-      if (!document.getElementById(styleId)) {
-        const st = document.createElement('style');
-        st.id = styleId;
-        st.textContent = `
-          @keyframes hotPipSlowOpenV1518 {
-            0% {
-              opacity: 0;
-              transform: scaleX(0.88) scaleY(0.02);
-              filter: brightness(2.0);
-              box-shadow: 0 0 45px rgba(250, 204, 21, 0.9);
-            }
-            40% {
-              opacity: 0.95;
-              transform: scaleX(1.01) scaleY(1.01);
-              filter: brightness(1.3);
-            }
-            100% {
-              opacity: 1;
-              transform: scaleX(1) scaleY(1);
-              filter: brightness(1);
-            }
-          }
-          .hot-pip-reveal {
-            animation: hotPipSlowOpenV1518 1.50s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-          }
-          @keyframes hotPipSlowCloseV1518 {
-            0% {
-              opacity: 1;
-              transform: scaleX(1) scaleY(1);
-              filter: brightness(1);
-            }
-            55% {
-              opacity: 0.75;
-              transform: scaleX(1.01) scaleY(0.05);
-              filter: brightness(1.8);
-            }
-            100% {
-              opacity: 0;
-              transform: scaleX(0.85) scaleY(0.01);
-              filter: brightness(2.2);
-            }
-          }
-          .hot-pip-closing {
-            animation: hotPipSlowCloseV1518 1.50s cubic-bezier(0.4, 0, 0.2, 1) forwards !important;
-            pointer-events: none !important;
-          }
-          .hot-pip-scanline {
-            animation-duration: 1.60s !important;
-          }
-          @keyframes bigLockOnOverlayAnim {
-            0% {
-              opacity: 0;
-              transform: scale(1.35);
-              letter-spacing: 0.42em;
-            }
-            18% {
-              opacity: 1;
-              transform: scale(1.0);
-              letter-spacing: 0.22em;
-            }
-            78% {
-              opacity: 1;
-              transform: scale(0.98);
-              letter-spacing: 0.20em;
-            }
-            100% {
-              opacity: 0;
-              transform: scale(0.92);
-              letter-spacing: 0.18em;
-            }
-          }
-          .hot-pip-big-lockon-wrap {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            background: radial-gradient(circle, rgba(2, 6, 23, 0.55) 0%, transparent 75%);
-            pointer-events: none;
-            animation: bigLockOnOverlayAnim 2.40s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-          }
-          .hot-pip-big-lockon-text {
-            font-family: 'JetBrains Mono', monospace;
-            font-weight: 900;
-            font-size: clamp(26px, 3.2vw, 44px);
-            color: #facc15;
-            text-shadow: 0 0 18px rgba(250, 204, 21, 0.95), 0 0 36px rgba(245, 158, 11, 0.7), 0 2px 4px #000;
-            white-space: nowrap;
-          }
-          .hot-pip-big-lockon-sub {
-            margin-top: 2px;
-            font-family: 'JetBrains Mono', monospace;
-            font-weight: 700;
-            font-size: 10px;
-            letter-spacing: 0.35em;
-            color: #38bdf8;
-            text-shadow: 0 0 8px rgba(56, 189, 248, 0.8), 0 1px 2px #000;
-          }
-        `;
-        document.head.appendChild(st);
-      }
-
-      // 3. 出現・切替時の「中央ビッグ LOCK ON」発火 ＆ 消滅時の「1.5秒スロークローズ」制御
-      let lastStamp = 0;
-      let lastId = null;
-      let isClosingAnimRunning = false;
-      let closeTimer = null;
-
-      function startSlowClose(pipWin, onFinish) {
-        if (isClosingAnimRunning) return;
-        isClosingAnimRunning = true;
-        pipWin.classList.remove('hot-pip-reveal');
-        pipWin.classList.add('hot-pip-closing');
-
-        clearTimeout(closeTimer);
-        closeTimer = setTimeout(() => {
-          pipWin.style.display = 'none';
-          pipWin.classList.remove('hot-pip-closing');
-          isClosingAnimRunning = false;
-          if (typeof onFinish === 'function') onFinish();
-        }, 1480);
-      }
-
-      // 手動の「×」ボタンもゆっくり閉じるアニメーションで動作させる
-      function hookCloseButtonSlowly() {
-        const closeBtn = document.getElementById('btn-close-hot-pip');
-        const pipWin = document.getElementById('hot-pace-pip-window');
-        if (!closeBtn || !pipWin || closeBtn.dataset.slowCloseBound === 'true') return;
-        closeBtn.dataset.slowCloseBound = 'true';
-
-        closeBtn.onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const curId = state.hotPaceState ? state.hotPaceState.targetCarId : null;
-          startSlowClose(pipWin, () => {
-            if (state.hotPaceState) state.hotPaceState.dismissedForId = curId;
-          });
-        };
-      }
-
-      function watchHotPipLifecycle() {
-        hookCloseButtonSlowly();
-
-        const hp = state.hotPaceState;
-        const pipWin = document.getElementById('hot-pace-pip-window');
-        const scanContainer = document.getElementById('hot-pip-scan-fx');
-
-        if (!hp || !pipWin) {
-          requestAnimationFrame(watchHotPipLifecycle);
-          return;
-        }
-
-        const activeId = (state.mode === 'sim') ? hp.targetCarId : null;
-        const shouldBeOpen = (activeId !== null && hp.dismissedForId !== activeId);
-
-        if (shouldBeOpen) {
-          // もし閉じる途中だったらキャンセルして再オープン
-          if (isClosingAnimRunning) {
-            clearTimeout(closeTimer);
-            isClosingAnimRunning = false;
-            pipWin.classList.remove('hot-pip-closing');
-          }
-
-          if (activeId !== lastId || hp.triggerStamp !== lastStamp) {
-            lastId = activeId;
-            lastStamp = hp.triggerStamp;
-
-            if (scanContainer) {
-              scanContainer.innerHTML = `
-                <div class="hot-pip-scanline"></div>
-                <div class="hot-pip-big-lockon-wrap">
-                  <div class="hot-pip-big-lockon-text">LOCK ON</div>
-                  <div class="hot-pip-big-lockon-sub">HOT PACE TARGET</div>
-                </div>
-              `;
-            }
-          }
-        } else {
-          // 自動解除（注目に値しなくなった等）でウィンドウが表示中なら、1.5秒かけてゆっくり閉じる
-          if (pipWin.style.display !== 'none' && !isClosingAnimRunning) {
-            // v15.16側の即時非表示を打ち消してアニメーションを見せるため一時的に表示維持
-            pipWin.style.display = 'flex';
-            startSlowClose(pipWin, () => {
-              lastId = null;
-            });
-          } else if (isClosingAnimRunning) {
-            pipWin.style.display = 'flex';
-          }
-        }
-
-        requestAnimationFrame(watchHotPipLifecycle);
-      }
-
-      requestAnimationFrame(watchHotPipLifecycle);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）超スロー開閉 ＆ 中央ビッグ "LOCK ON" 演出（v15.18）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】（1/2）
-    // =========================================================================
-    (function initHotCamCinemaEngineV1519Part1() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.19';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      // 2. Web Audio API による演出シンクロ効果音（外部ファイル不要）
-      let audioCtx = null;
-      function getAudioContext() {
-        if (!audioCtx) {
-          const Ctx = window.AudioContext || window.webkitAudioContext;
-          if (Ctx) audioCtx = new Ctx();
-        }
-        if (audioCtx && audioCtx.state === 'suspended') {
-          audioCtx.resume().catch(() => {});
-        }
-        return audioCtx;
-      }
-
-      // 開くときの効果音：スッと立ち上がるスキャン音 ＋ 2段階ロックオン電子音（約1.5秒）
-            window.playHotCamOpenSound = function() {};
-      window.playHotCamCloseSound = function() {};
-
-
-      // 3. 上下にゆっくり展開・収納するアニメーション ＆ 画面80%特大 "LOCK ON" CSS
-      const styleId = 'hot-pip-cinema-style-v1519';
-      if (!document.getElementById(styleId)) {
-        const st = document.createElement('style');
-        st.id = styleId;
-        st.textContent = `
-          @keyframes hotPipFoldOpenV1519 {
-            0% {
-              opacity: 0;
-              transform: scaleY(0.015) scaleX(0.96);
-              filter: brightness(2.2);
-              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
-            }
-            20% {
-              opacity: 1;
-              transform: scaleY(0.04) scaleX(1.0);
-              filter: brightness(1.8);
-            }
-            100% {
-              opacity: 1;
-              transform: scaleY(1) scaleX(1);
-              filter: brightness(1);
-            }
-          }
-          .hot-pip-fold-open {
-            transform-origin: center center !important;
-            animation: hotPipFoldOpenV1519 1.50s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
-          }
-          @keyframes hotPipFoldCloseV1519 {
-            0% {
-              opacity: 1;
-              transform: scaleY(1) scaleX(1);
-              filter: brightness(1);
-            }
-            75% {
-              opacity: 1;
-              transform: scaleY(0.03) scaleX(1.0);
-              filter: brightness(1.9);
-              box-shadow: 0 0 35px rgba(250, 204, 21, 0.9);
-            }
-            100% {
-              opacity: 0;
-              transform: scaleY(0.005) scaleX(0.92);
-              filter: brightness(2.4);
-            }
-          }
-          .hot-pip-fold-close {
-            transform-origin: center center !important;
-            animation: hotPipFoldCloseV1519 1.50s cubic-bezier(0.55, 0, 0.75, 0.4) forwards !important;
-            pointer-events: none !important;
-          }
-          @keyframes giantLockOnPulseV1519 {
-            0% { opacity: 0; transform: scale(1.22); }
-            16% { opacity: 1; transform: scale(1.0); }
-            82% { opacity: 1; transform: scale(0.98); }
-            100% { opacity: 0; transform: scale(0.94); }
-          }
-          .hot-pip-giant-lockon-wrap {
-            position: absolute;
-            inset: 0;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            background: radial-gradient(circle, rgba(2, 6, 23, 0.62) 0%, transparent 82%);
-            pointer-events: none;
-            animation: giantLockOnPulseV1519 2.50s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-          }
-          .hot-pip-giant-lockon-text {
-            width: 84%;
-            text-align: center;
-            font-family: 'JetBrains Mono', monospace;
-            font-weight: 900;
-            font-size: clamp(38px, 6.2vw, 88px);
-            line-height: 1.0;
-            letter-spacing: 0.08em;
-            color: #facc15;
-            text-shadow: 0 0 22px rgba(250, 204, 21, 0.95), 0 0 44px rgba(245, 158, 11, 0.75), 0 3px 6px #000;
-            white-space: nowrap;
-          }
-        `;
-        document.head.appendChild(st);
-      }
-
-      // 4. 「一度出たら、そのラップが完了するまで切り替えたり消したりしない」ラップ内ロック
-      let lockedCarIdInLap = null;
-      let lockedLapFloor = -1;
-
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          lockedCarIdInLap = null;
-          lockedLapFloor = -1;
-          _origReset.apply(this, arguments);
-        };
-      }
-
-      function enforceLapLockOnHotPace() {
-        const hp = state.hotPaceState;
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-
-        if (hp && state.mode === 'sim' && n >= 12 && Array.isArray(state.cars)) {
-          // 注目中のマシンがいる場合、そのマシンの現在の周回数（整数部）を取得
-          const activeId = lockedCarIdInLap !== null ? lockedCarIdInLap : hp.targetCarId;
-          if (activeId !== null) {
-            const targetCar = state.cars.find(c => c && c.id === activeId);
-            if (targetCar) {
-              const lap = safeNum(targetCar.raceCompletedLaps, safeNum(targetCar.lap, 0));
-              const prog = (typeof targetCar.totalProgress === 'number' && Number.isFinite(targetCar.totalProgress))
-                ? targetCar.totalProgress
-                : lap + (getNearestTrackInfo(targetCar.x, targetCar.y).index / n);
-              const curFloor = Math.floor(Math.max(0, prog));
-
-              if (lockedCarIdInLap === null) {
-                // 新規ロック開始（この周回が終わるまで固定）
-                lockedCarIdInLap = activeId;
-                lockedLapFloor = curFloor;
-              } else if (curFloor === lockedLapFloor) {
-                // まだ同じラップの途中：v15.16が途中解除・別車切替をしても元のターゲットを強制維持！
-                hp.targetCarId = lockedCarIdInLap;
-              } else {
-                // コントロールラインを通過して次のラップに入った → ロック解除
-                lockedCarIdInLap = null;
-                lockedLapFloor = -1;
-              }
-            }
-          }
-        }
-        requestAnimationFrame(enforceLapLockOnHotPace);
-      }
-      requestAnimationFrame(enforceLapLockOnHotPace);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】（2/2）
-    // =========================================================================
-    (function initHotCamCinemaEngineV1519Part2() {
-      let visualOpenState = false;
-      let isAnimatingClose = false;
-      let closeTimeoutId = null;
-      let lastAnimatedTargetId = null;
-      let lastAnimatedStamp = 0;
-
-      // v15.16側の即時 display = 'none' を無効化し、本パッチだけが1.5秒アニメーション後に閉じるよう制御
-      function hookPipDisplayControl(pipWin) {
-        if (!pipWin || pipWin.dataset.cinemaDisplayHooked === 'true') return;
-        pipWin.dataset.cinemaDisplayHooked = 'true';
-
-        const styleObj = pipWin.style;
-        const origPropDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'display');
-        if (origPropDesc && origPropDesc.set) {
-          Object.defineProperty(styleObj, 'display', {
-            get() {
-              return origPropDesc.get.call(this);
-            },
-            set(val) {
-              // 閉じるアニメーション中またはオープン維持中は外部からの即時 'none' をブロック
-              if (val === 'none' && (isAnimatingClose || visualOpenState)) {
-                return;
-              }
-              return origPropDesc.set.call(this, val);
-            },
-            configurable: true
-          });
-        }
-      }
-
-      function forceSetPipDisplay(pipWin, val) {
-        const origPropDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'display');
-        if (origPropDesc && origPropDesc.set) {
-          origPropDesc.set.call(pipWin.style, val);
-        } else {
-          pipWin.style.display = val;
-        }
-      }
-
-      function triggerCinemaOpen(pipWin, scanContainer) {
-        clearTimeout(closeTimeoutId);
-        isAnimatingClose = false;
-        visualOpenState = true;
-
-        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-close', 'hot-pip-fold-open');
-        forceSetPipDisplay(pipWin, 'flex');
-        void pipWin.offsetWidth;
-        pipWin.classList.add('hot-pip-fold-open');
-
-        if (scanContainer) {
-          scanContainer.innerHTML = `
-            <div class="hot-pip-scanline"></div>
-            <div class="hot-pip-giant-lockon-wrap">
-              <div class="hot-pip-giant-lockon-text">LOCK ON</div>
-            </div>
-          `;
-        }
-
-        if (typeof window.playHotCamOpenSound === 'function') {
-          window.playHotCamOpenSound();
-        }
-      }
-
-      function triggerCinemaClose(pipWin, onDone) {
-        if (!visualOpenState || isAnimatingClose) return;
-        isAnimatingClose = true;
-        visualOpenState = false;
-
-        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-open', 'hot-pip-fold-close');
-        void pipWin.offsetWidth;
-        pipWin.classList.add('hot-pip-fold-close');
-
-        if (typeof window.playHotCamCloseSound === 'function') {
-          window.playHotCamCloseSound();
-        }
-
-        clearTimeout(closeTimeoutId);
-        closeTimeoutId = setTimeout(() => {
-          isAnimatingClose = false;
-          pipWin.classList.remove('hot-pip-fold-close');
-          forceSetPipDisplay(pipWin, 'none');
-          if (typeof onDone === 'function') onDone();
-        }, 1480);
-      }
-
-      function stepCinemaHotCamMonitor() {
-        const pipWin = document.getElementById('hot-pace-pip-window');
-        const scanContainer = document.getElementById('hot-pip-scan-fx');
-        const closeBtn = document.getElementById('btn-close-hot-pip');
-        const hp = state.hotPaceState;
-
-        if (!pipWin || !hp) {
-          requestAnimationFrame(stepCinemaHotCamMonitor);
-          return;
-        }
-
-        hookPipDisplayControl(pipWin);
-
-        // 手動「×」ボタンも1.5秒上下スリット収納＋効果音で閉じる
-        if (closeBtn && closeBtn.dataset.cinemaCloseBound !== 'true') {
-          closeBtn.dataset.cinemaCloseBound = 'true';
-          closeBtn.onclick = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const curId = hp.targetCarId;
-            triggerCinemaClose(pipWin, () => {
-              hp.dismissedForId = curId;
-              lastAnimatedTargetId = null;
-            });
-          };
-        }
-
-        const activeId = (state.mode === 'sim') ? hp.targetCarId : null;
-        const shouldBeShown = (activeId !== null && hp.dismissedForId !== activeId);
-
-        if (shouldBeShown) {
-          if (!visualOpenState || activeId !== lastAnimatedTargetId || hp.triggerStamp !== lastAnimatedStamp) {
-            lastAnimatedTargetId = activeId;
-            lastAnimatedStamp = hp.triggerStamp;
-            triggerCinemaOpen(pipWin, scanContainer);
-          }
-        } else {
-          if (visualOpenState && !isAnimatingClose) {
-            triggerCinemaClose(pipWin, () => {
-              lastAnimatedTargetId = null;
-            });
-          }
-        }
-
-        requestAnimationFrame(stepCinemaHotCamMonitor);
-      }
-
-      requestAnimationFrame(stepCinemaHotCamMonitor);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【リロード時のコース座標二重加算ずれ完全防止パッチ（v15.20）】
     // =========================================================================
@@ -18722,228 +18204,7 @@
     // =========================================================================
     // 【リロード時のコース座標二重加算ずれ完全防止パッチ（v15.20）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【注目フラッグ厳選化（タイム急上昇 ＋ バトル発生の複合条件 ＆ 3ラップ間隔）v15.21】
-    // =========================================================================
-    (function refineHotPaceWithBattleAndCooldownV1521() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.21';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      const COOLDOWN_LAPS = 3; // 一度終了してから次に発動するまでの最低待機ラップ数
-      const lapStatsMap = new Map();     // carId -> { completedCount, prevIdx, passedHalf, lapTime, invalid, times: number[] }
-      const battleTimerMap = new Map();  // carId -> number (連続バトル秒数)
-
-      let activeLockedId = null;
-      let activeLockedLapFloor = -1;
-      let cooldownUntilLeaderLap = 0; // トップ車両がこの周回数に達するまで次の発動をブロック
-
-      function clearAllHotData() {
-        lapStatsMap.clear();
-        battleTimerMap.clear();
-        activeLockedId = null;
-        activeLockedLapFloor = -1;
-        cooldownUntilLeaderLap = 0;
-        if (state && state.hotPaceState) {
-          state.hotPaceState.targetCarId = null;
-          state.hotPaceState.gainSec = 0;
-          state.hotPaceState.gainPct = 0;
-          state.hotPaceState.dismissedForId = null;
-        }
-      }
-
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          clearAllHotData();
-          _origReset.apply(this, arguments);
-        };
-      }
-
-      // 2. 「タイム急上昇（1周目除外・過去5ラップ評価）」を満たしている候補のスコアを算出
-      function getPaceSurgeCandidateScore(car) {
-        if (!car || car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) return null;
-        const st = lapStatsMap.get(car.id);
-        // 1周目除外後の有効ラップが3周以上溜まってから評価
-        if (!st || st.times.length < 3) return null;
-
-        const times = st.times;
-        const baseCount = Math.min(2, times.length - 1);
-        let baseSum = 0;
-        for (let i = 0; i < baseCount; i++) baseSum += times[i];
-        const baseAvg = baseSum / baseCount;
-
-        const latestLap = times[times.length - 1];
-        const prevLap = times[times.length - 2];
-
-        const gainSec = baseAvg - latestLap;
-        const gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
-
-        // 厳格条件：基準平均から 3.5%以上（または0.45秒以上）短縮 ＋ 直近ラップも悪化していない
-        if ((gainPct >= 3.5 || gainSec >= 0.45) && latestLap <= prevLap * 1.002) {
-          return { gainSec, gainPct, score: gainPct };
-        }
-        return null;
-      }
-
-      // 3. 毎フレーム監視：v15.16の甘い判定を上書きし、「タイム急上昇 AND バトル発生」＋「3ラップ間隔」で厳格制御
-      let lastTick = performance.now();
-      function stepStrictHotCamController(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
-        lastTick = now;
-
-        const hp = state ? state.hotPaceState : null;
-        const s = state ? state.trackSamples : null;
-        const n = s ? s.length : 0;
-
-        if (!hp || !state.isRunning || state.mode !== 'sim' || state.countdownActive || n < 12 || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepStrictHotCamController);
-          return;
-        }
-
-        // 現在のトップ周回数（整数部）を取得
-        let leaderMaxProg = 0;
-        const carProgs = new Map();
-        state.cars.forEach(car => {
-          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
-          const info = getNearestTrackInfo(car.x, car.y);
-          const idx = ((Math.round(info.index) % n) + n) % n;
-          const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-          const prog = (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
-            ? car.totalProgress
-            : lap + (idx / n);
-          carProgs.set(car.id, { idx, prog });
-          if (prog > leaderMaxProg) leaderMaxProg = prog;
-        });
-        const currentLeaderLapFloor = Math.floor(Math.max(0, leaderMaxProg));
-
-        // 各車の周回記録更新（1周目＝スタンディングスタート周は除外）
-        state.cars.forEach(car => {
-          if (!car || !carProgs.has(car.id)) return;
-          const { idx } = carProgs.get(car.id);
-
-          let st = lapStatsMap.get(car.id);
-          if (!st) {
-            st = { completedCount: 0, prevIdx: idx, passedHalf: false, lapTime: 0, invalid: false, times: [] };
-            lapStatsMap.set(car.id, st);
-          }
-
-          st.lapTime += dt;
-          if (car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) st.invalid = true;
-          if (idx > n * 0.40 && idx < n * 0.65) st.passedHalf = true;
-
-          if (st.passedHalf && st.prevIdx > n * 0.80 && idx < n * 0.15) {
-            st.completedCount += 1;
-            // 1周目(completedCount === 1)は停止発進で遅いため評価から完全除外！2周目以降のみ記録
-            if (st.completedCount >= 2 && !st.invalid && st.lapTime > 2.5 && st.lapTime < 120) {
-              st.times.push(st.lapTime);
-              if (st.times.length > 5) st.times.shift();
-            }
-            st.lapTime = 0;
-            st.passedHalf = false;
-            st.invalid = false;
-          }
-          st.prevIdx = idx;
-
-          // バトル継続時間の計測（車間48px以内で進行方向が同じ接近戦が1.2秒以上続いているか）
-          let isBattlingNow = false;
-          for (let j = 0; j < state.cars.length; j++) {
-            const other = state.cars[j];
-            if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
-            const dist = Math.hypot(other.x - car.x, other.y - car.y);
-            if (dist <= 48) {
-              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
-              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
-              if (angDiff <= 0.65) {
-                isBattlingNow = true;
-                break;
-              }
-            }
-          }
-
-          const prevBt = safeNum(battleTimerMap.get(car.id), 0);
-          battleTimerMap.set(car.id, isBattlingNow ? Math.min(5.0, prevBt + dt) : Math.max(0, prevBt - dt * 2.0));
-        });
-
-        // 【ケースA】すでに注目カメラ発動中の場合：そのラップが完了するまで維持し、完了時にクールダウン開始
-        if (activeLockedId !== null) {
-          const pInfo = carProgs.get(activeLockedId);
-          const curFloor = pInfo ? Math.floor(Math.max(0, pInfo.prog)) : activeLockedLapFloor;
-
-          if (curFloor === activeLockedLapFloor) {
-            // まだ同じラップの途中：v15.16の判定を完全に上書きして維持
-            hp.targetCarId = activeLockedId;
-            requestAnimationFrame(stepStrictHotCamController);
-            return;
-          } else {
-            // 注目ラップが完了した → 注目解除し、次の3ラップ間はクールダウンに設定
-            activeLockedId = null;
-            activeLockedLapFloor = -1;
-            cooldownUntilLeaderLap = currentLeaderLapFloor + COOLDOWN_LAPS;
-            hp.targetCarId = null;
-            hp.gainSec = 0;
-            hp.gainPct = 0;
-            requestAnimationFrame(stepStrictHotCamController);
-            return;
-          }
-        }
-
-        // 【ケースB】未発動時：v15.16が勝手に出そうとした甘い判定を常に一旦クリアしてから厳格判定
-        hp.targetCarId = null;
-
-        // クールダウン期間中（前回の注目終了から3ラップ未満）は絶対に発動しない
-        if (currentLeaderLapFloor < cooldownUntilLeaderLap) {
-          requestAnimationFrame(stepStrictHotCamController);
-          return;
-        }
-
-        // 全車の中から「条件①：過去5ラップのタイム急上昇」AND「条件②：連続1.2秒以上のバトル発生」を両方満たす1台を探索
-        let chosenCar = null;
-        let chosenMetrics = null;
-        let topScore = 0;
-
-        state.cars.forEach(car => {
-          if (!car) return;
-          const surge = getPaceSurgeCandidateScore(car);
-          if (!surge) return;
-
-          const battleDuration = safeNum(battleTimerMap.get(car.id), 0);
-          if (battleDuration >= 1.2) {
-            const totalScore = surge.score + battleDuration * 2.0;
-            if (totalScore > topScore) {
-              topScore = totalScore;
-              chosenCar = car;
-              chosenMetrics = surge;
-            }
-          }
-        });
-
-        if (chosenCar && chosenMetrics) {
-          const pInfo = carProgs.get(chosenCar.id);
-          activeLockedId = chosenCar.id;
-          activeLockedLapFloor = pInfo ? Math.floor(Math.max(0, pInfo.prog)) : 0;
-
-          hp.targetCarId = chosenCar.id;
-          hp.gainSec = chosenMetrics.gainSec;
-          hp.gainPct = chosenMetrics.gainPct;
-          hp.dismissedForId = null;
-          hp.triggerStamp = performance.now();
-        }
-
-        requestAnimationFrame(stepStrictHotCamController);
-      }
-
-      requestAnimationFrame(stepStrictHotCamController);
-    })();
-    // =========================================================================
-    // 【注目フラッグ厳選化（タイム急上昇 ＋ バトル発生の複合条件 ＆ 3ラップ間隔）v15.21】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【注目マーカー刷新：クロスチェッカーフラッグ・エンブレム（#3）パッチ（v15.22）】
     // =========================================================================
@@ -19064,120 +18325,7 @@
     // =========================================================================
     // 【注目マーカー刷新：クロスチェッカーフラッグ・エンブレム（#3）パッチ（v15.22）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）早期消滅防止：丸々1周分＋最低8秒間ホールドパッチ（v15.23）】
-    // =========================================================================
-    (function enforceFullLapAndMinHoldHotCamV1523() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.23';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      const MIN_HOLD_SECONDS = 8.0; // 最低表示保証時間（8秒）
-      const MIN_HOLD_LAPS = 1.0;    // 発動地点から丸々1周分（+1.0周）
-
-      let holdCarId = null;
-      let holdStartProg = 0;
-      let holdStartTime = 0;
-      let holdMetrics = { gainSec: 0, gainPct: 0, stamp: 0 };
-
-      // リセット時はホールド状態もクリア
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          holdCarId = null;
-          holdStartProg = 0;
-          holdStartTime = 0;
-          _origReset.apply(this, arguments);
-        };
-      }
-
-      // 2. 対象マシンの連続進行度（周回数 + コース進行率）を取得
-      function getCarTotalProgress(car, n) {
-        if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || n < 12) return 0;
-        const info = getNearestTrackInfo(car.x, car.y);
-        const idx = ((Math.round(info.index) % n) + n) % n;
-        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
-        return (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
-          ? car.totalProgress
-          : lap + (idx / n);
-      }
-
-      // 3. 毎フレーム監視：一度出現したら「丸々1周分 かつ 最低8秒間」は絶対に消させない
-      function stepHotCamHoldGuardian() {
-        const hp = state ? state.hotPaceState : null;
-        const s = state ? state.trackSamples : null;
-        const n = s ? s.length : 0;
-
-        if (!hp || state.mode !== 'sim' || n < 12 || !Array.isArray(state.cars)) {
-          requestAnimationFrame(stepHotCamHoldGuardian);
-          return;
-        }
-
-        const now = performance.now();
-
-        // 手動で「×」ボタンが押された場合は即座にホールド解除
-        if (holdCarId !== null && hp.dismissedForId === holdCarId) {
-          holdCarId = null;
-          requestAnimationFrame(stepHotCamHoldGuardian);
-          return;
-        }
-
-        // 新たに注目マシンが選ばれた瞬間にホールド開始（発動地点の進行度と時刻を記録）
-        if (holdCarId === null && hp.targetCarId !== null && hp.dismissedForId !== hp.targetCarId) {
-          const targetCar = state.cars.find(c => c && c.id === hp.targetCarId);
-          if (targetCar) {
-            holdCarId = targetCar.id;
-            holdStartProg = getCarTotalProgress(targetCar, n);
-            holdStartTime = now;
-            holdMetrics = {
-              gainSec: safeNum(hp.gainSec, 0),
-              gainPct: safeNum(hp.gainPct, 0),
-              stamp: hp.triggerStamp || now
-            };
-          }
-        }
-
-        // ホールド中の維持・終了判定
-        if (holdCarId !== null) {
-          const targetCar = state.cars.find(c => c && c.id === holdCarId);
-          if (!targetCar) {
-            holdCarId = null;
-          } else {
-            const curProg = getCarTotalProgress(targetCar, n);
-            const elapsedLaps = Math.max(0, curProg - holdStartProg);
-            const elapsedSec = (now - holdStartTime) / 1000;
-
-            // 「発動地点から丸々1周（1.0周）走り切る」かつ「最低8秒経過する」までは強制維持！
-            if (elapsedLaps < MIN_HOLD_LAPS || elapsedSec < MIN_HOLD_SECONDS) {
-              // v15.16 や v15.21 が途中で null に消していても即座に復元ロック
-              hp.targetCarId = holdCarId;
-              hp.gainSec = holdMetrics.gainSec;
-              hp.gainPct = holdMetrics.gainPct;
-              hp.triggerStamp = holdMetrics.stamp;
-            } else {
-              // 1周以上＋8秒以上しっかり追跡し終えたらホールド解除（1.5秒スリット収納へバトンタッチ）
-              holdCarId = null;
-              hp.targetCarId = null;
-              hp.gainSec = 0;
-              hp.gainPct = 0;
-            }
-          }
-        }
-
-        requestAnimationFrame(stepHotCamHoldGuardian);
-      }
-
-      requestAnimationFrame(stepHotCamHoldGuardian);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）早期消滅防止：丸々1周分＋最低8秒間ホールドパッチ（v15.23）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【スターティンググリッド前後間隔3倍拡大パッチ（v15.24）】
     // =========================================================================
@@ -19267,318 +18415,7 @@
     // =========================================================================
     // 【スターティンググリッド前後間隔3倍拡大パッチ（v15.24）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）再々出現バグ完全防止・絶対クールダウンパッチ（v15.25）】
-    // =========================================================================
-    (function enforceStrictHotCamCooldownV1525() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.25';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      const COOLDOWN_MIN_SEC = 25.0; // 一度閉じたあと最低25秒間は絶対に出さない
-      const COOLDOWN_MIN_LAPS = 4;   // かつトップ車両が4周進むまでは絶対に出さない
-
-      let blockUntilTime = 0;
-      let blockUntilLeaderLap = 0;
-      let prevHotId = null;
-
-      // リセット時はクールダウンを初期化
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          blockUntilTime = 0;
-          blockUntilLeaderLap = 0;
-          prevHotId = null;
-          _origReset.apply(this, arguments);
-        };
-      }
-
-      // トップ車両の現在の完了周回数を取得
-      function getLeaderCompletedLaps(n) {
-        if (!Array.isArray(state.cars) || n < 12) return 0;
-        let maxProg = 0;
-        for (let i = 0; i < state.cars.length; i++) {
-          const c = state.cars[i];
-          if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) continue;
-          const lap = safeNum(c.raceCompletedLaps, safeNum(c.lap, 0));
-          const prog = (typeof c.totalProgress === 'number' && Number.isFinite(c.totalProgress))
-            ? c.totalProgress
-            : lap + (getNearestTrackInfo(c.x, c.y).index / n);
-          if (prog > maxProg) maxProg = prog;
-        }
-        return Math.floor(Math.max(0, maxProg));
-      }
-
-      // 2. 毎フレーム最優先監視：閉じた直後からクールダウン完了まで過去の全パッチの書き込みを遮断
-      function stepAbsoluteCooldownLock() {
-        const hp = state ? state.hotPaceState : null;
-        const s = state ? state.trackSamples : null;
-        const n = s ? s.length : 0;
-
-        if (hp && state.mode === 'sim' && n >= 12) {
-          const now = performance.now();
-          const curLeaderLap = getLeaderCompletedLaps(n);
-          const curId = hp.targetCarId;
-
-          // 手動「×」で閉じられた場合も即座にクールダウンを発動
-          if (curId !== null && hp.dismissedForId === curId) {
-            hp.targetCarId = null;
-            hp.gainSec = 0;
-            hp.gainPct = 0;
-            blockUntilTime = now + COOLDOWN_MIN_SEC * 1000;
-            blockUntilLeaderLap = curLeaderLap + COOLDOWN_MIN_LAPS;
-            prevHotId = null;
-            requestAnimationFrame(stepAbsoluteCooldownLock);
-            return;
-          }
-
-          // 表示中だったカメラが閉じた（curId が null になった）瞬間を検知してクールダウン開始
-          if (prevHotId !== null && curId === null) {
-            blockUntilTime = now + COOLDOWN_MIN_SEC * 1000;
-            blockUntilLeaderLap = curLeaderLap + COOLDOWN_MIN_LAPS;
-          }
-
-          // クールダウン期間中は、v15.16 や v15.21 が勝手に再セットしても強制的に null へ戻して完全ブロック
-          if (now < blockUntilTime || curLeaderLap < blockUntilLeaderLap) {
-            if (hp.targetCarId !== null) {
-              hp.targetCarId = null;
-              hp.gainSec = 0;
-              hp.gainPct = 0;
-            }
-            prevHotId = null;
-            requestAnimationFrame(stepAbsoluteCooldownLock);
-            return;
-          }
-
-          prevHotId = hp.targetCarId;
-        }
-
-        requestAnimationFrame(stepAbsoluteCooldownLock);
-      }
-
-      requestAnimationFrame(stepAbsoluteCooldownLock);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）再々出現バグ完全防止・絶対クールダウンパッチ（v15.25）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）同一車両への連続ロック防止パッチ（v15.26）】
-    // =========================================================================
-    (function preventConsecutiveSameCarHotLockV1526() {
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.26';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      let lastLockedCarId = null;
-
-      // リセット時は直前ロック履歴もクリア
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          lastLockedCarId = null;
-          _origReset.apply(this, arguments);
-        };
-      }
-
-      // 2. 毎フレーム監視：前回と同じ車への連続ロックを弾き、他のマシンの見せ場を作る
-      function stepPreventDuplicateHotTarget() {
-        const hp = state ? state.hotPaceState : null;
-        if (hp && state.mode === 'sim' && Array.isArray(state.cars) && state.cars.length >= 2) {
-          const curId = hp.targetCarId;
-
-          if (curId !== null) {
-            // 直前にロックした車と同じIDが再び選ばれた場合は強制キャンセル
-            if (lastLockedCarId !== null && curId === lastLockedCarId) {
-              hp.targetCarId = null;
-              hp.gainSec = 0;
-              hp.gainPct = 0;
-            } else {
-              // 新しい車両としてロック確定したIDを記憶
-              lastLockedCarId = curId;
-            }
-          }
-        }
-
-        requestAnimationFrame(stepPreventDuplicateHotTarget);
-      }
-
-      requestAnimationFrame(stepPreventDuplicateHotTarget);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）同一車両への連続ロック防止パッチ（v15.26）】 ここまで
-    // =========================================================================
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）上下スリット収納アニメーション 100%確実動作パッチ（v15.27）】
-    // =========================================================================
-    (function guaranteeHotCamCloseAnimationV1527() {
-      // 1. ヘッダーのバージョン表記更新
-      const setVer = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.27';
-      };
-      setVer();
-      setTimeout(setVer, 250);
-
-      // 2. display:none に頼らず transform と opacity だけで確実に1.5秒スリット開閉する強制CSS
-      const styleId = 'hot-pip-guaranteed-fold-style-v1527';
-      if (!document.getElementById(styleId)) {
-        const st = document.createElement('style');
-        st.id = styleId;
-        st.textContent = `
-          #hot-pace-pip-window.pip-state-open {
-            display: flex !important;
-            visibility: visible !important;
-            pointer-events: auto !important;
-            transform-origin: center center !important;
-            animation: hotPipFoldOpenV1527 1.50s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
-          }
-          #hot-pace-pip-window.pip-state-closing {
-            display: flex !important;
-            visibility: visible !important;
-            pointer-events: none !important;
-            transform-origin: center center !important;
-            animation: hotPipFoldCloseV1527 1.50s cubic-bezier(0.55, 0, 0.75, 0.4) forwards !important;
-          }
-          #hot-pace-pip-window.pip-state-closed {
-            display: none !important;
-            visibility: hidden !important;
-            pointer-events: none !important;
-          }
-          @keyframes hotPipFoldOpenV1527 {
-            0% {
-              opacity: 0;
-              transform: scaleY(0.015) scaleX(0.95);
-              filter: brightness(2.2);
-              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
-            }
-            20% {
-              opacity: 1;
-              transform: scaleY(0.04) scaleX(1.0);
-              filter: brightness(1.8);
-            }
-            100% {
-              opacity: 1;
-              transform: scaleY(1) scaleX(1);
-              filter: brightness(1);
-            }
-          }
-          @keyframes hotPipFoldCloseV1527 {
-            0% {
-              opacity: 1;
-              transform: scaleY(1) scaleX(1);
-              filter: brightness(1);
-            }
-            75% {
-              opacity: 1;
-              transform: scaleY(0.03) scaleX(1.0);
-              filter: brightness(1.9);
-              box-shadow: 0 0 35px rgba(250, 204, 21, 0.9);
-            }
-            100% {
-              opacity: 0;
-              transform: scaleY(0.005) scaleX(0.92);
-              filter: brightness(2.4);
-            }
-          }
-        `;
-        document.head.appendChild(st);
-      }
-
-      // 3. 状態遷移（closed -> open -> closing -> closed）の一元管理
-      let currentPhase = 'closed'; // 'closed' | 'open' | 'closing'
-      let closeFinishTimer = null;
-      let lastShownStamp = 0;
-      let lastShownCarId = null;
-
-      function setPipPhase(pipWin, phase) {
-        currentPhase = phase;
-        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-open', 'hot-pip-fold-close');
-        pipWin.classList.remove('pip-state-open', 'pip-state-closing', 'pip-state-closed');
-        void pipWin.offsetWidth; // リフロー強制でアニメーションを確実に先頭から再生
-        pipWin.classList.add(`pip-state-${phase}`);
-      }
-
-      function stepGuaranteedPipMotion() {
-        const pipWin = document.getElementById('hot-pace-pip-window');
-        const hp = state ? state.hotPaceState : null;
-
-        if (!pipWin || !hp) {
-          requestAnimationFrame(stepGuaranteedPipMotion);
-          return;
-        }
-
-        // 手動「×」ボタンもこの一元管理の閉じるモーションへ接続
-        const closeBtn = document.getElementById('btn-close-hot-pip');
-        if (closeBtn && closeBtn.dataset.v1527Bound !== 'true') {
-          closeBtn.dataset.v1527Bound = 'true';
-          closeBtn.onclick = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const curId = hp.targetCarId;
-            if (curId !== null) hp.dismissedForId = curId;
-            if (currentPhase === 'open') {
-              setPipPhase(pipWin, 'closing');
-              clearTimeout(closeFinishTimer);
-              closeFinishTimer = setTimeout(() => {
-                setPipPhase(pipWin, 'closed');
-                lastShownCarId = null;
-              }, 1480);
-            }
-          };
-        }
-
-        const activeId = (state.mode === 'sim') ? hp.targetCarId : null;
-        const shouldOpen = (activeId !== null && hp.dismissedForId !== activeId);
-
-        if (shouldOpen) {
-          if (currentPhase !== 'open' || activeId !== lastShownCarId || hp.triggerStamp !== lastShownStamp) {
-            clearTimeout(closeFinishTimer);
-            lastShownCarId = activeId;
-            lastShownStamp = hp.triggerStamp;
-            setPipPhase(pipWin, 'open');
-
-            const scanContainer = document.getElementById('hot-pip-scan-fx');
-            if (scanContainer) {
-              scanContainer.innerHTML = `
-                <div class="hot-pip-scanline"></div>
-                <div class="hot-pip-giant-lockon-wrap">
-                  <div class="hot-pip-giant-lockon-text">LOCK ON</div>
-                </div>
-              `;
-            }
-          }
-        } else {
-          // 閉じるときは必ず 1.50秒 の 'closing' 状態を経由してから 'closed' へ移行
-          if (currentPhase === 'open') {
-            setPipPhase(pipWin, 'closing');
-            clearTimeout(closeFinishTimer);
-            closeFinishTimer = setTimeout(() => {
-              setPipPhase(pipWin, 'closed');
-              lastShownCarId = null;
-            }, 1480);
-          } else if (currentPhase === 'closed' && !pipWin.classList.contains('pip-state-closed')) {
-            setPipPhase(pipWin, 'closed');
-          }
-        }
-
-        requestAnimationFrame(stepGuaranteedPipMotion);
-      }
-
-      requestAnimationFrame(stepGuaranteedPipMotion);
-    })();
-    // =========================================================================
-    // 【注目カメラ（HOT CAM）上下スリット収納アニメーション 100%確実動作パッチ（v15.27）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【リロード時の全画面コース位置記憶の保持パッチ（v15.28）】
     // =========================================================================
@@ -19659,6 +18496,501 @@
     })();
     // =========================================================================
     // 【リロード時の全画面コース位置記憶の保持パッチ（v15.28）】 ここまで
+    // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）クリーン統合エンジン（v15.29）】（1/2）
+    // =========================================================================
+    (function initUnifiedHotCamCoreV1529Part1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.29';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 統括ステート（全表示・フラッグ・小窓がこれ1つだけを参照）
+      state.hotPaceState = {
+        targetCarId: null,
+        gainSec: 0,
+        gainPct: 0,
+        dismissedForId: null,
+        triggerStamp: 0
+      };
+
+      const MIN_HOLD_SECONDS = 8.0; // 最低表示秒数
+      const MIN_HOLD_LAPS = 1.0;    // 発動地点から丸々1周分
+      const COOLDOWN_SEC = 25.0;    // 終了後の最低待機秒数
+      const COOLDOWN_LAPS = 4;      // 終了後の最低待機ラップ数
+
+      const lapStatsMap = new Map();
+      const battleTimerMap = new Map();
+
+      let activeId = null;
+      let holdStartProg = 0;
+      let holdStartTime = 0;
+      let holdMetrics = { gainSec: 0, gainPct: 0, stamp: 0 };
+      let lastLockedCarId = null;
+      let cooldownUntilTime = 0;
+      let cooldownUntilLeaderLap = 0;
+
+      function resetAllHotCamData() {
+        lapStatsMap.clear();
+        battleTimerMap.clear();
+        activeId = null;
+        holdStartProg = 0;
+        holdStartTime = 0;
+        lastLockedCarId = null;
+        cooldownUntilTime = 0;
+        cooldownUntilLeaderLap = 0;
+        state.hotPaceState.targetCarId = null;
+        state.hotPaceState.gainSec = 0;
+        state.hotPaceState.gainPct = 0;
+        state.hotPaceState.dismissedForId = null;
+      }
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          resetAllHotCamData();
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      function getCarTotalProg(car, n) {
+        if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || n < 12) return 0;
+        const info = getNearestTrackInfo(car.x, car.y);
+        const idx = ((Math.round(info.index) % n) + n) % n;
+        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+        return (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+          ? car.totalProgress
+          : lap + (idx / n);
+      }
+
+      // タイム急上昇（1周目除外・過去5ラップ評価）の厳格スコア計算
+      function evalSurgeScore(car) {
+        if (!car || car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) return null;
+        const st = lapStatsMap.get(car.id);
+        if (!st || st.times.length < 3) return null;
+
+        const times = st.times;
+        const baseCount = Math.min(2, times.length - 1);
+        let baseSum = 0;
+        for (let i = 0; i < baseCount; i++) baseSum += times[i];
+        const baseAvg = baseSum / baseCount;
+
+        const latestLap = times[times.length - 1];
+        const prevLap = times[times.length - 2];
+        const gainSec = baseAvg - latestLap;
+        const gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
+
+        if ((gainPct >= 3.5 || gainSec >= 0.45) && latestLap <= prevLap * 1.002) {
+          return { gainSec, gainPct, score: gainPct };
+        }
+        return null;
+      }
+
+      // 2. 単一の統合判定・ホールド・クールダウンループ
+      let lastTick = performance.now();
+      function stepUnifiedHotCamCore(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        const hp = state.hotPaceState;
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+
+        if (!state.isRunning || state.mode !== 'sim' || state.countdownActive || n < 12 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepUnifiedHotCamCore);
+          return;
+        }
+
+        // 全車の進行度と周回履歴を更新（1周目は停止発進のため除外）
+        let leaderMaxProg = 0;
+        const progMap = new Map();
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const idx = ((Math.round(info.index) % n) + n) % n;
+          const prog = getCarTotalProg(car, n);
+          progMap.set(car.id, prog);
+          if (prog > leaderMaxProg) leaderMaxProg = prog;
+
+          let st = lapStatsMap.get(car.id);
+          if (!st) {
+            st = { completedCount: 0, prevIdx: idx, passedHalf: false, lapTime: 0, invalid: false, times: [] };
+            lapStatsMap.set(car.id, st);
+          }
+
+          st.lapTime += dt;
+          if (car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0.15) st.invalid = true;
+          if (idx > n * 0.40 && idx < n * 0.65) st.passedHalf = true;
+
+          if (st.passedHalf && st.prevIdx > n * 0.80 && idx < n * 0.15) {
+            st.completedCount += 1;
+            if (st.completedCount >= 2 && !st.invalid && st.lapTime > 2.5 && st.lapTime < 120) {
+              st.times.push(st.lapTime);
+              if (st.times.length > 5) st.times.shift();
+            }
+            st.lapTime = 0;
+            st.passedHalf = false;
+            st.invalid = false;
+          }
+          st.prevIdx = idx;
+
+          // バトル継続時間（車間48px以内で進行方向が同じ接戦）
+          let inBattle = false;
+          for (let j = 0; j < state.cars.length; j++) {
+            const other = state.cars[j];
+            if (!other || other === car || !Number.isFinite(other.x) || !Number.isFinite(other.y)) continue;
+            if (Math.hypot(other.x - car.x, other.y - car.y) <= 48) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff <= 0.65) {
+                inBattle = true;
+                break;
+              }
+            }
+          }
+          const prevBt = safeNum(battleTimerMap.get(car.id), 0);
+          battleTimerMap.set(car.id, inBattle ? Math.min(5.0, prevBt + dt) : Math.max(0, prevBt - dt * 2.0));
+        });
+
+        const curLeaderLap = Math.floor(Math.max(0, leaderMaxProg));
+
+        // 【状態A】現在追跡中のマシンがある場合（丸々1周分 かつ 最低8秒間は絶対に維持）
+        if (activeId !== null) {
+          // 手動で「×」ボタンが押された場合は即座に終了＆クールダウン開始
+          if (hp.dismissedForId === activeId) {
+            activeId = null;
+            hp.targetCarId = null;
+            hp.gainSec = 0;
+            hp.gainPct = 0;
+            cooldownUntilTime = now + COOLDOWN_SEC * 1000;
+            cooldownUntilLeaderLap = curLeaderLap + COOLDOWN_LAPS;
+            requestAnimationFrame(stepUnifiedHotCamCore);
+            return;
+          }
+
+          const targetCar = state.cars.find(c => c && c.id === activeId);
+          if (!targetCar) {
+            activeId = null;
+            hp.targetCarId = null;
+          } else {
+            const curProg = progMap.get(activeId) ?? holdStartProg;
+            const elapsedLaps = Math.max(0, curProg - holdStartProg);
+            const elapsedSec = (now - holdStartTime) / 1000;
+
+            if (elapsedLaps < MIN_HOLD_LAPS || elapsedSec < MIN_HOLD_SECONDS) {
+              // 維持期間中は状態を固定（v15.16側の甘い書き換えを完全に上書き）
+              hp.targetCarId = activeId;
+              hp.gainSec = holdMetrics.gainSec;
+              hp.gainPct = holdMetrics.gainPct;
+              hp.triggerStamp = holdMetrics.stamp;
+              requestAnimationFrame(stepUnifiedHotCamCore);
+              return;
+            } else {
+              // 1周＋8秒完了 → 追跡終了＆25秒・4周クールダウン突入
+              activeId = null;
+              hp.targetCarId = null;
+              hp.gainSec = 0;
+              hp.gainPct = 0;
+              cooldownUntilTime = now + COOLDOWN_SEC * 1000;
+              cooldownUntilLeaderLap = curLeaderLap + COOLDOWN_LAPS;
+              requestAnimationFrame(stepUnifiedHotCamCore);
+              return;
+            }
+          }
+        }
+
+        // 【状態B】未追跡時：v15.16側の勝手なセットを常にクリア
+        hp.targetCarId = null;
+
+        // クールダウン期間中は何もしない
+        if (now < cooldownUntilTime || curLeaderLap < cooldownUntilLeaderLap) {
+          requestAnimationFrame(stepUnifiedHotCamCore);
+          return;
+        }
+
+        // 新規ターゲット選考（タイム急上昇 AND 1.2秒以上バトル AND 前回と違う車両）
+        let bestCar = null;
+        let bestMetrics = null;
+        let topScore = 0;
+
+        state.cars.forEach(car => {
+          if (!car) return;
+          if (state.cars.length >= 2 && lastLockedCarId !== null && car.id === lastLockedCarId) return;
+
+          const surge = evalSurgeScore(car);
+          if (!surge) return;
+
+          const bt = safeNum(battleTimerMap.get(car.id), 0);
+          if (bt >= 1.2) {
+            const score = surge.score + bt * 2.0;
+            if (score > topScore) {
+              topScore = score;
+              bestCar = car;
+              bestMetrics = surge;
+            }
+          }
+        });
+
+        if (bestCar && bestMetrics) {
+          const stamp = performance.now();
+          activeId = bestCar.id;
+          lastLockedCarId = bestCar.id;
+          holdStartProg = progMap.get(bestCar.id) ?? 0;
+          holdStartTime = stamp;
+          holdMetrics = { gainSec: bestMetrics.gainSec, gainPct: bestMetrics.gainPct, stamp };
+
+          hp.targetCarId = activeId;
+          hp.gainSec = bestMetrics.gainSec;
+          hp.gainPct = bestMetrics.gainPct;
+          hp.dismissedForId = null;
+          hp.triggerStamp = stamp;
+        }
+
+        requestAnimationFrame(stepUnifiedHotCamCore);
+      }
+
+      requestAnimationFrame(stepUnifiedHotCamCore);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）クリーン統合エンジン（v15.29）】（2/2）
+    // =========================================================================
+    (function initUnifiedHotCamRendererV1529Part2() {
+      // 1. 1.5秒上下スリット開閉 ＆ 画面幅80%特大 "LOCK ON" 専用CSS
+      const styleId = 'hot-pip-unified-style-v1529';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          #hot-pace-pip-window.ucam-open {
+            display: flex !important;
+            visibility: visible !important;
+            pointer-events: auto !important;
+            transform-origin: center center !important;
+            animation: ucamFoldOpenV1529 1.50s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+          }
+          #hot-pace-pip-window.ucam-closing {
+            display: flex !important;
+            visibility: visible !important;
+            pointer-events: none !important;
+            transform-origin: center center !important;
+            animation: ucamFoldCloseV1529 1.50s cubic-bezier(0.55, 0, 0.75, 0.4) forwards !important;
+          }
+          #hot-pace-pip-window.ucam-closed {
+            display: none !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+          }
+          @keyframes ucamFoldOpenV1529 {
+            0% {
+              opacity: 0;
+              transform: scaleY(0.015) scaleX(0.95);
+              filter: brightness(2.2);
+              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
+            }
+            20% {
+              opacity: 1;
+              transform: scaleY(0.04) scaleX(1.0);
+              filter: brightness(1.8);
+            }
+            100% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+          }
+          @keyframes ucamFoldCloseV1529 {
+            0% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+            75% {
+              opacity: 1;
+              transform: scaleY(0.03) scaleX(1.0);
+              filter: brightness(1.9);
+              box-shadow: 0 0 35px rgba(250, 204, 21, 0.9);
+            }
+            100% {
+              opacity: 0;
+              transform: scaleY(0.005) scaleX(0.92);
+              filter: brightness(2.4);
+            }
+          }
+          @keyframes ucamBigLockOnV1529 {
+            0% { opacity: 0; transform: scale(1.22); }
+            16% { opacity: 1; transform: scale(1.0); }
+            82% { opacity: 1; transform: scale(0.98); }
+            100% { opacity: 0; transform: scale(0.94); }
+          }
+          .ucam-lockon-wrap {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(circle, rgba(2, 6, 23, 0.62) 0%, transparent 82%);
+            pointer-events: none;
+            animation: ucamBigLockOnV1529 2.50s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          }
+          .ucam-lockon-text {
+            width: 84%;
+            text-align: center;
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 900;
+            font-size: clamp(38px, 6.2vw, 88px);
+            line-height: 1.0;
+            letter-spacing: 0.08em;
+            color: #facc15;
+            text-shadow: 0 0 22px rgba(250, 204, 21, 0.95), 0 0 44px rgba(245, 158, 11, 0.75), 0 3px 6px #000;
+            white-space: nowrap;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 2. 状態遷移（closed -> open -> closing -> closed）とライブ映像の統合レンダリング
+      let phase = 'closed';
+      let closeTimer = null;
+      let activeCarIdForDraw = null;
+      let lastStamp = 0;
+      let smoothX = 0;
+      let smoothY = 0;
+
+      function applyPhaseClass(pipWin, nextPhase) {
+        phase = nextPhase;
+        pipWin.classList.remove('hot-pip-reveal', 'ucam-open', 'ucam-closing', 'ucam-closed');
+        void pipWin.offsetWidth;
+        pipWin.classList.add(`ucam-${nextPhase}`);
+      }
+
+      function stepUnifiedPipRenderer() {
+        const pipWin = typeof window.ensureHotPacePipWindow === 'function' ? window.ensureHotPacePipWindow() : null;
+        const hp = state ? state.hotPaceState : null;
+
+        if (!pipWin || !hp) {
+          requestAnimationFrame(stepUnifiedPipRenderer);
+          return;
+        }
+
+        // 手動「×」ボタンのバインド
+        const closeBtn = document.getElementById('btn-close-hot-pip');
+        if (closeBtn && closeBtn.dataset.ucamV1529 !== 'true') {
+          closeBtn.dataset.ucamV1529 = 'true';
+          closeBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (hp.targetCarId !== null) hp.dismissedForId = hp.targetCarId;
+            if (phase === 'open') {
+              applyPhaseClass(pipWin, 'closing');
+              clearTimeout(closeTimer);
+              closeTimer = setTimeout(() => {
+                applyPhaseClass(pipWin, 'closed');
+                activeCarIdForDraw = null;
+              }, 1480);
+            }
+          };
+        }
+
+        const wantedId = (state.mode === 'sim') ? hp.targetCarId : null;
+        const shouldOpen = (wantedId !== null && hp.dismissedForId !== wantedId);
+
+        if (shouldOpen) {
+          if (phase !== 'open' || activeCarIdForDraw !== wantedId || lastStamp !== hp.triggerStamp) {
+            clearTimeout(closeTimer);
+            activeCarIdForDraw = wantedId;
+            lastStamp = hp.triggerStamp;
+
+            const cObj = Array.isArray(state.cars) ? state.cars.find(c => c && c.id === wantedId) : null;
+            if (cObj) {
+              smoothX = cObj.x;
+              smoothY = cObj.y;
+            }
+
+            applyPhaseClass(pipWin, 'open');
+
+            const scanFx = document.getElementById('hot-pip-scan-fx');
+            if (scanFx) {
+              scanFx.innerHTML = `
+                <div class="hot-pip-scanline"></div>
+                <div class="ucam-lockon-wrap">
+                  <div class="ucam-lockon-text">LOCK ON</div>
+                </div>
+              `;
+            }
+
+            const prof = state.driverProfiles && state.driverProfiles[wantedId];
+            const badgeTxt = (prof && prof.badge && prof.badge.trim()) ? prof.badge.trim() : `#${wantedId}`;
+            const dispTxt = (prof && prof.display && prof.display.trim()) ? prof.display.trim() : '';
+            const lblEl = document.getElementById('hot-pip-car-label');
+            const gainEl = document.getElementById('hot-pip-gain-label');
+            if (lblEl) lblEl.textContent = `${badgeTxt} ${dispTxt}`.trim();
+            if (gainEl) gainEl.textContent = `(-${hp.gainSec.toFixed(2)}s / +${hp.gainPct.toFixed(1)}%)`;
+          }
+        } else {
+          if (phase === 'open') {
+            applyPhaseClass(pipWin, 'closing');
+            clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => {
+              applyPhaseClass(pipWin, 'closed');
+              activeCarIdForDraw = null;
+            }, 1480);
+          } else if (phase === 'closed' && !pipWin.classList.contains('ucam-closed')) {
+            applyPhaseClass(pipWin, 'closed');
+          }
+        }
+
+        // 開いている間＋閉じている1.5秒間の両方で、中のライブ映像を途切れず描画継続！
+        if ((phase === 'open' || phase === 'closing') && activeCarIdForDraw !== null && Array.isArray(state.cars)) {
+          const targetCar = state.cars.find(c => c && c.id === activeCarIdForDraw);
+          const pipCanvas = document.getElementById('hot-pip-canvas');
+          const pipCtx = pipCanvas ? pipCanvas.getContext('2d') : null;
+
+          if (targetCar && pipCanvas && pipCtx && canvas && Number.isFinite(targetCar.x) && Number.isFinite(targetCar.y)) {
+            const bodyRect = pipCanvas.parentElement.getBoundingClientRect();
+            const bw = Math.max(100, Math.round(bodyRect.width));
+            const bh = Math.max(80, Math.round(bodyRect.height));
+            if (pipCanvas.width !== bw || pipCanvas.height !== bh) {
+              pipCanvas.width = bw;
+              pipCanvas.height = bh;
+            }
+
+            smoothX += (targetCar.x - smoothX) * 0.22;
+            smoothY += (targetCar.y - smoothY) * 0.22;
+
+            const dpr = canvas.width / Math.max(1, canvasW || canvas.clientWidth || 800);
+            const zoomLevel = 2.15;
+            const srcW = (bw / zoomLevel) * dpr;
+            const srcH = (bh / zoomLevel) * dpr;
+
+            const tf = ctx.getTransform();
+            const screenX = (tf.a * smoothX + tf.e);
+            const screenY = (tf.d * smoothY + tf.f);
+
+            let sx = screenX - srcW * 0.5;
+            let sy = screenY - srcH * 0.5;
+            sx = Math.max(0, Math.min(Math.max(0, canvas.width - srcW), sx));
+            sy = Math.max(0, Math.min(Math.max(0, canvas.height - srcH), sy));
+
+            pipCtx.fillStyle = '#070a12';
+            pipCtx.fillRect(0, 0, bw, bh);
+            pipCtx.drawImage(canvas, sx, sy, srcW, srcH, 0, 0, bw, bh);
+          }
+        }
+
+        requestAnimationFrame(stepUnifiedPipRenderer);
+      }
+
+      requestAnimationFrame(stepUnifiedPipRenderer);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）クリーン統合エンジン（v15.29）】 ここまで
     // =========================================================================
 
   </script>
