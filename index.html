@@ -17403,6 +17403,125 @@
     // =========================================================================
     // 【上部ボタンバーのつまみ太型化 ＆ 左右端ホバー自動スライドパッチ（v15.13 完成版）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【全体の見直し ステップ①：処理拮抗の解消（ハイパワー車伸び復活・並走レーン一本化）v15.14】
+    // =========================================================================
+    (function initResolveSystemConflictsV1514() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.14';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. 本体 RCCar.prototype.update をラップ：
+      //    ① 他車ランダム性能・性格スキル・立ち上がりボーナスを含めた「真の物理最高速」を算出して v15.02 の過剰ロックを解除
+      //    ② v14.99 と v15.00 で二重化していた並走・追い越しレーン指定を1本に統一
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          // レーン指定の統一（追い越しロック中ならロック座標を最優先し、並走迷いをゼロ化）
+          if (this._lockedPassId !== undefined && this._lockedPassId !== null && Number.isFinite(this._lockedPassLat)) {
+            this._hasMasterLane = true;
+            this._masterLaneLat = this._lockedPassLat;
+          }
+
+          const res = _prevUpdate.apply(this, arguments);
+
+          if (state && state.isRunning && state.mode === 'sim' && !state.countdownActive) {
+            const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+            const isMain = (this.id === 1 || this.isMain === true);
+            const spdMult = isMain ? 1.0 : safeNum(this.randomSpecMult && this.randomSpecMult.maxSpeed, 1.0);
+            const skillBonus = 1.0 + safeNum(this.aiOffset && this.aiOffset.speed, 0);
+
+            // スランプ（集中度70%未満）時は最高速ペナルティをストレートでも維持させる
+            const focus = safeNum(this.driverFocus, 70);
+            const slumpPenalty = focus < 70 ? (1.0 - 0.07 * Math.min(1.0, (70 - focus) / 40)) : 1.0;
+
+            // アウト側立ち上がりやハイパワー車の伸びを妨げない「正規の物理上限速度」を再定義
+            const trueSpecCeiling = maxSpd * spdMult * Math.max(0.85, skillBonus) * slumpPenalty * 1.035;
+            const curPhys = Math.hypot(safeNum(this.vx, 0), safeNum(this.vy, 0)) || safeNum(this.speed, 0);
+
+            // v15.02 の基準値(_naturalPhysicsSpeed)が個体スペック上限より低く抑えられていたら引き上げる
+            if (!this.isBrakingNow && !this.isOffTrack) {
+              this._naturalPhysicsSpeed = Math.max(safeNum(this._naturalPhysicsSpeed, 0), Math.min(trueSpecCeiling, curPhys));
+            }
+          }
+
+          return res;
+        };
+      }
+
+      // 3. ストレート全開パッチとの拮抗解消（スランプ中・独走ハンデ中は無理な全開上書きを抑制）
+      let lastTick = performance.now();
+      const _prevRestore = ctx.restore.bind(ctx);
+      let isResolvingBalance = false;
+
+      ctx.restore = function() {
+        _prevRestore();
+        if (isResolvingBalance || !state || !state.isRunning || state.mode !== 'sim' || state.countdownActive) return;
+        if (!Array.isArray(state.cars) || state.cars.length === 0) return;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        if (dt < 0.008) return;
+        lastTick = now;
+
+        isResolvingBalance = true;
+
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec?.accel, 300));
+
+        state.cars.forEach(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+          if (car.isBrakingNow || car.isOffTrack || safeNum(car.crashNoControlTimer, 0) > 0) return;
+
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const focus = safeNum(car.driverFocus, 70);
+
+          // スランプ中（70%未満）の車はストレートでもペース抑制を優先
+          if (focus < 70) {
+            const slumpDepth = Math.min(1.0, (70 - focus) / 40);
+            const slumpCap = maxSpd * spdMult * (1.0 - 0.07 * slumpDepth);
+            const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+            if (curSpd > slumpCap && curSpd > 1) {
+              const nextSpd = Math.max(slumpCap, curSpd - (maxSpd * 0.12) * dt);
+              const sc = nextSpd / curSpd;
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = nextSpd;
+            }
+            return;
+          }
+
+          // 100%超のハイパワー車がストレートで本来の最高速まで気持ちよく伸びるよう補助
+          if (spdMult > 1.02 && safeNum(car.throttle, 0) > 0.6) {
+            const boostRatio = car.slipstreamActive ? (Math.max(0, safeNum(state.slipBoostPct, 8)) / 100) : 0;
+            const comebackRatio = safeNum(car.comebackBoostTimer, 0) > 0 ? (Math.max(0, safeNum(state.comebackBoostPct, 15)) / 100) * 1.35 : 0;
+            const trueTop = maxSpd * spdMult * (1.0 + boostRatio + comebackRatio);
+            const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+
+            if (curSpd > 60 && curSpd < trueTop) {
+              const nextSpd = Math.min(trueTop, curSpd + baseAccel * (spdMult - 1.0) * accMult * 0.65 * dt);
+              const sc = nextSpd / curSpd;
+              if (Number.isFinite(car.vx)) car.vx *= sc;
+              if (Number.isFinite(car.vy)) car.vy *= sc;
+              car.speed = nextSpd;
+            }
+          }
+        });
+
+        isResolvingBalance = false;
+      };
+    })();
+    // =========================================================================
+    // 【全体の見直し ステップ①：処理拮抗の解消（ハイパワー車伸び復活・並走レーン一本化）v15.14】 ここまで
+    // =========================================================================
 
   </script>
 </body>
