@@ -16552,6 +16552,168 @@
     // =========================================================================
     // 【統合バトルAI ＆ 重複ループ停止 ＆ カウントダウン復活（v14.96）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【スリップ範囲・気流線・減速ポイント 確実表示＆追従カメラ対応パッチ（v14.97）】
+    // =========================================================================
+    (function initReliableVisualOverlaysV1497() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const ONE_CAR_LEN = 24;
+
+      // 1. ヘッダーのバージョン表記を v14.97 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = 'v14.97';
+      }
+
+      const ZONE_COLORS = {
+        1: '#10b981', // 緑: 全開
+        2: '#06b6d4', // 水色: 高速
+        3: '#f59e0b', // 橙: 中速
+        4: '#f43f5e'  // 赤: 減速
+      };
+
+      // 2. 減速ポイント・スリップ範囲・スリップ気流線を描画する統合関数
+      function drawUnifiedVisualLayers(ctx) {
+        const s = state.trackSamples;
+        const n = Array.isArray(s) ? s.length : 0;
+
+        ctx.save();
+
+        // 【レイヤー1】手動で塗った「減速ポイント（速度ゾーン）」の描画
+        // （理想ラインのON/OFFに関わらず、塗ったポイントがあれば確実に表示）
+        if (n >= 3 && Array.isArray(state.customLineZones) && state.customLineZones.length > 0) {
+          const agg = safeNum(state.ai?.racingLineAgg, 1.0);
+          ctx.lineWidth = 4.4;
+          ctx.lineCap = 'round';
+          ctx.setLineDash([]);
+
+          for (let i = 0; i < n; i++) {
+            const p1 = s[i];
+            if (!p1 || !p1.manualZone || !ZONE_COLORS[p1.manualZone]) continue;
+            const p2 = s[(i + 1) % n];
+            const x1 = p1.x + p1.nx * (safeNum(p1.raceOffset, 0) * agg);
+            const y1 = p1.y + p1.ny * (safeNum(p1.raceOffset, 0) * agg);
+            const x2 = p2.x + p2.nx * (safeNum(p2.raceOffset, 0) * agg);
+            const y2 = p2.y + p2.ny * (safeNum(p2.raceOffset, 0) * agg);
+
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.strokeStyle = ZONE_COLORS[p1.manualZone];
+            ctx.stroke();
+          }
+        }
+
+        // 以下は走行シミュ(sim)中のスリップ関連レイヤー
+        if (state.mode === 'sim' && Array.isArray(state.cars) && state.cars.length > 0) {
+          const zLen = ONE_CAR_LEN * Math.max(1.0, safeNum(state.slipDistCars, 3.5));
+          const zHalfW = Math.max(10, safeNum(state.slipHalfWidth, 38));
+          const rectW = Math.max(8, zLen - 10);
+          const rectH = zHalfW * 2;
+
+          // 【レイヤー2】スリップストリーム効果範囲（長方形ゾーン）
+          if (state.showSlipZone) {
+            state.cars.forEach(car => {
+              if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return;
+              ctx.save();
+              ctx.translate(car.x, car.y);
+              ctx.rotate(car.angle);
+
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+              ctx.fillRect(-zLen, -zHalfW, rectW, rectH);
+
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+              ctx.lineWidth = 1.2;
+              ctx.setLineDash([5, 4]);
+              ctx.strokeRect(-zLen, -zHalfW, rectW, rectH);
+              ctx.restore();
+            });
+          }
+
+          // 【レイヤー3】スリップストリーム気流線（青い破線アニメーション）
+          if (state.showSlipLines !== false) {
+            const phase = (performance.now() * 0.08) % 16;
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([8, 8]);
+            ctx.lineDashOffset = -phase;
+
+            for (let i = 0; i < state.cars.length; i++) {
+              const lead = state.cars[i];
+              if (!lead || !Number.isFinite(lead.x) || !Number.isFinite(lead.y) || !Number.isFinite(lead.angle)) continue;
+              const fx = Math.cos(lead.angle), fy = Math.sin(lead.angle);
+              const rx = -fy, ry = fx;
+
+              for (let j = 0; j < state.cars.length; j++) {
+                if (i === j) continue;
+                const chaser = state.cars[j];
+                if (!chaser || !Number.isFinite(chaser.x) || !Number.isFinite(chaser.y)) continue;
+
+                // 進行方向が同じかチェック
+                let angDiff = Math.abs(lead.angle - chaser.angle) % (Math.PI * 2);
+                if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+                if (angDiff > 0.78) continue;
+
+                const dx = chaser.x - lead.x, dy = chaser.y - lead.y;
+                const fwd = dx * fx + dy * fy;
+                const lat = dx * rx + dy * ry;
+
+                // 後方有効距離・横幅内にいる場合は気流線を確実に描画
+                if (fwd < -12 && fwd >= -zLen && Math.abs(lat) <= zHalfW) {
+                  const strength = Math.max(0.45, 1.0 - (Math.abs(fwd) / zLen) * 0.5);
+                  const lineLen = Math.hypot(dx, dy) || 1;
+                  const nx = -dy / lineLen, ny = dx / lineLen;
+
+                  [-5.5, 5.5].forEach(offset => {
+                    ctx.beginPath();
+                    ctx.moveTo(lead.x + nx * offset, lead.y + ny * offset);
+                    ctx.lineTo(chaser.x + nx * offset, chaser.y + ny * offset);
+                    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.55 * strength).toFixed(2)})`;
+                    ctx.stroke();
+                  });
+                }
+              }
+            }
+            ctx.setLineDash([]);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // 3. 1フレームの開始（ctx.clearRect）を検知し、最初の車両が描かれる直前（カメラ変換済み状態）に1回だけ描画
+      let layersDrawnThisFrame = false;
+      const _prevClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        layersDrawnThisFrame = false;
+        return _prevClearRect.apply(this, arguments);
+      };
+
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.draw === 'function') {
+        const _prevDraw = RCCar.prototype.draw;
+        RCCar.prototype.draw = function(ctx) {
+          if (!layersDrawnThisFrame) {
+            layersDrawnThisFrame = true;
+            drawUnifiedVisualLayers(ctx);
+          }
+          return _prevDraw.apply(this, arguments);
+        };
+      }
+
+      // 4. デザインモード時（車両が描かれない時）でも減速ポイントが表示されるよう、drawWaypoints の直前でも描画
+      if (typeof drawWaypoints === 'function') {
+        const _prevDrawWaypoints = drawWaypoints;
+        drawWaypoints = function() {
+          if (!layersDrawnThisFrame && state.mode === 'design') {
+            layersDrawnThisFrame = true;
+            drawUnifiedVisualLayers(ctx);
+          }
+          return _prevDrawWaypoints.apply(this, arguments);
+        };
+      }
+    })();
+    // =========================================================================
+    // 【スリップ範囲・気流線・減速ポイント 確実表示＆追従カメラ対応パッチ（v14.97）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
