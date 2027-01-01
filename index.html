@@ -19417,6 +19417,168 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）同一車両への連続ロック防止パッチ（v15.26）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）上下スリット収納アニメーション 100%確実動作パッチ（v15.27）】
+    // =========================================================================
+    (function guaranteeHotCamCloseAnimationV1527() {
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.27';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. display:none に頼らず transform と opacity だけで確実に1.5秒スリット開閉する強制CSS
+      const styleId = 'hot-pip-guaranteed-fold-style-v1527';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          #hot-pace-pip-window.pip-state-open {
+            display: flex !important;
+            visibility: visible !important;
+            pointer-events: auto !important;
+            transform-origin: center center !important;
+            animation: hotPipFoldOpenV1527 1.50s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+          }
+          #hot-pace-pip-window.pip-state-closing {
+            display: flex !important;
+            visibility: visible !important;
+            pointer-events: none !important;
+            transform-origin: center center !important;
+            animation: hotPipFoldCloseV1527 1.50s cubic-bezier(0.55, 0, 0.75, 0.4) forwards !important;
+          }
+          #hot-pace-pip-window.pip-state-closed {
+            display: none !important;
+            visibility: hidden !important;
+            pointer-events: none !important;
+          }
+          @keyframes hotPipFoldOpenV1527 {
+            0% {
+              opacity: 0;
+              transform: scaleY(0.015) scaleX(0.95);
+              filter: brightness(2.2);
+              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
+            }
+            20% {
+              opacity: 1;
+              transform: scaleY(0.04) scaleX(1.0);
+              filter: brightness(1.8);
+            }
+            100% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+          }
+          @keyframes hotPipFoldCloseV1527 {
+            0% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+            75% {
+              opacity: 1;
+              transform: scaleY(0.03) scaleX(1.0);
+              filter: brightness(1.9);
+              box-shadow: 0 0 35px rgba(250, 204, 21, 0.9);
+            }
+            100% {
+              opacity: 0;
+              transform: scaleY(0.005) scaleX(0.92);
+              filter: brightness(2.4);
+            }
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 3. 状態遷移（closed -> open -> closing -> closed）の一元管理
+      let currentPhase = 'closed'; // 'closed' | 'open' | 'closing'
+      let closeFinishTimer = null;
+      let lastShownStamp = 0;
+      let lastShownCarId = null;
+
+      function setPipPhase(pipWin, phase) {
+        currentPhase = phase;
+        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-open', 'hot-pip-fold-close');
+        pipWin.classList.remove('pip-state-open', 'pip-state-closing', 'pip-state-closed');
+        void pipWin.offsetWidth; // リフロー強制でアニメーションを確実に先頭から再生
+        pipWin.classList.add(`pip-state-${phase}`);
+      }
+
+      function stepGuaranteedPipMotion() {
+        const pipWin = document.getElementById('hot-pace-pip-window');
+        const hp = state ? state.hotPaceState : null;
+
+        if (!pipWin || !hp) {
+          requestAnimationFrame(stepGuaranteedPipMotion);
+          return;
+        }
+
+        // 手動「×」ボタンもこの一元管理の閉じるモーションへ接続
+        const closeBtn = document.getElementById('btn-close-hot-pip');
+        if (closeBtn && closeBtn.dataset.v1527Bound !== 'true') {
+          closeBtn.dataset.v1527Bound = 'true';
+          closeBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curId = hp.targetCarId;
+            if (curId !== null) hp.dismissedForId = curId;
+            if (currentPhase === 'open') {
+              setPipPhase(pipWin, 'closing');
+              clearTimeout(closeFinishTimer);
+              closeFinishTimer = setTimeout(() => {
+                setPipPhase(pipWin, 'closed');
+                lastShownCarId = null;
+              }, 1480);
+            }
+          };
+        }
+
+        const activeId = (state.mode === 'sim') ? hp.targetCarId : null;
+        const shouldOpen = (activeId !== null && hp.dismissedForId !== activeId);
+
+        if (shouldOpen) {
+          if (currentPhase !== 'open' || activeId !== lastShownCarId || hp.triggerStamp !== lastShownStamp) {
+            clearTimeout(closeFinishTimer);
+            lastShownCarId = activeId;
+            lastShownStamp = hp.triggerStamp;
+            setPipPhase(pipWin, 'open');
+
+            const scanContainer = document.getElementById('hot-pip-scan-fx');
+            if (scanContainer) {
+              scanContainer.innerHTML = `
+                <div class="hot-pip-scanline"></div>
+                <div class="hot-pip-giant-lockon-wrap">
+                  <div class="hot-pip-giant-lockon-text">LOCK ON</div>
+                </div>
+              `;
+            }
+          }
+        } else {
+          // 閉じるときは必ず 1.50秒 の 'closing' 状態を経由してから 'closed' へ移行
+          if (currentPhase === 'open') {
+            setPipPhase(pipWin, 'closing');
+            clearTimeout(closeFinishTimer);
+            closeFinishTimer = setTimeout(() => {
+              setPipPhase(pipWin, 'closed');
+              lastShownCarId = null;
+            }, 1480);
+          } else if (currentPhase === 'closed' && !pipWin.classList.contains('pip-state-closed')) {
+            setPipPhase(pipWin, 'closed');
+          }
+        }
+
+        requestAnimationFrame(stepGuaranteedPipMotion);
+      }
+
+      requestAnimationFrame(stepGuaranteedPipMotion);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）上下スリット収納アニメーション 100%確実動作パッチ（v15.27）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
