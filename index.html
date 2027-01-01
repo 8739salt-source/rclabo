@@ -19064,6 +19064,120 @@
     // =========================================================================
     // 【注目マーカー刷新：クロスチェッカーフラッグ・エンブレム（#3）パッチ（v15.22）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）早期消滅防止：丸々1周分＋最低8秒間ホールドパッチ（v15.23）】
+    // =========================================================================
+    (function enforceFullLapAndMinHoldHotCamV1523() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.23';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const MIN_HOLD_SECONDS = 8.0; // 最低表示保証時間（8秒）
+      const MIN_HOLD_LAPS = 1.0;    // 発動地点から丸々1周分（+1.0周）
+
+      let holdCarId = null;
+      let holdStartProg = 0;
+      let holdStartTime = 0;
+      let holdMetrics = { gainSec: 0, gainPct: 0, stamp: 0 };
+
+      // リセット時はホールド状態もクリア
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          holdCarId = null;
+          holdStartProg = 0;
+          holdStartTime = 0;
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      // 2. 対象マシンの連続進行度（周回数 + コース進行率）を取得
+      function getCarTotalProgress(car, n) {
+        if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || n < 12) return 0;
+        const info = getNearestTrackInfo(car.x, car.y);
+        const idx = ((Math.round(info.index) % n) + n) % n;
+        const lap = safeNum(car.raceCompletedLaps, safeNum(car.lap, 0));
+        return (typeof car.totalProgress === 'number' && Number.isFinite(car.totalProgress))
+          ? car.totalProgress
+          : lap + (idx / n);
+      }
+
+      // 3. 毎フレーム監視：一度出現したら「丸々1周分 かつ 最低8秒間」は絶対に消させない
+      function stepHotCamHoldGuardian() {
+        const hp = state ? state.hotPaceState : null;
+        const s = state ? state.trackSamples : null;
+        const n = s ? s.length : 0;
+
+        if (!hp || state.mode !== 'sim' || n < 12 || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepHotCamHoldGuardian);
+          return;
+        }
+
+        const now = performance.now();
+
+        // 手動で「×」ボタンが押された場合は即座にホールド解除
+        if (holdCarId !== null && hp.dismissedForId === holdCarId) {
+          holdCarId = null;
+          requestAnimationFrame(stepHotCamHoldGuardian);
+          return;
+        }
+
+        // 新たに注目マシンが選ばれた瞬間にホールド開始（発動地点の進行度と時刻を記録）
+        if (holdCarId === null && hp.targetCarId !== null && hp.dismissedForId !== hp.targetCarId) {
+          const targetCar = state.cars.find(c => c && c.id === hp.targetCarId);
+          if (targetCar) {
+            holdCarId = targetCar.id;
+            holdStartProg = getCarTotalProgress(targetCar, n);
+            holdStartTime = now;
+            holdMetrics = {
+              gainSec: safeNum(hp.gainSec, 0),
+              gainPct: safeNum(hp.gainPct, 0),
+              stamp: hp.triggerStamp || now
+            };
+          }
+        }
+
+        // ホールド中の維持・終了判定
+        if (holdCarId !== null) {
+          const targetCar = state.cars.find(c => c && c.id === holdCarId);
+          if (!targetCar) {
+            holdCarId = null;
+          } else {
+            const curProg = getCarTotalProgress(targetCar, n);
+            const elapsedLaps = Math.max(0, curProg - holdStartProg);
+            const elapsedSec = (now - holdStartTime) / 1000;
+
+            // 「発動地点から丸々1周（1.0周）走り切る」かつ「最低8秒経過する」までは強制維持！
+            if (elapsedLaps < MIN_HOLD_LAPS || elapsedSec < MIN_HOLD_SECONDS) {
+              // v15.16 や v15.21 が途中で null に消していても即座に復元ロック
+              hp.targetCarId = holdCarId;
+              hp.gainSec = holdMetrics.gainSec;
+              hp.gainPct = holdMetrics.gainPct;
+              hp.triggerStamp = holdMetrics.stamp;
+            } else {
+              // 1周以上＋8秒以上しっかり追跡し終えたらホールド解除（1.5秒スリット収納へバトンタッチ）
+              holdCarId = null;
+              hp.targetCarId = null;
+              hp.gainSec = 0;
+              hp.gainPct = 0;
+            }
+          }
+        }
+
+        requestAnimationFrame(stepHotCamHoldGuardian);
+      }
+
+      requestAnimationFrame(stepHotCamHoldGuardian);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）早期消滅防止：丸々1周分＋最低8秒間ホールドパッチ（v15.23）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
