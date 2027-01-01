@@ -17323,6 +17323,101 @@
     // =========================================================================
     // 【ウィンドウ時・全画面時のコース位置個別記憶 ＆ コース全体平行移動パッチ（v15.12）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【上部ボタンバーのつまみ太型化 ＆ 左右端ホバー自動スライドパッチ（v15.13 完成版）】
+    // =========================================================================
+    (function thickenHeaderScrollbarAndEdgeScrollV1513() {
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.13';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. スクロールバーの「動かすつまみ（thumb）」を太く・掴みやすくする専用CSS
+      const styleId = 'header-thick-thumb-style-v1513';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          header {
+            height: 52px !important;
+            min-height: 52px !important;
+            max-height: 52px !important;
+            padding-bottom: 10px !important;
+            scrollbar-width: auto !important;
+            scrollbar-color: #38bdf8 #0f172a !important;
+          }
+          header::-webkit-scrollbar {
+            height: 10px !important;
+          }
+          header::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.95) !important;
+            border-top: 1px solid rgba(51, 65, 85, 0.7) !important;
+          }
+          header::-webkit-scrollbar-thumb {
+            background: linear-gradient(90deg, #0284c7, #38bdf8) !important;
+            border-radius: 5px !important;
+            border: 1.5px solid #0f172a !important;
+            min-width: 48px !important;
+          }
+          header::-webkit-scrollbar-thumb:hover {
+            background: linear-gradient(90deg, #38bdf8, #7dd3fc) !important;
+          }
+          header::-webkit-scrollbar-thumb:active {
+            background: #bae6fd !important;
+          }
+          /* ヘッダー高さ変更に合わせてサイドバー上端もぴったり合わせる */
+          #sidebar {
+            top: 52px !important;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 3. カーソルがヘッダーの左端・右端（端から70px以内）に行くと自動で滑らかに横スライド
+      const header = document.querySelector('header');
+      if (header && header.dataset.edgeScrollBound !== 'true') {
+        header.dataset.edgeScrollBound = 'true';
+        let edgeScrollDir = 0; // -1: 左へ, 0: 停止, 1: 右へ
+        let edgeSpeedRatio = 0;
+
+        header.addEventListener('mousemove', (e) => {
+          const rect = header.getBoundingClientRect();
+          const relX = e.clientX - rect.left;
+          const edgeZone = 70; // 左右端から 70px 以内で反応
+
+          if (relX >= 0 && relX < edgeZone) {
+            edgeScrollDir = -1;
+            edgeSpeedRatio = 1.0 - (relX / edgeZone); // 端に近づくほど速く動く
+          } else if (relX > rect.width - edgeZone && relX <= rect.width) {
+            edgeScrollDir = 1;
+            edgeSpeedRatio = 1.0 - ((rect.width - relX) / edgeZone);
+          } else {
+            edgeScrollDir = 0;
+            edgeSpeedRatio = 0;
+          }
+        });
+
+        header.addEventListener('mouseleave', () => {
+          edgeScrollDir = 0;
+          edgeSpeedRatio = 0;
+        });
+
+        function stepHeaderEdgeScroll() {
+          if (edgeScrollDir !== 0 && header.scrollWidth > header.clientWidth) {
+            const speed = 4.0 + edgeSpeedRatio * 10.0; // 最大約14px/フレームの滑らかな移動
+            header.scrollLeft += edgeScrollDir * speed;
+          }
+          requestAnimationFrame(stepHeaderEdgeScroll);
+        }
+        requestAnimationFrame(stepHeaderEdgeScroll);
+      }
+    })();
+    // =========================================================================
+    // 【上部ボタンバーのつまみ太型化 ＆ 左右端ホバー自動スライドパッチ（v15.13 完成版）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
