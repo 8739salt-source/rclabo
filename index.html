@@ -17234,6 +17234,27 @@
     // =========================================================================
     // 【全カメラ対応・スリップ発光完全OFF修正 ＆ バージョン確定更新パッチ（v15.03）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【全カメラ対応・スリップ発光描画直前(ctx.restore)完全ロックパッチ（v15.04）】
+    // =========================================================================
+    (function initExactRestoreDriftGlowOffV1504() {
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v15.04';
+
+      // 描画直前（initCleanSlideGlowEffect が動く ctx.restore のコンマ0秒前）に確実に 0 へ上書き
+      const _prevRestore = ctx.restore.bind(ctx);
+      ctx.restore = function() {
+        if (state && !state.showDriftGlow && Array.isArray(state.cars)) {
+          for (let i = 0; i < state.cars.length; i++) {
+            if (state.cars[i]) state.cars[i].currentSlideRatio = 0;
+          }
+        }
+        return _prevRestore();
+      };
+    })();
+    // =========================================================================
+    // 【全カメラ対応・スリップ発光描画直前(ctx.restore)完全ロックパッチ（v15.04）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
