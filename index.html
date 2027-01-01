@@ -8549,9 +8549,7 @@
         if (badge) badge.textContent = 'v14.3';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      // 2. 青い点線（setLineDash([8, 8]) の水色ライン）の描画を ON/OFF 制御
+            // 2. 青い点線（setLineDash([8, 8]) の水色ライン）の描画を ON/OFF 制御
       const _origStroke = ctx.stroke.bind(ctx);
       ctx.stroke = function() {
         if (!state.showSlipLines && state.mode === 'sim') {
@@ -8637,8 +8635,7 @@
         if (badge) badge.textContent = 'v14.4';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // ペアごとの前後関係履歴（-1: Aが前, +1: Bが前）
       const passHistory = new Map();
 
@@ -8769,8 +8766,7 @@
         if (badge) badge.textContent = 'v14.5';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. スリップに入られている前走車の検出と速度低下処理
       let lastTime = performance.now();
       function stepLeadCarDrag(now) {
@@ -8899,8 +8895,7 @@
         if (badge) badge.textContent = 'v14.6';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. スリップ関連3スライダーの上限値を大幅に拡張
       function applyExpandedSlipRanges() {
         const expand = (id, newMax, newStep) => {
@@ -8981,8 +8976,7 @@
         if (badge) badge.textContent = 'v14.7';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. 描画直前（すべての全開加速パッチが終わった後）に割り込んで前走車を確実に減速させる
       let lastTime = performance.now();
       const _prevRestore = ctx.restore.bind(ctx);
@@ -9073,8 +9067,7 @@
         if (badge) badge.textContent = 'v14.8';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. 毎フレームの物理移動の直後に、速度ベクトル(vx, vy)と座標へ直接減速を適用
       let lastTime = performance.now();
       const _prevRestore = ctx.restore.bind(ctx);
@@ -9172,8 +9165,7 @@
         if (badge) badge.textContent = 'v14.9';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. カクつきの最大原因であるシミュレーション中の shadowBlur（ぼかし負荷）を無効化
       try {
         const proto = CanvasRenderingContext2D.prototype;
@@ -9238,8 +9230,7 @@
         if (badge) badge.textContent = 'v14.10';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. 反撃ブースト特有の「水色(34, 211, 238) ＋ 楕円(ellipse)」の描画を ON/OFF 制御
       const _origEllipse = ctx.ellipse.bind(ctx);
       ctx.ellipse = function(x, y, rx, ry, rot, startAngle, endAngle, ccw) {
@@ -9313,8 +9304,7 @@
         if (badge) badge.textContent = 'v14.11';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. 車体の前後（フロント・リア）2円カプセルによる多段階コリジョン解決
       const NODE_OFFSET = 4.6;  // 車体中心から前後へのオフセット(px)
       const NODE_RADIUS = 5.4;  // 各カプセル球の半径(px) → 全長約20px・横幅約10.8pxの車体輪郭に一致
@@ -9408,9 +9398,7 @@
         if (badge) badge.textContent = 'v14.12';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
-      // 2. 「理想ライン」がOFFのときは赤いターゲット円・点線の描画をスキップ
+            // 2. 「理想ライン」がOFFのときは赤いターゲット円・点線の描画をスキップ
       const _origArc = ctx.arc.bind(ctx);
       ctx.arc = function(x, y, radius, startAngle, endAngle, ccw) {
         if (!state.showRacingLine && state.mode === 'sim' && radius === 10) {
@@ -9517,8 +9505,7 @@
         if (badge) badge.textContent = 'v14.13';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
-
+      
       // 2. 各車両の前後荷重バランス（frontLoad: -1.0[リア荷重/加速] 〜 +1.0[フロント荷重/減速]）を計算
       let lastTime = performance.now();
       function stepWeightTransfer(now) {
@@ -9958,7 +9945,6 @@
         if (badge) badge.textContent = 'v14.16';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
 
       let isDraggingPal = false;
       let dragOffsetX = 0;
@@ -10023,7 +10009,6 @@
         if (badge) badge.textContent = 'v14.17';
       };
       updateVerBadge();
-      setTimeout(updateVerBadge, 300);
 
       // 1. ブレーキング目標マーカーの「赤い丸（半径8〜12px）」だけをスキップ
       const _origArc = ctx.arc.bind(ctx);
@@ -17222,13 +17207,7 @@
     // 【全カメラ対応・スリップ発光完全OFF修正 ＆ バージョン確定更新パッチ（v15.03）】
     // =========================================================================
     (function initFullCameraDriftGlowOffAndVersionV1503() {
-      // 1. バージョン表記を即時＆500ms後（過去の全300msタイマー完了後）に確定更新
-      const applyVer1503 = () => {
-        const badge = document.getElementById('header-version-badge');
-        if (badge) badge.textContent = 'v15.03';
-      };
       applyVer1503();
-      setTimeout(applyVer1503, 500);
 
       // 2. 「スリップ発光」チェックボックスがOFFの時は、全カメラモードで発光の計算元(currentSlideRatio)を0にロック
       if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.draw === 'function') {
