@@ -15027,11 +15027,7 @@
             ctx.rotate(this.angle);
             ctx.scale(CAR_SCALE, CAR_SCALE);
 
-            // テールランプ本体（左右2灯）
-            ctx.fillStyle = `rgba(255, 23, 68, ${(0.85 + 0.15 * intensity).toFixed(2)})`;
-            ctx.fillRect(-14.8, -6.5, 2.6, 3.6);
-            ctx.fillRect(-14.8, 2.9, 2.6, 3.6);
-
+            
             // 軽量な赤色ハロー（shadowBlurを使わず高速描画）
             ctx.fillStyle = `rgba(244, 63, 94, ${(0.32 * intensity).toFixed(2)})`;
             ctx.beginPath();
