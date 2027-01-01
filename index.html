@@ -17074,6 +17074,105 @@
     // =========================================================================
     // 【コース中央のセンターライン（白破線）表示ON/OFF切替パッチ（v15.10）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ブラウザ全画面表示（フルスクリーン）ワンクリック切替パッチ（v15.11）】
+    // =========================================================================
+    (function initFullscreenToggleV1511() {
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.11';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      function isFullscreenNow() {
+        return Boolean(
+          document.fullscreenElement ||
+          document.webkitFullscreenElement ||
+          document.mozFullScreenElement ||
+          document.msFullscreenElement
+        );
+      }
+
+      function toggleFullscreen() {
+        const el = document.documentElement;
+        if (!isFullscreenNow()) {
+          const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+          if (req) {
+            req.call(el).catch(() => {
+              if (typeof showToast === 'function') showToast('全画面表示がブラウザにブロックされました（F11キーをお試しください）');
+            });
+          }
+        } else {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+          if (exit) exit.call(document).catch(() => {});
+        }
+      }
+
+      function syncFullscreenBtnUI() {
+        const btn = document.getElementById('btn-toggle-fullscreen');
+        if (!btn) return;
+        const active = isFullscreenNow();
+        btn.innerHTML = active
+          ? '<i class="fa-solid fa-compress mr-1"></i>全画面解除'
+          : '<i class="fa-solid fa-expand mr-1"></i>全画面';
+        btn.className = active
+          ? 'px-2.5 rounded-md bg-emerald-500 text-slate-950 font-bold shadow-md shadow-emerald-500/40 ring-2 ring-emerald-200 transition'
+          : 'px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition border border-slate-700';
+      }
+
+      function mountFullscreenButton() {
+        if (document.getElementById('btn-toggle-fullscreen')) return;
+
+        // 「コースのみ」ボタンの隣、なければヘッダーの右端に配置
+        const anchor = document.getElementById('btn-course-only-view') || document.querySelector('header > div:last-child');
+        if (!anchor) return;
+
+        const btn = document.createElement('button');
+        btn.id = 'btn-toggle-fullscreen';
+        btn.type = 'button';
+        btn.title = 'ブラウザ全体をフルスクリーン表示にします（Escキーで解除）';
+        btn.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleFullscreen();
+        };
+
+        if (anchor.id === 'btn-course-only-view') {
+          anchor.insertAdjacentElement('afterend', btn);
+        } else {
+          anchor.appendChild(btn);
+        }
+        syncFullscreenBtnUI();
+      }
+
+      document.addEventListener('fullscreenchange', () => {
+        syncFullscreenBtnUI();
+        // 全画面切り替え時にキャンバスサイズも崩れないよう再調整
+        setTimeout(() => {
+          if (typeof resizeCanvas === 'function') {
+            const savedWp = Array.isArray(state.waypoints) ? state.waypoints.map(p => ({ x: p.x, y: p.y })) : null;
+            const savedSamples = Array.isArray(state.trackSamples) ? state.trackSamples.map(pt => Object.assign({}, pt)) : null;
+            const savedPins = Array.isArray(state.customLinePins) ? state.customLinePins.map(pin => Object.assign({}, pin)) : null;
+
+            resizeCanvas();
+
+            if (savedWp) state.waypoints = savedWp;
+            if (savedSamples && savedSamples.length > 0) state.trackSamples = savedSamples;
+            if (savedPins) state.customLinePins = savedPins;
+          }
+        }, 120);
+      });
+      document.addEventListener('webkitfullscreenchange', syncFullscreenBtnUI);
+
+      mountFullscreenButton();
+      setTimeout(mountFullscreenButton, 300);
+      setTimeout(mountFullscreenButton, 700);
+    })();
+    // =========================================================================
+    // 【ブラウザ全画面表示（フルスクリーン）ワンクリック切替パッチ（v15.11）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
