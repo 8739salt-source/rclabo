@@ -18145,6 +18145,135 @@
     // =========================================================================
     // 【v15.16 パート3/3：画面1/4サイズ 移動可能 注目マシン追従ズーム小窓】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）ゆっくり展開モーション ＆ "LOCK ON" スクロール演出（v15.17）】
+    // =========================================================================
+    (function upgradeHotPipSlowMotionAndLockOnScrollV1517() {
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.17';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. ゆっくり展開(0.90秒) ＆ スキャンライン(1.25秒) ＆ "LOCK ON" 横スクロール(2.3秒) のCSS定義
+      const styleId = 'hot-pip-lockon-scroll-style-v1517';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          @keyframes hotPipSlowRevealV1517 {
+            0% {
+              opacity: 0;
+              transform: scaleX(0.90) scaleY(0.03);
+              filter: brightness(2.2);
+              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
+            }
+            38% {
+              opacity: 1;
+              transform: scaleX(1.01) scaleY(1.02);
+              filter: brightness(1.35);
+            }
+            100% {
+              opacity: 1;
+              transform: scaleX(1) scaleY(1);
+              filter: brightness(1);
+            }
+          }
+          .hot-pip-reveal {
+            animation: hotPipSlowRevealV1517 0.90s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+          }
+          .hot-pip-scanline {
+            animation-duration: 1.25s !important;
+          }
+          @keyframes hotPipLockOnMarquee {
+            0% {
+              transform: translateX(115%);
+              opacity: 0;
+            }
+            12% {
+              opacity: 1;
+            }
+            82% {
+              opacity: 1;
+            }
+            100% {
+              transform: translateX(-115%);
+              opacity: 0;
+            }
+          }
+          @keyframes hotPipTickerBandFade {
+            0% { opacity: 0; }
+            12% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { opacity: 0; }
+          }
+          .hot-pip-ticker-band {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 18%;
+            height: 28px;
+            background: linear-gradient(90deg, transparent, rgba(2, 6, 23, 0.78) 20%, rgba(2, 6, 23, 0.78) 80%, transparent);
+            border-top: 1px solid rgba(250, 204, 21, 0.45);
+            border-bottom: 1px solid rgba(250, 204, 21, 0.45);
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+            pointer-events: none;
+            animation: hotPipTickerBandFade 2.35s ease-in-out forwards;
+          }
+          .hot-pip-ticker-text {
+            width: 100%;
+            text-align: center;
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 800;
+            font-size: 16px;
+            letter-spacing: 0.28em;
+            color: #facc15;
+            text-shadow: 0 0 12px rgba(250, 204, 21, 0.85), 0 1px 2px #000;
+            white-space: nowrap;
+            animation: hotPipLockOnMarquee 2.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 3. 注目カメラの出現・ターゲット切替を監視し、毎回 "LOCK ON" スクロール演出を発動
+      let lastStamp = 0;
+      let lastId = null;
+
+      function watchHotPipTrigger() {
+        const hp = state.hotPaceState;
+        const pipWin = document.getElementById('hot-pace-pip-window');
+        const scanContainer = document.getElementById('hot-pip-scan-fx');
+
+        if (hp && pipWin && scanContainer && hp.targetCarId !== null && hp.dismissedForId !== hp.targetCarId) {
+          if (hp.targetCarId !== lastId || hp.triggerStamp !== lastStamp) {
+            lastId = hp.targetCarId;
+            lastStamp = hp.triggerStamp;
+
+            // スキャンラインと "LOCK ON" 横スクロール帯を同時に生成して再生
+            scanContainer.innerHTML = `
+              <div class="hot-pip-scanline"></div>
+              <div class="hot-pip-ticker-band">
+                <div class="hot-pip-ticker-text">LOCK ON</div>
+              </div>
+            `;
+          }
+        } else if (!hp || hp.targetCarId === null) {
+          lastId = null;
+        }
+
+        requestAnimationFrame(watchHotPipTrigger);
+      }
+
+      requestAnimationFrame(watchHotPipTrigger);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）ゆっくり展開モーション ＆ "LOCK ON" スクロール演出（v15.17）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
