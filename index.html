@@ -18992,6 +18992,117 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）クリーン統合エンジン（v15.29）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）起動時の熱血実況 ＆ 実況タブ編集UI追加パッチ（v15.30）】
+    // =========================================================================
+    (function addHotCamVoiceCommentaryV1530() {
+      const VOICE_CFG_KEY = 'rc_circuit_voice_custom_cfg_v1';
+      const DEFAULT_HOTCAM_TPL = '注目カメラ起動！ペース急上昇中の{A}、激しいバトルに突入だ！ / ロックオン！猛追する{A}のオンボード映像をお届けします！ / 勢いに乗る{A}にカメラが注目！オーバーテイクなるか！';
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.30';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      if (!state.voiceCfg) state.voiceCfg = {};
+      if (typeof state.voiceCfg.enHotCam !== 'boolean') state.voiceCfg.enHotCam = true;
+      if (!state.voiceCfg.tplHotCam) state.voiceCfg.tplHotCam = DEFAULT_HOTCAM_TPL;
+
+      function getKanaName(id) {
+        const p = state.driverProfiles && state.driverProfiles[id];
+        return (p && p.kana && p.kana.trim()) ? p.kana.trim() : `${id}ごうしゃ`;
+      }
+
+      // 2. 注目カメラのロックオン（triggerStamp更新）を監視して実況を発声
+      let lastSpokenHotStamp = 0;
+      let lastSpokenHotCarId = null;
+
+      function monitorHotCamCommentaryTrigger() {
+        const hp = state ? state.hotPaceState : null;
+        if (hp && state.mode === 'sim' && state.isRunning && !state.countdownActive) {
+          const targetId = hp.targetCarId;
+          const stamp = hp.triggerStamp || 0;
+
+          if (targetId !== null && hp.dismissedForId !== targetId) {
+            if (targetId !== lastSpokenHotCarId || stamp !== lastSpokenHotStamp) {
+              lastSpokenHotCarId = targetId;
+              lastSpokenHotStamp = stamp;
+
+              const domChk = document.querySelector('input[data-vc-chk="enHotCam"]');
+              const isEnabled = domChk ? domChk.checked : (state.voiceCfg.enHotCam !== false);
+
+              if (state.voiceCommentaryEnabled && isEnabled && 'speechSynthesis' in window) {
+                const nameA = getKanaName(targetId);
+                const tpl = state.voiceCfg.tplHotCam || DEFAULT_HOTCAM_TPL;
+                const msg = tpl.replace(/\{A\}/g, nameA);
+
+                const u = new SpeechSynthesisUtterance(msg);
+                u.lang = 'ja-JP';
+                window.speechSynthesis.speak(u);
+              }
+            }
+          } else {
+            lastSpokenHotCarId = null;
+          }
+        }
+        requestAnimationFrame(monitorHotCamCommentaryTrigger);
+      }
+      requestAnimationFrame(monitorHotCamCommentaryTrigger);
+
+      // 3. 「実況」タブのセリフ編集欄に「注目カメラ（HOT CAM）起動時」を追加
+      function mountHotCamCommentaryEditorRow() {
+        const wrap = document.getElementById('voice-custom-editor-wrap');
+        if (!wrap || document.getElementById('vc-row-hotcam')) return;
+
+        const leadInput = wrap.querySelector('input[data-vc-tpl="tplLead"]');
+        const anchorRow = leadInput ? leadInput.closest('.space-y-0\\.5') : wrap.lastElementChild;
+        if (!anchorRow) return;
+
+        const row = document.createElement('div');
+        row.id = 'vc-row-hotcam';
+        row.className = 'space-y-0.5';
+        row.innerHTML = `
+          <label class="flex items-center gap-1.5 text-amber-300 font-semibold cursor-pointer">
+            <input type="checkbox" data-vc-chk="enHotCam" ${state.voiceCfg.enHotCam ? 'checked' : ''} class="accent-amber-400" />
+            <span>注目カメラ（HOT CAM）ロックオン時</span>
+          </label>
+          <input type="text" data-vc-tpl="tplHotCam" value="${state.voiceCfg.tplHotCam}" class="w-full bg-slate-900 border border-amber-500/40 rounded px-1.5 py-0.5 text-slate-100 outline-none focus:border-amber-400" />
+        `;
+
+        anchorRow.insertAdjacentElement('afterend', row);
+
+        const chk = row.querySelector('input[data-vc-chk="enHotCam"]');
+        const inp = row.querySelector('input[data-vc-tpl="tplHotCam"]');
+
+        chk.onchange = () => {
+          state.voiceCfg.enHotCam = chk.checked;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+        inp.oninput = () => {
+          state.voiceCfg.tplHotCam = inp.value;
+          try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+        };
+
+        const resetBtn = document.getElementById('btn-vc-reset-tpl');
+        if (resetBtn && !resetBtn.dataset.hotcamResetHooked) {
+          resetBtn.dataset.hotcamResetHooked = 'true';
+          resetBtn.addEventListener('click', () => {
+            state.voiceCfg.tplHotCam = DEFAULT_HOTCAM_TPL;
+            inp.value = DEFAULT_HOTCAM_TPL;
+            try { localStorage.setItem(VOICE_CFG_KEY, JSON.stringify(state.voiceCfg)); } catch (e) {}
+          });
+        }
+      }
+
+      setTimeout(mountHotCamCommentaryEditorRow, 500);
+      document.addEventListener('click', () => setTimeout(mountHotCamCommentaryEditorRow, 50));
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）起動時の熱血実況 ＆ 実況タブ編集UI追加パッチ（v15.30）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
