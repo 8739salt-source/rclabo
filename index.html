@@ -16025,6 +16025,169 @@
     // =========================================================================
     // 【並走・団子状態のはじけ飛び防止 ＆ クルクルスピン強化パッチ（v14.94）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【吹っ飛び変数完全封印 ＆ フレーム最終座標ロックパッチ（v14.95）】
+    // =========================================================================
+    (function initUltimateAntiBounceAndSpinLock() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.95 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = 'v14.95';
+      }
+
+      // 2. 過去のパッチが車を横へ弾き飛ばす原因となっている「横吹っ飛び変数」を完全封印（常に0固定）
+      function sealBouncePropertiesOnCar(car) {
+        if (!car || car._bounceSealed) return;
+        car._bounceSealed = true;
+
+        // 古いパッチが crashSlideSpeed や crashGripLossTimer に値を書き込んでも無視して常に 0 を返す
+        Object.defineProperty(car, 'crashSlideSpeed', {
+          get() { return 0; },
+          set() { /* 吹っ飛び移動を完全無効化 */ },
+          configurable: true
+        });
+        Object.defineProperty(car, 'crashGripLossTimer', {
+          get() { return 0; },
+          set() { /* グリップ強制ワープを完全無効化 */ },
+          configurable: true
+        });
+      }
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          _origReset.apply(this, arguments);
+          if (Array.isArray(state.cars)) {
+            state.cars.forEach(sealBouncePropertiesOnCar);
+          }
+        };
+      }
+
+      // 3. 1フレームの「開始時点」と「全パッチ実行後の最終時点」を比較し、異常な弾け飛びを100%阻止
+      const frameAnchorMap = new Map();
+      let lastFrameTick = performance.now();
+
+      // フレーム開始時の位置・速度を正確に記録（ctx.clearRect は毎フレーム最初に呼ばれる）
+      const _prevClearRect = ctx.clearRect.bind(ctx);
+      ctx.clearRect = function() {
+        if (Array.isArray(state.cars)) {
+          state.cars.forEach(car => {
+            if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+            sealBouncePropertiesOnCar(car);
+            const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+            frameAnchorMap.set(car.id, {
+              x: car.x,
+              y: car.y,
+              vx: safeNum(car.vx, 0),
+              vy: safeNum(car.vy, 0),
+              speed: spd,
+              angle: safeNum(car.angle, 0)
+            });
+          });
+        }
+        return _prevClearRect.apply(this, arguments);
+      };
+
+      // 4. すべての描画・古い接触パッチが完全に終わった「フレームの一番最後」に走る最終監視ループ
+      function postFrameFinalSanitizer(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTick) / 1000));
+        lastFrameTick = now;
+
+        if (state && state.isRunning && state.mode === 'sim' && !state.countdownActive && Array.isArray(state.cars)) {
+          const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+          const lowSpeedCutoff = maxSpd * 0.45; // 最高速の45%未満（スタート直後・低速団子）ではスピン禁止
+
+          state.cars.forEach(car => {
+            if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
+            sealBouncePropertiesOnCar(car);
+
+            const anchor = frameAnchorMap.get(car.id);
+            const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+
+            // 【A】スピン判定の厳格化（低速団子・並走の誤爆はキャンセル、高速衝突はクルクル回転へ）
+            if (safeNum(car.crashNoControlTimer, 0) > 0 && !car._v1495SpinVerified) {
+              const entrySpd = anchor ? anchor.speed : curSpd;
+              // 周囲に車が密集している低速団子状態かチェック
+              let closeCars = 0;
+              for (let i = 0; i < state.cars.length; i++) {
+                const o = state.cars[i];
+                if (o && o !== car && Math.hypot(o.x - car.x, o.y - car.y) < 36) closeCars++;
+              }
+
+              if (entrySpd < lowSpeedCutoff || (closeCars >= 2 && entrySpd < maxSpd * 0.65)) {
+                // 団子状態・低速コーナーでの誤爆を完全キャンセル
+                car.crashNoControlTimer = 0;
+                car.crashSpinVel = 0;
+                car._v1495SpinVerified = false;
+              } else {
+                // 本当の高速衝突：その場で約1.6秒間、1.5〜2.5回転クルクル回るスピンに確定
+                car._v1495SpinVerified = true;
+                const dir = Math.sign(safeNum(car.crashSpinVel, 1)) || 1;
+                car.crashNoControlTimer = 1.60;
+                car.crashSpinVel = dir * (10.0 + Math.random() * 2.5);
+              }
+            }
+
+            if (safeNum(car.crashNoControlTimer, 0) <= 0) {
+              car._v1495SpinVerified = false;
+            } else {
+              // スピン中の白煙演出
+              if (Array.isArray(state.particles) && Math.random() < 0.7) {
+                state.particles.push({
+                  x: car.x + (Math.random() - 0.5) * 8,
+                  y: car.y + (Math.random() - 0.5) * 8,
+                  vx: (Math.random() - 0.5) * 18,
+                  vy: (Math.random() - 0.5) * 18,
+                  life: 0.45,
+                  maxLife: 0.45,
+                  size: 2.5 + Math.random() * 2.0,
+                  color: 'rgba(226, 232, 240, 0.40)'
+                });
+              }
+            }
+
+            // 【B】1フレームあたりの移動距離＆速度ベクトルの最終絶対ロック（はじけ飛び100%防止）
+            if (anchor) {
+              const dx = car.x - anchor.x;
+              const dy = car.y - anchor.y;
+              const dist = Math.hypot(dx, dy);
+
+              // 1フレームに進める物理的上限（速度移動分 ＋ 最大押し出し許容 1.8px）
+              const refSpeed = Math.max(curSpd, anchor.speed, 40);
+              const hardMaxMove = refSpeed * dt * 1.35 + 1.8;
+
+              if (dist > hardMaxMove && dist > 0.001) {
+                const ratio = hardMaxMove / dist;
+                car.x = anchor.x + dx * ratio;
+                car.y = anchor.y + dy * ratio;
+              }
+
+              // 速度ベクトル (vx, vy) が接触反発で異常な値に跳ね上がっていないかチェックして制限
+              const maxAllowedVec = maxSpd * 1.25;
+              if (curSpd > maxAllowedVec) {
+                const vScale = maxAllowedVec / curSpd;
+                if (Number.isFinite(car.vx)) car.vx *= vScale;
+                if (Number.isFinite(car.vy)) car.vy *= vScale;
+                car.speed = maxAllowedVec;
+              }
+            }
+          });
+        }
+
+        requestAnimationFrame(postFrameFinalSanitizer);
+      }
+
+      // 初期化時に既存の全車両にも即座に封印を適用
+      if (Array.isArray(state.cars)) {
+        state.cars.forEach(sealBouncePropertiesOnCar);
+      }
+      requestAnimationFrame(postFrameFinalSanitizer);
+    })();
+    // =========================================================================
+    // 【吹っ飛び変数完全封印 ＆ フレーム最終座標ロックパッチ（v14.95）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
