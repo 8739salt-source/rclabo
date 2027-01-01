@@ -16912,6 +16912,159 @@
     // =========================================================================
     // 【v14.99 パート4/4：バトルタブ＆各車性格カスタマイズシステム】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【斜め後ろ引っかかり解消 ＆ 追い越しレーン直線安定化パッチ（v15.00）】
+    // =========================================================================
+    (function initCleanOvertakeNoDiagonalHangV1500() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v15.00 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v15.00';
+
+      const TRUE_SIDE_FWD = 14.0;   // 本当にノーズが並んだとみなす前後距離（従来の26pxから厳格化）
+      const PASS_CLEAR_FWD = 34.0;  // 完全に抜き切るまで追い越し加速を維持する距離
+      const SIDE_LANE_GAP = 19.5;
+
+      let lastTick = performance.now();
+
+      // 2. 斜め後ろ(fwd: 14〜26px)での失速を防ぎ、レーンを固定して抜き切る補正ループ
+      function stepCleanDiagonalPass(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTick) / 1000));
+        lastTick = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepCleanDiagonalPass);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepCleanDiagonalPass);
+          return;
+        }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec?.accel, 300));
+        const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+
+        const snapshot = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          return { car, info, spd };
+        }).filter(Boolean);
+
+        snapshot.forEach(({ car, info, spd }) => {
+          if (safeNum(car.crashNoControlTimer, 0) > 0 || spd < 45) {
+            car._lockedPassId = null;
+            return;
+          }
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const myTop = maxSpd * spdMult;
+
+          const curPt = s[info.index];
+          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+
+          // 【A】すでに追い越しロック中の場合：抜き切るまでレーンを固定し、斜め後ろでの減速を完全に防ぐ
+          if (car._lockedPassId !== undefined && car._lockedPassId !== null) {
+            const targetObj = snapshot.find(item => item.car.id === car._lockedPassId);
+            if (targetObj && curRelCurv <= 0.45) {
+              const other = targetObj.car;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy;
+              const lat = dx * rx + dy * ry;
+
+              if (fwd > -PASS_CLEAR_FWD && fwd < 90) {
+                const lockedLat = safeNum(car._lockedPassLat, info.signedLat);
+                car._hasMasterLane = true;
+                car._cutIdealLineAttractor = true;
+                car._masterLaneLat = lockedLat;
+                car._masterIsOvertaking = true;
+                // 本当にノーズが並んだ(fwd <= 14px)時だけ並走フラグをONにし、斜め後ろ(fwd > 14px)では追い越し突入扱いとする
+                car._masterIsSideBySide = (fwd <= TRUE_SIDE_FWD && fwd >= -22);
+
+                // 車体向きと速度ベクトルを固定レーンへ真っ直ぐ安定化（前車の横揺れに釣られない）
+                const latDiff = lockedLat - info.signedLat;
+                const steerCorr = Math.max(-0.26, Math.min(0.26, latDiff / Math.max(20, trkWidth * 0.38)));
+                car.angle += steerCorr * dt * 3.2;
+
+                // 横ズレが 10.5px 以上確保できていれば、斜め後ろの追突防止減速を打ち消してスパッと加速！
+                if (Math.abs(lat) >= 10.5) {
+                  car.brakeLightOn = false;
+                  car.isBrakingNow = false;
+                  car.brake = 0;
+                  car.throttle = 1.0;
+
+                  const otherSpd = targetObj.spd;
+                  const passTop = Math.max(myTop * (1.0 + boostRatio * 0.8), otherSpd * 1.08);
+                  const minKeep = Math.max(safeNum(car._lockedPassEntrySpd, spd), otherSpd * 1.05);
+
+                  let nextSpd = Math.max(spd, minKeep);
+                  if (nextSpd < passTop) {
+                    nextSpd = Math.min(passTop, nextSpd + baseAccel * accMult * 0.55 * dt);
+                  }
+                  const sc = nextSpd / Math.max(1, spd);
+                  if (Number.isFinite(car.vx)) car.vx *= sc;
+                  if (Number.isFinite(car.vy)) car.vy *= sc;
+                  car.speed = nextSpd;
+                }
+                return;
+              }
+            }
+            car._lockedPassId = null;
+            car._lockedPassEntrySpd = 0;
+          }
+
+          // 【B】追い越し開始の瞬間を検知してレーンをロック（前車の横ブレに引きずられないよう座標を固定）
+          if (car._masterIsOvertaking && !car.brakeLightOn && curRelCurv <= 0.40) {
+            let bestTarget = null;
+            let minFwd = Infinity;
+
+            for (let i = 0; i < snapshot.length; i++) {
+              const otherObj = snapshot[i];
+              const other = otherObj.car;
+              if (other === car) continue;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy;
+              const lat = dx * rx + dy * ry;
+
+              if (fwd > 8 && fwd < 85 && Math.abs(lat) < trkWidth * 0.65 && fwd < minFwd) {
+                minFwd = fwd;
+                bestTarget = otherObj;
+              }
+            }
+
+            if (bestTarget) {
+              const safeMaxLat = halfTrack - 7;
+              const desiredLat = Number.isFinite(car._masterLaneLat)
+                ? car._masterLaneLat
+                : (bestTarget.info.signedLat + (info.signedLat >= bestTarget.info.signedLat ? 1 : -1) * SIDE_LANE_GAP);
+
+              car._lockedPassId = bestTarget.car.id;
+              car._lockedPassLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, desiredLat));
+              car._lockedPassEntrySpd = spd;
+            }
+          }
+        });
+
+        requestAnimationFrame(stepCleanDiagonalPass);
+      }
+
+      requestAnimationFrame(stepCleanDiagonalPass);
+    })();
+    // =========================================================================
+    // 【斜め後ろ引っかかり解消 ＆ 追い越しレーン直線安定化パッチ（v15.00）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
