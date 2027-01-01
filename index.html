@@ -19379,6 +19379,148 @@
     // =========================================================================
     // 【5周ごと順位読み上げの注目カメラ割り込みキャンセル ＆ 被り防止パッチ（v15.34）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【純正ネイティブcancel取得 ＆ 注目カメラ（HOT CAM）絶対割り込みパッチ（v15.35）】
+    // =========================================================================
+    (function forceNativeCancelHotCamInterruptV1535() {
+      if (!('speechSynthesis' in window)) return;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.35';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      const synth = window.speechSynthesis;
+
+      // 2. ラップされていない「ブラウザ純正のネイティブ cancel / speak」をクリーンな iframe から取得
+      let nativeCancelFn = null;
+      let nativeSpeakFn = null;
+      try {
+        const cleanFrame = document.createElement('iframe');
+        cleanFrame.style.display = 'none';
+        document.body.appendChild(cleanFrame);
+        if (cleanFrame.contentWindow && cleanFrame.contentWindow.speechSynthesis) {
+          const cleanProto = Object.getPrototypeOf(cleanFrame.contentWindow.speechSynthesis);
+          nativeCancelFn = cleanProto.cancel;
+          nativeSpeakFn = cleanProto.speak;
+        }
+        cleanFrame.remove();
+      } catch (e) {}
+
+      function hardStopAllSpeechNow() {
+        // 保持中の発話コールバックをすべて無効化（次のチャンク連鎖を遮断）
+        if (Array.isArray(window.__activeSpeechUtterances)) {
+          window.__activeSpeechUtterances.forEach(u => {
+            if (u) {
+              u.onend = null;
+              u.onerror = null;
+            }
+          });
+          window.__activeSpeechUtterances = [];
+        }
+        try {
+          if (typeof nativeCancelFn === 'function') {
+            nativeCancelFn.call(synth);
+          } else {
+            synth.cancel();
+          }
+        } catch (e) {}
+      }
+
+      // 3. 注目カメラ専用の絶対割り込み発声関数
+      let blockOtherSpeechUntil = 0;
+
+      window.triggerImmediateHotCamVoice = function(targetCarId) {
+        if (!state || !state.voiceCommentaryEnabled) return;
+
+        const domChk = document.querySelector('input[data-vc-chk="enHotCam"]');
+        const isEnabled = domChk ? domChk.checked : (state.voiceCfg?.enHotCam !== false);
+        if (!isEnabled) return;
+
+        // 割り込み直前〜直後 3.8秒間は、5周ごと順位読み上げや他イベントの割り込み返しを完全遮断
+        blockOtherSpeechUntil = performance.now() + 3800;
+
+        // 再生中の音声（5周ごと順位コール含む）をネイティブcancelで即座にブツ切り停止
+        hardStopAllSpeechNow();
+
+        const prof = state.driverProfiles && state.driverProfiles[targetCarId];
+        const nameA = (prof && prof.kana && prof.kana.trim()) ? prof.kana.trim() : `${targetCarId}ごうしゃ`;
+        const rawTpl = String(state.voiceCfg?.tplHotCam || '注目カメラ起動！ペース急上昇中の{A}、激しいバトルに突入だ！');
+        const filledTpl = rawTpl.replace(/\{A\}/g, nameA);
+
+        const chosenText = (typeof window.pickNonConsecutivePhrase === 'function')
+          ? window.pickNonConsecutivePhrase('hotcam_v1535', filledTpl)
+          : filledTpl.split(/[\/／|｜]/)[0].trim();
+
+        const cleanText = chosenText.replace(/[\/／|｜]/g, '').trim();
+        if (!cleanText) return;
+
+        // キャンセル完了直後（40ms後）に現在の声質・音量・速度設定を乗せて即座に発声
+        setTimeout(() => {
+          if (!state.voiceCommentaryEnabled) return;
+          const u = new SpeechSynthesisUtterance(cleanText);
+          u.lang = 'ja-JP';
+          u._isHotCamV1535 = true;
+
+          const cfg = state.voiceCfg || {};
+          const voices = synth.getVoices() || [];
+          if (cfg.voiceName) {
+            const found = voices.find(v => v.name === cfg.voiceName);
+            if (found) u.voice = found;
+          }
+          u.pitch = Math.max(0.5, Math.min(2.0, Number(cfg.pitch) || 1.15));
+          u.rate = Math.max(0.7, Math.min(1.8, Number(cfg.rate) || 1.25));
+          u.volume = Math.max(0, Math.min(1, typeof cfg.volume === 'number' ? cfg.volume : 0.85));
+
+          if (typeof nativeSpeakFn === 'function') {
+            nativeSpeakFn.call(synth, u);
+          } else {
+            SpeechSynthesis.prototype.speak.call(synth, u);
+          }
+        }, 40);
+      };
+
+      // 4. 割り込み直後 3.8秒間の他実況・5周ごと順位コールの後追い再生を完全ブロック
+      const _prevProtoSpeak = SpeechSynthesis.prototype.speak;
+      SpeechSynthesis.prototype.speak = function(utter) {
+        if (utter && typeof utter === 'object' && !utter._isHotCamV1535) {
+          if (performance.now() < blockOtherSpeechUntil) {
+            return;
+          }
+        }
+        return _prevProtoSpeak.call(this, utter);
+      };
+
+      // 5. 注目カメラの起動（triggerStamp更新）を直接監視して割り込み関数を発火（v15.30の重複発声も抑止）
+      let lastHandledStamp = 0;
+      let lastHandledId = null;
+
+      function watchHotCamDirectInterrupt() {
+        const hp = state ? state.hotPaceState : null;
+        if (hp && state.mode === 'sim' && state.isRunning && !state.countdownActive) {
+          const tid = hp.targetCarId;
+          const stp = hp.triggerStamp || 0;
+          if (tid !== null && hp.dismissedForId !== tid) {
+            if (tid !== lastHandledId || stp !== lastHandledStamp) {
+              lastHandledId = tid;
+              lastHandledStamp = stp;
+              window.triggerImmediateHotCamVoice(tid);
+            }
+          } else {
+            lastHandledId = null;
+          }
+        }
+        requestAnimationFrame(watchHotCamDirectInterrupt);
+      }
+
+      requestAnimationFrame(watchHotCamDirectInterrupt);
+    })();
+    // =========================================================================
+    // 【純正ネイティブcancel取得 ＆ 注目カメラ（HOT CAM）絶対割り込みパッチ（v15.35）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
