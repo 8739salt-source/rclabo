@@ -18358,6 +18358,369 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）超スロー開閉 ＆ 中央ビッグ "LOCK ON" 演出（v15.18）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】（1/2）
+    // =========================================================================
+    (function initHotCamCinemaEngineV1519Part1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.19';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. Web Audio API による演出シンクロ効果音（外部ファイル不要）
+      let audioCtx = null;
+      function getAudioContext() {
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (Ctx) audioCtx = new Ctx();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        return audioCtx;
+      }
+
+      // 開くときの効果音：スッと立ち上がるスキャン音 ＋ 2段階ロックオン電子音（約1.5秒）
+      window.playHotCamOpenSound = function() {
+        try {
+          const ctxA = getAudioContext();
+          if (!ctxA) return;
+          const now = ctxA.currentTime;
+
+          // 上昇スウィープ（スリット展開に同期）
+          const osc1 = ctxA.createOscillator();
+          const gain1 = ctxA.createGain();
+          osc1.type = 'sine';
+          osc1.frequency.setValueAtTime(180, now);
+          osc1.frequency.exponentialRampToValueAtTime(760, now + 0.85);
+          gain1.gain.setValueAtTime(0.001, now);
+          gain1.gain.linearRampToValueAtTime(0.11, now + 0.25);
+          gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+          osc1.connect(gain1);
+          gain1.connect(ctxA.destination);
+          osc1.start(now);
+          osc1.stop(now + 0.98);
+
+          // 「ピピッ！」ロックオン確定ビープ（0.65秒時点＆0.82秒時点）
+          [0.65, 0.82].forEach((offset, i) => {
+            const oscB = ctxA.createOscillator();
+            const gainB = ctxA.createGain();
+            oscB.type = 'triangle';
+            oscB.frequency.setValueAtTime(i === 0 ? 1180 : 1560, now + offset);
+            gainB.gain.setValueAtTime(0.001, now + offset);
+            gainB.gain.linearRampToValueAtTime(0.14, now + offset + 0.02);
+            gainB.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.22);
+            oscB.connect(gainB);
+            gainB.connect(ctxA.destination);
+            oscB.start(now + offset);
+            oscB.stop(now + offset + 0.25);
+          });
+        } catch (e) {}
+      };
+
+      // 閉じるときの効果音：上下にたたまれながら電源が落ちる下降音（約1.5秒）
+      window.playHotCamCloseSound = function() {
+        try {
+          const ctxA = getAudioContext();
+          if (!ctxA) return;
+          const now = ctxA.currentTime;
+
+          const osc = ctxA.createOscillator();
+          const gain = ctxA.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(640, now);
+          osc.frequency.exponentialRampToValueAtTime(110, now + 1.35);
+
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.11, now + 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 1.40);
+
+          osc.connect(gain);
+          gain.connect(ctxA.destination);
+          osc.start(now);
+          osc.stop(now + 1.45);
+        } catch (e) {}
+      };
+
+      // 3. 上下にゆっくり展開・収納するアニメーション ＆ 画面80%特大 "LOCK ON" CSS
+      const styleId = 'hot-pip-cinema-style-v1519';
+      if (!document.getElementById(styleId)) {
+        const st = document.createElement('style');
+        st.id = styleId;
+        st.textContent = `
+          @keyframes hotPipFoldOpenV1519 {
+            0% {
+              opacity: 0;
+              transform: scaleY(0.015) scaleX(0.96);
+              filter: brightness(2.2);
+              box-shadow: 0 0 40px rgba(250, 204, 21, 0.95);
+            }
+            20% {
+              opacity: 1;
+              transform: scaleY(0.04) scaleX(1.0);
+              filter: brightness(1.8);
+            }
+            100% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+          }
+          .hot-pip-fold-open {
+            transform-origin: center center !important;
+            animation: hotPipFoldOpenV1519 1.50s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+          }
+          @keyframes hotPipFoldCloseV1519 {
+            0% {
+              opacity: 1;
+              transform: scaleY(1) scaleX(1);
+              filter: brightness(1);
+            }
+            75% {
+              opacity: 1;
+              transform: scaleY(0.03) scaleX(1.0);
+              filter: brightness(1.9);
+              box-shadow: 0 0 35px rgba(250, 204, 21, 0.9);
+            }
+            100% {
+              opacity: 0;
+              transform: scaleY(0.005) scaleX(0.92);
+              filter: brightness(2.4);
+            }
+          }
+          .hot-pip-fold-close {
+            transform-origin: center center !important;
+            animation: hotPipFoldCloseV1519 1.50s cubic-bezier(0.55, 0, 0.75, 0.4) forwards !important;
+            pointer-events: none !important;
+          }
+          @keyframes giantLockOnPulseV1519 {
+            0% { opacity: 0; transform: scale(1.22); }
+            16% { opacity: 1; transform: scale(1.0); }
+            82% { opacity: 1; transform: scale(0.98); }
+            100% { opacity: 0; transform: scale(0.94); }
+          }
+          .hot-pip-giant-lockon-wrap {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(circle, rgba(2, 6, 23, 0.62) 0%, transparent 82%);
+            pointer-events: none;
+            animation: giantLockOnPulseV1519 2.50s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          }
+          .hot-pip-giant-lockon-text {
+            width: 84%;
+            text-align: center;
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 900;
+            font-size: clamp(38px, 6.2vw, 88px);
+            line-height: 1.0;
+            letter-spacing: 0.08em;
+            color: #facc15;
+            text-shadow: 0 0 22px rgba(250, 204, 21, 0.95), 0 0 44px rgba(245, 158, 11, 0.75), 0 3px 6px #000;
+            white-space: nowrap;
+          }
+        `;
+        document.head.appendChild(st);
+      }
+
+      // 4. 「一度出たら、そのラップが完了するまで切り替えたり消したりしない」ラップ内ロック
+      let lockedCarIdInLap = null;
+      let lockedLapFloor = -1;
+
+      if (typeof resetCars === 'function') {
+        const _origReset = resetCars;
+        resetCars = function() {
+          lockedCarIdInLap = null;
+          lockedLapFloor = -1;
+          _origReset.apply(this, arguments);
+        };
+      }
+
+      function enforceLapLockOnHotPace() {
+        const hp = state.hotPaceState;
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+
+        if (hp && state.mode === 'sim' && n >= 12 && Array.isArray(state.cars)) {
+          // 注目中のマシンがいる場合、そのマシンの現在の周回数（整数部）を取得
+          const activeId = lockedCarIdInLap !== null ? lockedCarIdInLap : hp.targetCarId;
+          if (activeId !== null) {
+            const targetCar = state.cars.find(c => c && c.id === activeId);
+            if (targetCar) {
+              const lap = safeNum(targetCar.raceCompletedLaps, safeNum(targetCar.lap, 0));
+              const prog = (typeof targetCar.totalProgress === 'number' && Number.isFinite(targetCar.totalProgress))
+                ? targetCar.totalProgress
+                : lap + (getNearestTrackInfo(targetCar.x, targetCar.y).index / n);
+              const curFloor = Math.floor(Math.max(0, prog));
+
+              if (lockedCarIdInLap === null) {
+                // 新規ロック開始（この周回が終わるまで固定）
+                lockedCarIdInLap = activeId;
+                lockedLapFloor = curFloor;
+              } else if (curFloor === lockedLapFloor) {
+                // まだ同じラップの途中：v15.16が途中解除・別車切替をしても元のターゲットを強制維持！
+                hp.targetCarId = lockedCarIdInLap;
+              } else {
+                // コントロールラインを通過して次のラップに入った → ロック解除
+                lockedCarIdInLap = null;
+                lockedLapFloor = -1;
+              }
+            }
+          }
+        }
+        requestAnimationFrame(enforceLapLockOnHotPace);
+      }
+      requestAnimationFrame(enforceLapLockOnHotPace);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】（2/2）
+    // =========================================================================
+    (function initHotCamCinemaEngineV1519Part2() {
+      let visualOpenState = false;
+      let isAnimatingClose = false;
+      let closeTimeoutId = null;
+      let lastAnimatedTargetId = null;
+      let lastAnimatedStamp = 0;
+
+      // v15.16側の即時 display = 'none' を無効化し、本パッチだけが1.5秒アニメーション後に閉じるよう制御
+      function hookPipDisplayControl(pipWin) {
+        if (!pipWin || pipWin.dataset.cinemaDisplayHooked === 'true') return;
+        pipWin.dataset.cinemaDisplayHooked = 'true';
+
+        const styleObj = pipWin.style;
+        const origPropDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'display');
+        if (origPropDesc && origPropDesc.set) {
+          Object.defineProperty(styleObj, 'display', {
+            get() {
+              return origPropDesc.get.call(this);
+            },
+            set(val) {
+              // 閉じるアニメーション中またはオープン維持中は外部からの即時 'none' をブロック
+              if (val === 'none' && (isAnimatingClose || visualOpenState)) {
+                return;
+              }
+              return origPropDesc.set.call(this, val);
+            },
+            configurable: true
+          });
+        }
+      }
+
+      function forceSetPipDisplay(pipWin, val) {
+        const origPropDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'display');
+        if (origPropDesc && origPropDesc.set) {
+          origPropDesc.set.call(pipWin.style, val);
+        } else {
+          pipWin.style.display = val;
+        }
+      }
+
+      function triggerCinemaOpen(pipWin, scanContainer) {
+        clearTimeout(closeTimeoutId);
+        isAnimatingClose = false;
+        visualOpenState = true;
+
+        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-close', 'hot-pip-fold-open');
+        forceSetPipDisplay(pipWin, 'flex');
+        void pipWin.offsetWidth;
+        pipWin.classList.add('hot-pip-fold-open');
+
+        if (scanContainer) {
+          scanContainer.innerHTML = `
+            <div class="hot-pip-scanline"></div>
+            <div class="hot-pip-giant-lockon-wrap">
+              <div class="hot-pip-giant-lockon-text">LOCK ON</div>
+            </div>
+          `;
+        }
+
+        if (typeof window.playHotCamOpenSound === 'function') {
+          window.playHotCamOpenSound();
+        }
+      }
+
+      function triggerCinemaClose(pipWin, onDone) {
+        if (!visualOpenState || isAnimatingClose) return;
+        isAnimatingClose = true;
+        visualOpenState = false;
+
+        pipWin.classList.remove('hot-pip-reveal', 'hot-pip-closing', 'hot-pip-fold-open', 'hot-pip-fold-close');
+        void pipWin.offsetWidth;
+        pipWin.classList.add('hot-pip-fold-close');
+
+        if (typeof window.playHotCamCloseSound === 'function') {
+          window.playHotCamCloseSound();
+        }
+
+        clearTimeout(closeTimeoutId);
+        closeTimeoutId = setTimeout(() => {
+          isAnimatingClose = false;
+          pipWin.classList.remove('hot-pip-fold-close');
+          forceSetPipDisplay(pipWin, 'none');
+          if (typeof onDone === 'function') onDone();
+        }, 1480);
+      }
+
+      function stepCinemaHotCamMonitor() {
+        const pipWin = document.getElementById('hot-pace-pip-window');
+        const scanContainer = document.getElementById('hot-pip-scan-fx');
+        const closeBtn = document.getElementById('btn-close-hot-pip');
+        const hp = state.hotPaceState;
+
+        if (!pipWin || !hp) {
+          requestAnimationFrame(stepCinemaHotCamMonitor);
+          return;
+        }
+
+        hookPipDisplayControl(pipWin);
+
+        // 手動「×」ボタンも1.5秒上下スリット収納＋効果音で閉じる
+        if (closeBtn && closeBtn.dataset.cinemaCloseBound !== 'true') {
+          closeBtn.dataset.cinemaCloseBound = 'true';
+          closeBtn.onclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const curId = hp.targetCarId;
+            triggerCinemaClose(pipWin, () => {
+              hp.dismissedForId = curId;
+              lastAnimatedTargetId = null;
+            });
+          };
+        }
+
+        const activeId = (state.mode === 'sim') ? hp.targetCarId : null;
+        const shouldBeShown = (activeId !== null && hp.dismissedForId !== activeId);
+
+        if (shouldBeShown) {
+          if (!visualOpenState || activeId !== lastAnimatedTargetId || hp.triggerStamp !== lastAnimatedStamp) {
+            lastAnimatedTargetId = activeId;
+            lastAnimatedStamp = hp.triggerStamp;
+            triggerCinemaOpen(pipWin, scanContainer);
+          }
+        } else {
+          if (visualOpenState && !isAnimatingClose) {
+            triggerCinemaClose(pipWin, () => {
+              lastAnimatedTargetId = null;
+            });
+          }
+        }
+
+        requestAnimationFrame(stepCinemaHotCamMonitor);
+      }
+
+      requestAnimationFrame(stepCinemaHotCamMonitor);
+    })();
+    // =========================================================================
+    // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
