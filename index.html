@@ -18721,6 +18721,64 @@
     // =========================================================================
     // 【注目カメラ（HOT CAM）上下スリット開閉・80%特大LOCK ON・効果音・ラップ内維持（v15.19）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【リロード時のコース座標二重加算ずれ完全防止パッチ（v15.20）】
+    // =========================================================================
+    (function fixReloadCourseOffsetDoubleAddV1520() {
+      const OFFSET_STORAGE_KEY = 'rc_circuit_view_offsets_v1';
+
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.20';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // 2. 起動直後（0ms〜450msの間）に v15.12 が保存済み座標へさらに二重加算しようとした分を即座に打ち消し＆初期化
+      const isFs = Boolean(
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        document.mozFullScreenElement ||
+        document.msFullscreenElement
+      );
+      const bootMode = isFs ? 'fullscreen' : 'normal';
+
+      // 保存済みオフセットの累積値をリセットし、現在保存されているコース座標を「基準(0, 0)」として確定させる
+      if (state && state.viewCourseOffsets) {
+        const prevBootOff = state.viewCourseOffsets[bootMode];
+        if (prevBootOff && (Math.abs(prevBootOff.dx) > 0.1 || Math.abs(prevBootOff.dy) > 0.1)) {
+          // v15.12 の起動タイマー(480ms)が走る前に、記憶オフセット側を 0 に初期化して二重移動をブロック
+          state.viewCourseOffsets.normal = { dx: 0, dy: 0 };
+          state.viewCourseOffsets.fullscreen = { dx: 0, dy: 0 };
+          try {
+            localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(state.viewCourseOffsets));
+          } catch (e) {}
+        }
+      }
+
+      // 3. スロット読込・JSON読込（applySaveData）時も、すでに移動後の座標が復元されるためオフセットは 0 基準にリセット
+      if (typeof applySaveData === 'function') {
+        const _prevApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          if (data && data.viewCourseOffsets) {
+            delete data.viewCourseOffsets;
+          }
+          const res = _prevApply.apply(this, arguments);
+          if (state && state.viewCourseOffsets) {
+            state.viewCourseOffsets.normal = { dx: 0, dy: 0 };
+            state.viewCourseOffsets.fullscreen = { dx: 0, dy: 0 };
+            try {
+              localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(state.viewCourseOffsets));
+            } catch (e) {}
+          }
+          return res;
+        };
+      }
+    })();
+    // =========================================================================
+    // 【リロード時のコース座標二重加算ずれ完全防止パッチ（v15.20）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
