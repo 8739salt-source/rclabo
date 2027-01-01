@@ -15826,10 +15826,7 @@
       const badge = document.getElementById('header-version-badge');
       if (badge) badge.textContent = 'v14.96';
 
-      // 2. 古い二重押し出しの無効化（v14.96単一コリジョンへ一本化）
-      if (typeof resolveCarSeparations === 'function') {
-        resolveCarSeparations = function() {};
-      }
+     
 
       // 3. 本体 RCCar.prototype.update をラップ：古いターゲット変数を毎フレーム掃除し、新統合レーンを注入
       if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
@@ -16060,93 +16057,6 @@
 
       requestAnimationFrame(stepUnifiedBattleEngine);
     })();
-    // =========================================================================
-    // 【単一コリジョン ＆ 3・2・1・GO! カウントダウン復活描画（v14.96）】（3/3）
-    // =========================================================================
-    (function initMasterBattlePart3() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      // 1. カウントダウンタイマー管理（リスタート・走行開始時に 3 → 2 → 1 → GO! を進行）
-      let cdLastTime = performance.now();
-
-      if (typeof resetCars === 'function') {
-        const _origReset = resetCars;
-        resetCars = function() {
-          _origReset.apply(this, arguments);
-          state.countdownActive = true;
-          state.countdownStep = 3;
-          state.countdownTimer = 0;
-          state.goBannerTimer = 0;
-          state.launchHoldTimer = 0;
-        };
-      }
-
-      if (typeof setMode === 'function') {
-        const _origSetMode = setMode;
-        setMode = function(mode) {
-          _origSetMode.apply(this, arguments);
-          if (mode === 'sim') {
-            state.countdownActive = true;
-            state.countdownStep = 3;
-            state.countdownTimer = 0;
-            state.goBannerTimer = 0;
-          }
-        };
-      }
-
-      // 2. カウントダウン進行 ＆ 単一コリジョン（重なり防止）
-      function stepCountdownAndSingleCollision(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - cdLastTime) / 1000));
-        cdLastTime = now;
-
-        if (state.goBannerTimer > 0) {
-          state.goBannerTimer = Math.max(0, state.goBannerTimer - dt);
-        }
-
-        if (state.mode === 'sim' && state.isRunning) {
-          if (state.countdownActive) {
-            state.countdownTimer = safeNum(state.countdownTimer, 0) + dt;
-            if (state.countdownTimer >= 0.85) {
-              state.countdownTimer = 0;
-              state.countdownStep = safeNum(state.countdownStep, 3) - 1;
-              if (state.countdownStep <= 0) {
-                state.countdownActive = false;
-                state.goBannerTimer = 1.1;
-                state.launchHoldTimer = 2.0;
-              }
-            }
-          } else if (Array.isArray(state.cars) && state.cars.length >= 2) {
-            // 単一カプセル押し出し（穏やかな重なり防止・最大1.4px/frame）
-            const minDist = 14.5;
-            for (let i = 0; i < state.cars.length; i++) {
-              const a = state.cars[i];
-              if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) continue;
-              for (let j = i + 1; j < state.cars.length; j++) {
-                const b = state.cars[j];
-                if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
-                const dx = b.x - a.x, dy = b.y - a.y;
-                const d = Math.hypot(dx, dy);
-                if (d > 0.01 && d < minDist) {
-                  const push = Math.min(1.4, (minDist - d) * 0.45);
-                  const nx = dx / d, ny = dy / d;
-                  a.x -= nx * push;
-                  a.y -= ny * push;
-                  b.x += nx * push;
-                  b.y += ny * push;
-                }
-              }
-            }
-          }
-        }
-
-        requestAnimationFrame(stepCountdownAndSingleCollision);
-      }
-      requestAnimationFrame(stepCountdownAndSingleCollision);
-
-    })();
-    // =========================================================================
-    // 【統合バトルAI ＆ 重複ループ停止 ＆ カウントダウン復活（v14.96）】 ここまで
-    // =========================================================================
     
   </script>
 </body>
