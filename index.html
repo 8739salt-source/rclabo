@@ -17278,7 +17278,7 @@
                   continue;
                 }
                 const ratio = g.life / g.maxLife;
-                const alpha = ratio * 0.42 * g.intensity;
+                const alpha = ratio * 0.64 * g.intensity;
                 const barW = (13.6 + g.intensity * 1.4) * (0.85 + 0.15 * ratio);
 
                 ctx.save();
@@ -17288,7 +17288,7 @@
 
                 ctx.fillStyle = `rgba(255, 23, 68, ${alpha.toFixed(3)})`;
                 ctx.beginPath();
-                ctx.roundRect(-15.0, -barW * 0.5, 2.2, barW, 1.1);
+                ctx.roundRect(-15.0, -barW * 0.5, 2.8, barW, 1.1);
                 ctx.fill();
 
                 ctx.restore();
@@ -17317,14 +17317,14 @@
           if (rawLit && state.isRunning && !state.countdownActive) {
             const lastPos = this._lastHorizGhostPos;
             const moved = lastPos ? Math.hypot(this.x - lastPos.x, this.y - lastPos.y) : Infinity;
-            if (moved >= 3.5) {
+            if (moved >= 2.2) {
               horizontalGhosts.push({
                 x: this.x,
                 y: this.y,
                 angle: this.angle,
                 intensity: glow,
-                life: 0.24,
-                maxLife: 0.24
+                life: 0.38,
+                maxLife: 0.38
               });
               if (horizontalGhosts.length > 220) horizontalGhosts.shift();
               this._lastHorizGhostPos = { x: this.x, y: this.y };
