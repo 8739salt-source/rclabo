@@ -15655,6 +15655,187 @@
     // =========================================================================
     // 【ブレーキランプ完全正確化・統合判定 ＆ 二重描画解消パッチ（v14.90）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【本体PID連動・スリップ早期離脱＆めり込み防止ダイレクトレーン変更パッチ（v14.92）】
+    // =========================================================================
+    (function initDirectPidSlipExit() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を v14.92 に更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) {
+        badge.textContent = 'v14.92';
+      }
+
+      const ONE_CAR_LEN = 24;
+      const TRIGGER_DIST = ONE_CAR_LEN * 3.2;   // 76.8px（3.2台分手前から確実に車線変更開始）
+      const CLEAR_PASS_DIST = ONE_CAR_LEN * 1.4; // 33.6px前に出て抜き切るまで維持
+      const HARD_BUFFER_DIST = 26.0;             // 絶対にこれ以上は真後ろに詰めさせない安全距離
+
+      // 2. 本体 RCCar.prototype.update の実行直前に、追い越し目標レーンを本体AIへ直接注入
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          // 早期追い越しレーンが決まっている場合、本体AIの battleOffset とフラグを直接上書きして横へ誘導
+          if (this.directPassTargetId !== undefined && this.directPassTargetId !== null && Number.isFinite(this.directPassLaneLat)) {
+            this.isOvertaking = true;
+            this.isSideBySide = true;
+            this.targetBattleOffset = this.directPassLaneLat;
+            // 応答遅れを防ぐため battleOffset 自体も素早く目標レーンへ近づける
+            this.battleOffset = safeNum(this.battleOffset, 0) + (this.directPassLaneLat - safeNum(this.battleOffset, 0)) * Math.min(1, dt * 10.0);
+          }
+          return _prevUpdate.apply(this, arguments);
+        };
+      }
+
+      // 3. 毎フレームの追い越し開始判定＆速度ベクトル連動ループ
+      let lastTime = performance.now();
+
+      function stepDirectSlipExit(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+        lastTime = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepDirectSlipExit);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepDirectSlipExit);
+          return;
+        }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseBrake = Math.max(50, safeNum(state.carSpec?.brake, 440));
+
+        const carInfos = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          return { car, info };
+        }).filter(Boolean);
+
+        carInfos.forEach(({ car, info }) => {
+          if (safeNum(car.crashNoControlTimer, 0) > 0) {
+            car.directPassTargetId = null;
+            return;
+          }
+
+          const curSpd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          if (curSpd < 50) return;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+
+          // 【A】すでに追い越しレーンへ移行中の場合
+          if (car.directPassTargetId !== undefined && car.directPassTargetId !== null) {
+            const targetObj = carInfos.find(item => item.car.id === car.directPassTargetId);
+            if (targetObj && !car.brakeLightOn) {
+              const other = targetObj.car;
+              const dx = other.x - car.x, dy = other.y - car.y;
+              const fwd = dx * fx + dy * fy;
+              const lat = dx * rx + dy * ry;
+
+              if (fwd > -CLEAR_PASS_DIST && fwd < 95) {
+                const targetLat = safeNum(car.directPassLaneLat, info.signedLat);
+                const latDiff = targetLat - info.signedLat;
+
+                // 車体の向きと速度ベクトル(vx, vy)の両方を滑らかに目標レーンへ回転させてタイムラグを解消
+                const desiredAngle = Math.atan2(info.sample.ty, info.sample.tx) + Math.max(-0.38, Math.min(0.38, latDiff / Math.max(18, trkWidth * 0.35)));
+                let angDiff = desiredAngle - car.angle;
+                while (angDiff > Math.PI) angDiff -= Math.PI * 2;
+                while (angDiff < -Math.PI) angDiff += Math.PI * 2;
+
+                const turnStep = angDiff * Math.min(1, dt * 6.5);
+                car.angle += turnStep;
+                if (Number.isFinite(car.vx) && Number.isFinite(car.vy)) {
+                  const c = Math.cos(turnStep), sn = Math.sin(turnStep);
+                  const nvx = car.vx * c - car.vy * sn;
+                  const nvy = car.vx * sn + car.vy * c;
+                  car.vx = nvx;
+                  car.vy = nvy;
+                }
+
+                // 古いスリップ処理による真後ろへの吸い戻しを無効化
+                car.passingTargetId = other.id;
+                car.passingLaneLat = targetLat;
+
+                // 横へ出切る前に万が一真後ろ(26px未満)で詰まりそうになったら一瞬だけ速度を合わせて接触回避
+                if (fwd > 10 && fwd < HARD_BUFFER_DIST && Math.abs(lat) < 13) {
+                  const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+                  if (curSpd > otherSpd) {
+                    const safeSpd = Math.max(otherSpd * 0.96, curSpd - baseBrake * 1.1 * dt);
+                    const sc = safeSpd / Math.max(1, curSpd);
+                    if (Number.isFinite(car.vx)) car.vx *= sc;
+                    if (Number.isFinite(car.vy)) car.vy *= sc;
+                    car.speed = safeSpd;
+                  }
+                }
+                return;
+              }
+            }
+            car.directPassTargetId = null;
+            car.earlyExitTargetId = null;
+          }
+
+          // 【B】前方にいる車を検知（3.2台分 = 76.8px 以内に入ったら即座に隣レーンへ退避・追い越し開始）
+          if (car.brakeLightOn) return;
+          const curPt = s[info.index];
+          const curRelCurv = curPt ? Math.min(1.0, safeNum(curPt.absCurv, 0) / maxCurv) : 0;
+          if (curRelCurv > 0.42) return;
+
+          let frontTarget = null;
+          let minFwd = Infinity;
+
+          carInfos.forEach(({ car: other, info: oInfo }) => {
+            if (other === car) return;
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            if (fwd > 12 && fwd <= TRIGGER_DIST && Math.abs(lat) < 22) {
+              let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+              if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+              if (angDiff < 0.60 && fwd < minFwd) {
+                minFwd = fwd;
+                frontTarget = { other, oInfo, fwd, lat };
+              }
+            }
+          });
+
+          if (frontTarget) {
+            const { other, oInfo, fwd, lat } = frontTarget;
+            const otherSpd = Math.hypot(safeNum(other.vx, 0), safeNum(other.vy, 0)) || safeNum(other.speed, 0);
+
+            // スリップ中、または相手より少しでも速い（あるいは車間45px未満まで詰まった）場合は即座に横へ出る
+            if (car.slipstreamActive || curSpd > otherSpd * 0.96 || fwd < 45) {
+              const spacePos = (halfTrack - 6) - oInfo.signedLat;
+              const spaceNeg = oInfo.signedLat - (-halfTrack + 6);
+              const side = spacePos >= spaceNeg ? 1 : -1;
+              // 相手から確実に横へ離れたレーン（コース端ギリギリまで活用）を設定
+              const desiredLane = oInfo.signedLat + side * Math.max(20, trkWidth * 0.36);
+
+              car.directPassTargetId = other.id;
+              car.directPassLaneLat = Math.max(-(halfTrack - 6), Math.min(halfTrack - 6, desiredLane));
+              car.passingTargetId = other.id;
+              car.passingLaneLat = car.directPassLaneLat;
+            }
+          }
+        });
+
+        requestAnimationFrame(stepDirectSlipExit);
+      }
+
+      requestAnimationFrame(stepDirectSlipExit);
+    })();
+    // =========================================================================
+    // 【本体PID連動・スリップ早期離脱＆めり込み防止ダイレクトレーン変更パッチ（v14.92）】 ここまで
+    // =========================================================================
+
 
   </script>
 </body>
