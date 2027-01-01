@@ -16218,6 +16218,700 @@
     // =========================================================================
     // 【速度差連動・スリップ戦略分岐（速い車は後ろにつかず並走・互角のみスリップ活用）（v14.98）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【v14.99 パート1/4：バトル・性格設定初期化 ＆ 本体AI干渉遮断】
+    // =========================================================================
+    (function initV1499Part1() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v14.99';
+
+      state.battleCfg = Object.assign({
+        switchSensitivityPct: 100, // 逆サイド切り替え感度 (0〜150%)
+        passSpeedDiffPct: 6,       // 並走突入の速度差基準 (2〜20%)
+        feintStrengthPct: 70       // イン窺い・揺さぶり強さ (0〜100%)
+      }, state.battleCfg || {});
+
+      const PERSONALITY_PRESETS = {
+        standard: { name: '標準',   aggression: 50, linePref: 0,   skill: 0,  kp: 0.00,  kd: 0.00,  speed: 0.00,  lineBias: 0.00 },
+        aggr:     { name: '攻撃型', aggression: 88, linePref: 25,  skill: 3,  kp: 0.22,  kd: -0.04, speed: 0.05,  lineBias: 0.06 },
+        safe:     { name: '安定型', aggression: 22, linePref: -20, skill: -2, kp: -0.15, kd: 0.12,  speed: -0.04, lineBias: -0.08 },
+        apex:     { name: 'イン派', aggression: 72, linePref: 75,  skill: 2,  kp: 0.14,  kd: 0.06,  speed: 0.03,  lineBias: 0.12 },
+        smooth:   { name: '精密派', aggression: 45, linePref: -35, skill: 2,  kp: -0.05, kd: 0.18,  speed: 0.02,  lineBias: -0.06 },
+        turbo:    { name: '高速派', aggression: 78, linePref: 10,  skill: 5,  kp: 0.10,  kd: 0.02,  speed: 0.07,  lineBias: 0.00 }
+      };
+      const DEFAULT_TYPE_BY_ID = { 1: 'standard', 2: 'safe', 3: 'aggr', 4: 'apex', 5: 'smooth', 6: 'turbo' };
+
+      window.__v1499PersonalityPresets = PERSONALITY_PRESETS;
+      state.carPersonalities = state.carPersonalities || {};
+      for (let id = 1; id <= 6; id++) {
+        if (!state.carPersonalities[id]) {
+          const pKey = DEFAULT_TYPE_BY_ID[id] || 'standard';
+          const base = PERSONALITY_PRESETS[pKey];
+          state.carPersonalities[id] = {
+            typeKey: pKey,
+            aggression: base.aggression,
+            linePref: base.linePref,
+            skill: base.skill
+          };
+        }
+      }
+
+      window.applyPersonalityToCar = function(car) {
+        if (!car || !state.carPersonalities[car.id]) return;
+        const p = state.carPersonalities[car.id];
+        const base = PERSONALITY_PRESETS[p.typeKey] || PERSONALITY_PRESETS.standard;
+
+        const aggrNorm = (safeNum(p.aggression, 50) - 50) / 50;
+        const lineNorm = safeNum(p.linePref, 0) / 100;
+        const skillNorm = safeNum(p.skill, 0) / 100;
+
+        if (!car.aiOffset) car.aiOffset = {};
+        car.aiOffset.kp = base.kp + aggrNorm * 0.15;
+        car.aiOffset.kd = base.kd - aggrNorm * 0.06;
+        car.aiOffset.speed = base.speed + skillNorm + aggrNorm * 0.025;
+        car.aiOffset.lineBias = lineNorm * 0.25;
+        car.label = `#${car.id} ${base.name}`;
+      };
+
+      window.syncAllCarPersonalities = function() {
+        if (Array.isArray(state.cars)) state.cars.forEach(window.applyPersonalityToCar);
+        if (typeof renderCarRoster === 'function') {
+          try { renderCarRoster(); } catch (e) {}
+        }
+      };
+
+      if (typeof RCCar !== 'undefined' && RCCar.prototype && typeof RCCar.prototype.update === 'function') {
+        const _prevUpdate = RCCar.prototype.update;
+        RCCar.prototype.update = function(dt, allCars) {
+          window.applyPersonalityToCar(this);
+
+          // 過去の4パッチ（追い越し・ゴム紐ステア）の干渉を遮断
+          this.directPassTargetId = null;
+          this.earlyExitTargetId = null;
+          this.cleanPassTargetId = null;
+          this.passingTargetId = null;
+          this.smoothPassOffset = 0;
+          if (this.overtakenImmunityMap && typeof this.overtakenImmunityMap.clear === 'function') {
+            this.overtakenImmunityMap.clear();
+          }
+
+          // 追い越し・並走中は理想ラインへの引力を一時カット
+          const origAgg = state.ai ? state.ai.racingLineAgg : 1.0;
+          const cutIdealLine = Boolean(this._hasMasterLane && this._cutIdealLineAttractor);
+
+          if (this._hasMasterLane && Number.isFinite(this._masterLaneLat)) {
+            this.isOvertaking = Boolean(this._masterIsOvertaking);
+            this.isSideBySide = Boolean(this._masterIsSideBySide);
+            this.targetBattleOffset = this._masterLaneLat;
+            this.battleOffset = safeNum(this.battleOffset, 0) + (this._masterLaneLat - safeNum(this.battleOffset, 0)) * Math.min(1, dt * 9.5);
+          }
+
+          if (cutIdealLine && state.ai) state.ai.racingLineAgg = 0;
+          try {
+            return _prevUpdate.apply(this, arguments);
+          } finally {
+            if (cutIdealLine && state.ai) state.ai.racingLineAgg = origAgg;
+          }
+        };
+      }
+    })();
+    // =========================================================================
+    // 【v14.99 パート2A/4：バトルAI前半（状況認識・並走・旋回限界先読み）】
+    // =========================================================================
+    (function initV1499Part2() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      const SIDE_LANE_GAP = 19.5;
+      const TTN_PULL_DIST = 38.0;
+      const BLOCK_SAFE_DIST = 44.0;
+      const blockStateMap = new Map();
+      let lastBattleTick = performance.now();
+
+      function stepPersonalityBattleEngine(now) {
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastBattleTick) / 1000));
+        lastBattleTick = now;
+
+        if (!state || !state.isRunning || state.mode !== 'sim' || state.countdownActive || !Array.isArray(state.cars)) {
+          requestAnimationFrame(stepPersonalityBattleEngine);
+          return;
+        }
+
+        const s = state.trackSamples;
+        const n = s ? s.length : 0;
+        if (n < 12 || safeNum(state.launchHoldTimer, 0) > 0.5) {
+          requestAnimationFrame(stepPersonalityBattleEngine);
+          return;
+        }
+
+        const trkWidth = Math.max(20, safeNum(state.trackWidth, 96));
+        const halfTrack = trkWidth * 0.5;
+        const maxCurv = Math.max(0.0005, safeNum(state.maxRaceCurv, 0.015));
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
+        const baseAccel = Math.max(50, safeNum(state.carSpec?.accel, 300));
+        const baseGrip = Math.max(1.0, safeNum(state.carSpec?.grip, 7.2));
+        const surfGrip = Math.max(0.2, safeNum(state.surfaceGrip, 1.0));
+        const boostRatio = Math.max(0, safeNum(state.slipBoostPct, 8)) / 100;
+
+        const switchSens = Math.max(0, safeNum(state.battleCfg?.switchSensitivityPct, 100)) / 100;
+        const speedDiffReq = Math.max(0.01, safeNum(state.battleCfg?.passSpeedDiffPct, 6) / 100);
+        const feintPower = Math.max(0, safeNum(state.battleCfg?.feintStrengthPct, 70)) / 100;
+
+        const snapshot = state.cars.map(car => {
+          if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y) || !Number.isFinite(car.angle)) return null;
+          const info = getNearestTrackInfo(car.x, car.y);
+          const spd = Math.hypot(safeNum(car.vx, 0), safeNum(car.vy, 0)) || safeNum(car.speed, 0);
+          return { car, info, spd };
+        }).filter(Boolean);
+
+        snapshot.forEach(({ car, info, spd }) => {
+          car._hasMasterLane = false;
+          car._cutIdealLineAttractor = false;
+          car._masterIsOvertaking = false;
+          car._masterIsSideBySide = false;
+
+          if (safeNum(car.crashNoControlTimer, 0) > 0 || spd < 45) return;
+
+          const pCfg = state.carPersonalities?.[car.id] || { aggression: 50, linePref: 0, skill: 0 };
+          const aggrRatio = Math.max(0, Math.min(1, safeNum(pCfg.aggression, 50) / 100));
+          const linePrefNorm = safeNum(pCfg.linePref, 0) / 100;
+
+          const fx = Math.cos(car.angle), fy = Math.sin(car.angle);
+          const rx = -fy, ry = fx;
+          const isMain = (car.id === 1 || car.isMain === true);
+          const spdMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.maxSpeed, 1.0);
+          const accMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.accel, 1.0);
+          const gripMult = isMain ? 1.0 : safeNum(car.randomSpecMult && car.randomSpecMult.grip, 1.0);
+          const myTop = maxSpd * spdMult;
+          const myEffectiveGrip = baseGrip * surfGrip * gripMult;
+
+          let aheadCurvSum = 0;
+          let aheadMaxAbsCurv = 0;
+          for (let k = 4; k <= 26; k += 2) {
+            const c = safeNum(s[(info.index + k) % n]?.curvature, 0);
+            aheadCurvSum += c;
+            if (Math.abs(c) > aheadMaxAbsCurv) aheadMaxAbsCurv = Math.abs(c);
+          }
+          const cornerInsideSign = aheadCurvSum >= 0 ? 1 : -1;
+          const aheadRelCurv = Math.min(1.0, aheadMaxAbsCurv / maxCurv);
+          const curRelCurv = Math.min(1.0, safeNum(s[info.index]?.absCurv, 0) / maxCurv);
+          const isInCorner = curRelCurv > 0.28;
+
+          let sideCar = null, minSideLat = Infinity;
+          let frontCar = null, minFrontFwd = Infinity;
+
+          for (let i = 0; i < snapshot.length; i++) {
+            const otherObj = snapshot[i];
+            const other = otherObj.car;
+            if (other === car) continue;
+
+            const dx = other.x - car.x, dy = other.y - car.y;
+            const fwd = dx * fx + dy * fy;
+            const lat = dx * rx + dy * ry;
+
+            let angDiff = Math.abs(car.angle - other.angle) % (Math.PI * 2);
+            if (angDiff > Math.PI) angDiff = Math.PI * 2 - angDiff;
+            if (angDiff > 0.70) continue;
+
+            if (fwd >= -24 && fwd <= 26 && Math.abs(lat) < trkWidth * 0.75 && Math.abs(lat) < minSideLat) {
+              minSideLat = Math.abs(lat);
+              sideCar = { other, oInfo: otherObj.info, oSpd: otherObj.spd, fwd, lat };
+            }
+            if (fwd > 16 && fwd < 115 && Math.abs(lat) < trkWidth * 0.70 && fwd < minFrontFwd) {
+              minFrontFwd = fwd;
+              frontCar = { other, oInfo: otherObj.info, oSpd: otherObj.spd, fwd, lat };
+            }
+          }
+
+          // 【1】サイドバイサイド（並走）レーン固定
+          if (sideCar) {
+            const { oInfo } = sideCar;
+            const mySideSign = (info.signedLat >= oInfo.signedLat) ? 1 : -1;
+            const safeMaxLat = halfTrack - 7;
+            const targetLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + mySideSign * SIDE_LANE_GAP));
+
+            car._hasMasterLane = true;
+            car._cutIdealLineAttractor = true;
+            car._masterLaneLat = targetLat;
+            car._masterIsSideBySide = true;
+            car._masterIsOvertaking = sideCar.fwd > 0;
+
+            const latDiff = targetLat - info.signedLat;
+            car.angle += Math.max(-0.24, Math.min(0.24, latDiff / Math.max(20, trkWidth * 0.40))) * dt * 2.6;
+            return;
+          }
+          // 【2】前方車両へのアプローチ ＆ 旋回限界先読みによる逆サイド切り替え
+          if (frontCar) {
+            const { other, oInfo, oSpd, fwd, lat } = frontCar;
+            const safeMaxLat = halfTrack - 7;
+            const spacePos = safeMaxLat - oInfo.signedLat;
+            const spaceNeg = oInfo.signedLat - (-safeMaxLat);
+
+            const preferInside = (linePrefNorm >= -0.15);
+            let chosenSide = preferInside ? cornerInsideSign : -cornerInsideSign;
+
+            if (chosenSide === 1 && spacePos < 17) chosenSide = spaceNeg >= 17 ? -1 : (spacePos >= spaceNeg ? 1 : -1);
+            else if (chosenSide === -1 && spaceNeg < 17) chosenSide = spacePos >= 17 ? 1 : (spacePos >= spaceNeg ? 1 : -1);
+
+            // 旋回限界先読み：そのままの速度とイン側ラインでは曲がりきれないか判定
+            const isTargetingInside = (chosenSide === cornerInsideSign);
+            if (switchSens > 0.05 && aheadRelCurv > 0.35 && isTargetingInside) {
+              const radiusPenalty = 0.72;
+              const safeCornerLimit = Math.sqrt(myEffectiveGrip * 56.0 * (1.0 / Math.max(0.002, aheadMaxAbsCurv)) * radiusPenalty);
+              const courageFactor = 0.88 + aggrRatio * 0.24;
+              const speedExcessRatio = spd / Math.max(60, safeCornerLimit * courageFactor);
+
+              if (speedExcessRatio * switchSens > 1.02) {
+                const oppSide = -chosenSide;
+                const oppSpace = oppSide === 1 ? spacePos : spaceNeg;
+                if (oppSpace >= 16) chosenSide = oppSide;
+              }
+            }
+
+            const isBoosted = safeNum(car.comebackBoostTimer, 0) > 0;
+            const isClearlyFaster = (spd > oSpd * (1.0 + speedDiffReq)) || (myTop > oSpd * (1.0 + speedDiffReq + 0.02)) || isBoosted;
+
+            if (isClearlyFaster) {
+              const passLane = (Math.abs(lat) >= 16.0 && Math.sign(lat) === chosenSide)
+                ? info.signedLat
+                : Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + chosenSide * (SIDE_LANE_GAP + 2.5)));
+
+              car._hasMasterLane = true;
+              car._cutIdealLineAttractor = true;
+              car._masterLaneLat = passLane;
+              car._masterIsOvertaking = true;
+
+              if (Math.abs(lat) >= 12.0 && !car.brakeLightOn) {
+                const passTop = Math.max(myTop * (1.0 + boostRatio * 0.5), oSpd * 1.08);
+                if (spd < passTop) {
+                  const nextSpd = Math.min(passTop, spd + baseAccel * accMult * 0.45 * dt);
+                  const sc = nextSpd / Math.max(1, spd);
+                  if (Number.isFinite(car.vx)) car.vx *= sc;
+                  if (Number.isFinite(car.vy)) car.vy *= sc;
+                  car.speed = nextSpd;
+                }
+              }
+              return;
+            }
+
+            if (fwd > TTN_PULL_DIST) {
+              const peekDist = (isInCorner && feintPower > 0) ? (cornerInsideSign * 8.0 * feintPower) : 0;
+              car._hasMasterLane = true;
+              car._cutIdealLineAttractor = true;
+              car._masterLaneLat = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + peekDist));
+
+              if (other.brakeLightOn && fwd > (36 - aggrRatio * 8) && spd > oSpd) {
+                car.brakeLightOn = false;
+                car.isBrakingNow = false;
+              }
+              return;
+            } else if (!isInCorner && !car.brakeLightOn) {
+              const jumpLane = Math.max(-safeMaxLat, Math.min(safeMaxLat, oInfo.signedLat + chosenSide * (SIDE_LANE_GAP + 2.5)));
+              car._hasMasterLane = true;
+              car._cutIdealLineAttractor = true;
+              car._masterLaneLat = jumpLane;
+              car._masterIsOvertaking = true;
+              return;
+            }
+          }
+
+          // 【3】抜き切り後の安全カバーリング
+          const blk = blockStateMap.get(car.id);
+          if (blk && blk.timer > 0) {
+            blk.timer = Math.max(0, blk.timer - dt);
+            const behindObj = snapshot.find(item => item.car.id === blk.targetId);
+            if (behindObj && !isInCorner && !car.brakeLightOn && aggrRatio >= 0.35) {
+              const dx = behindObj.car.x - car.x, dy = behindObj.car.y - car.y;
+              const fwdBehind = dx * fx + dy * fy;
+              if (fwdBehind <= -BLOCK_SAFE_DIST && fwdBehind >= -95) {
+                car._hasMasterLane = true;
+                car._cutIdealLineAttractor = true;
+                car._masterLaneLat = Math.max(-(halfTrack - 7), Math.min(halfTrack - 7, behindObj.info.signedLat));
+              }
+            }
+          }
+        });
+
+        for (let i = 0; i < snapshot.length; i++) {
+          for (let j = i + 1; j < snapshot.length; j++) {
+            const A = snapshot[i], B = snapshot[j];
+            const dx = B.car.x - A.car.x, dy = B.car.y - A.car.y;
+            if (Math.hypot(dx, dy) > 90) continue;
+            const fwdB = dx * Math.cos(A.car.angle) + dy * Math.sin(A.car.angle);
+            if (fwdB <= -BLOCK_SAFE_DIST && A.spd >= B.spd * 0.98 && !blockStateMap.has(A.car.id)) {
+              blockStateMap.set(A.car.id, { targetId: B.car.id, timer: 1.8 });
+            } else if (fwdB >= BLOCK_SAFE_DIST && B.spd >= A.spd * 0.98 && !blockStateMap.has(B.car.id)) {
+              blockStateMap.set(B.car.id, { targetId: A.car.id, timer: 1.8 });
+            }
+          }
+        }
+
+        requestAnimationFrame(stepPersonalityBattleEngine);
+      }
+
+      requestAnimationFrame(stepPersonalityBattleEngine);
+    })();
+    // =========================================================================
+    // 【v14.99 パート3/4：「バトル」タブHTML構築 ＆ 共通設定スライダー】
+    // =========================================================================
+    (function initV1499Part3() {
+      const BATTLE_STORAGE_KEY = 'rc_circuit_battle_personality_v1';
+
+      // ローカルストレージからの初期読み込み
+      try {
+        const raw = localStorage.getItem(BATTLE_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.battleCfg && state.battleCfg) Object.assign(state.battleCfg, parsed.battleCfg);
+          if (parsed.carPersonalities && state.carPersonalities) {
+            for (let id = 1; id <= 6; id++) {
+              if (parsed.carPersonalities[id]) {
+                state.carPersonalities[id] = Object.assign({}, state.carPersonalities[id], parsed.carPersonalities[id]);
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
+      window.saveBattlePersonalityStorage = function() {
+        try {
+          localStorage.setItem(BATTLE_STORAGE_KEY, JSON.stringify({
+            battleCfg: state.battleCfg,
+            carPersonalities: state.carPersonalities
+          }));
+        } catch (e) {}
+      };
+
+      window.mountV1499BattleTab = function() {
+        const sidebar = document.getElementById('sidebar');
+        const tabAi = document.getElementById('tab-ai');
+        if (!sidebar || !tabAi || !tabAi.parentElement) return;
+
+        const tabBtns = Array.from(sidebar.querySelectorAll('button.sidebar-tab'));
+        if (tabBtns.length === 0) return;
+        const btnBar = tabBtns[0].parentElement;
+
+        let battleTabBtn = document.getElementById('tab-btn-battle');
+        if (!battleTabBtn) {
+          battleTabBtn = document.createElement('button');
+          battleTabBtn.id = 'tab-btn-battle';
+          battleTabBtn.type = 'button';
+          battleTabBtn.className = 'sidebar-tab flex-1 py-2 text-[10px] font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200';
+          battleTabBtn.innerHTML = '<i class="fa-solid fa-flag-checkered mr-0.5"></i>バトル';
+
+          const commBtn = document.getElementById('tab-btn-commentary');
+          if (commBtn) btnBar.insertBefore(battleTabBtn, commBtn);
+          else btnBar.appendChild(battleTabBtn);
+
+          Array.from(btnBar.querySelectorAll('button')).forEach(b => {
+            b.style.fontSize = '10px';
+            b.style.paddingLeft = '3px';
+            b.style.paddingRight = '3px';
+            b.style.whiteSpace = 'nowrap';
+          });
+        }
+
+        let battlePane = document.getElementById('tab-battle');
+        if (!battlePane) {
+          battlePane = document.createElement('div');
+          battlePane.id = 'tab-battle';
+          battlePane.className = tabAi.className;
+          battlePane.classList.add('hidden');
+          tabAi.parentElement.appendChild(battlePane);
+
+          battlePane.innerHTML = `
+            <div class="bg-slate-950/75 border border-amber-500/35 rounded-xl p-2.5 space-y-2.5 text-xs">
+              <div class="text-[10px] font-bold text-amber-300 uppercase tracking-wider">
+                <i class="fa-solid fa-shuffle mr-1"></i>共通オーバーテイク＆ライン判断
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">逆サイド切り替え感度</span>
+                  <span id="val-bt-switch" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.battleCfg.switchSensitivityPct)}%</span>
+                </div>
+                <input id="inp-bt-switch" type="range" min="0" max="150" step="5" value="${state.battleCfg.switchSensitivityPct}" />
+                <div class="flex justify-between text-[9px] text-slate-500 mt-0.5"><span>0% 強引突っ込み</span><span>100% 標準</span><span>150% 早めクロス</span></div>
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">並走突入の速度差基準</span>
+                  <span id="val-bt-spddiff" class="font-mono-tech text-amber-300 font-bold">+${Math.round(state.battleCfg.passSpeedDiffPct)}%</span>
+                </div>
+                <input id="inp-bt-spddiff" type="range" min="2" max="20" step="1" value="${state.battleCfg.passSpeedDiffPct}" />
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">イン窺い・揺さぶり強さ</span>
+                  <span id="val-bt-feint" class="font-mono-tech text-amber-300 font-bold">${Math.round(state.battleCfg.feintStrengthPct)}%</span>
+                </div>
+                <input id="inp-bt-feint" type="range" min="0" max="100" step="5" value="${state.battleCfg.feintStrengthPct}" />
+              </div>
+            </div>
+
+            <div class="bg-slate-950/75 border border-cyan-500/35 rounded-xl p-2.5 space-y-2.5 text-xs mt-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
+                  <i class="fa-solid fa-user-astronaut mr-1"></i>ドライバー別 性格カスタマイズ
+                </span>
+                <span id="bt-selected-driver-name" class="text-[10px] font-bold text-slate-200"></span>
+              </div>
+              <div id="bt-car-selector-grid" class="grid grid-cols-6 gap-1"></div>
+              <div>
+                <span class="text-[10px] text-slate-400 block mb-1">性格ベースタイプ</span>
+                <div id="bt-preset-grid" class="grid grid-cols-3 gap-1"></div>
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">攻撃性（突っ込み・ブロック）</span>
+                  <span id="val-drv-aggr" class="font-mono-tech text-rose-300 font-bold">50%</span>
+                </div>
+                <input id="inp-drv-aggr" type="range" min="0" max="100" step="2" value="50" />
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">ライン好み（アウト ⇔ イン）</span>
+                  <span id="val-drv-line" class="font-mono-tech text-cyan-300 font-bold">0</span>
+                </div>
+                <input id="inp-drv-line" type="range" min="-100" max="100" step="5" value="0" />
+                <div class="flex justify-between text-[9px] text-slate-500 mt-0.5"><span>-100 アウト/クロス</span><span>0 中立</span><span>+100 イン刺し</span></div>
+              </div>
+              <div>
+                <div class="flex justify-between mb-0.5">
+                  <span class="text-slate-300">ドライバー腕前補正</span>
+                  <span id="val-drv-skill" class="font-mono-tech text-emerald-300 font-bold">0%</span>
+                </div>
+                <input id="inp-drv-skill" type="range" min="-10" max="10" step="1" value="0" />
+              </div>
+            </div>
+          `;
+
+          battleTabBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            sidebar.querySelectorAll('button.sidebar-tab').forEach(b => {
+              b.classList.remove('border-cyan-500', 'text-cyan-400');
+              b.classList.add('border-transparent', 'text-slate-400');
+            });
+            battleTabBtn.classList.add('border-cyan-500', 'text-cyan-400');
+            battleTabBtn.classList.remove('border-transparent', 'text-slate-400');
+
+            sidebar.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+            battlePane.classList.remove('hidden');
+            if (typeof window.refreshV1499BattleEditors === 'function') window.refreshV1499BattleEditors();
+          });
+
+          tabBtns.forEach(other => {
+            if (other === battleTabBtn) return;
+            other.addEventListener('click', () => {
+              battlePane.classList.add('hidden');
+              battleTabBtn.classList.remove('border-cyan-500', 'text-cyan-400');
+              battleTabBtn.classList.add('border-transparent', 'text-slate-400');
+            }, true);
+          });
+
+          const swInp = document.getElementById('inp-bt-switch'), swVal = document.getElementById('val-bt-switch');
+          const sdInp = document.getElementById('inp-bt-spddiff'), sdVal = document.getElementById('val-bt-spddiff');
+          const fnInp = document.getElementById('inp-bt-feint'), fnVal = document.getElementById('val-bt-feint');
+
+          swInp.oninput = () => {
+            state.battleCfg.switchSensitivityPct = parseFloat(swInp.value) || 0;
+            swVal.textContent = `${Math.round(state.battleCfg.switchSensitivityPct)}%`;
+            window.saveBattlePersonalityStorage();
+          };
+          sdInp.oninput = () => {
+            state.battleCfg.passSpeedDiffPct = parseFloat(sdInp.value) || 6;
+            sdVal.textContent = `+${Math.round(state.battleCfg.passSpeedDiffPct)}%`;
+            window.saveBattlePersonalityStorage();
+          };
+          fnInp.oninput = () => {
+            state.battleCfg.feintStrengthPct = parseFloat(fnInp.value) || 0;
+            fnVal.textContent = `${Math.round(state.battleCfg.feintStrengthPct)}%`;
+            window.saveBattlePersonalityStorage();
+          };
+        }
+      };
+    })();
+    // =========================================================================
+    // 【v14.99 パート4/4：実況タブ同期 ＆ 各車性格エディタ操作 ＆ 保存連携】
+    // =========================================================================
+    (function initV1499Part4() {
+      let selectedCarId = 1;
+
+      const PRESET_LIST = [
+        { key: 'standard', label: '標準',   aggression: 50, linePref: 0,   skill: 0 },
+        { key: 'aggr',     label: '攻撃型', aggression: 88, linePref: 25,  skill: 3 },
+        { key: 'safe',     label: '安定型', aggression: 22, linePref: -20, skill: -2 },
+        { key: 'apex',     label: 'イン派', aggression: 72, linePref: 75,  skill: 2 },
+        { key: 'smooth',   label: '精密派', aggression: 45, linePref: -35, skill: 2 },
+        { key: 'turbo',    label: '高速派', aggression: 78, linePref: 10,  skill: 5 }
+      ];
+
+      // 実況タブのドライバー設定（ゼッケン#badge・表示名display・実際の車体色）と完全同期
+      function getSyncedDriverInfo(id) {
+        const prof = state.driverProfiles && state.driverProfiles[id];
+        const badge = (prof && prof.badge && prof.badge.trim()) ? prof.badge.trim() : `#${id}`;
+        const disp = (prof && prof.display && prof.display.trim()) ? prof.display.trim() : `${id}号車`;
+        const defaultColors = ['#38bdf8', '#f43f5e', '#a855f7', '#10b981', '#f97316', '#f8fafc'];
+        const carObj = Array.isArray(state.cars) ? (state.cars.find(c => c && c.id === id) || state.cars[id - 1]) : null;
+        const color = (carObj && carObj.color) ? carObj.color : defaultColors[id - 1];
+        return { badge, disp, color };
+      }
+
+      window.refreshV1499BattleEditors = function() {
+        const gridEl = document.getElementById('bt-car-selector-grid');
+        const presetEl = document.getElementById('bt-preset-grid');
+        const nameLbl = document.getElementById('bt-selected-driver-name');
+        if (!gridEl || !presetEl) return;
+
+        // #1〜#6 選択ボタン（実況タブのゼッケン badge と色をリアルタイム反映）
+        gridEl.innerHTML = '';
+        for (let id = 1; id <= 6; id++) {
+          const info = getSyncedDriverInfo(id);
+          const isSel = (id === selectedCarId);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = isSel
+            ? 'py-1 px-1 rounded bg-cyan-600 text-white font-mono-tech font-bold text-[10px] ring-1 ring-cyan-300 flex items-center justify-center gap-1 truncate'
+            : 'py-1 px-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 font-mono-tech text-[10px] border border-slate-700 flex items-center justify-center gap-1 truncate';
+          btn.innerHTML = `<span class="w-1.5 h-1.5 rounded-full shrink-0" style="background:${info.color}"></span><span class="truncate">${info.badge}</span>`;
+          btn.onclick = () => {
+            selectedCarId = id;
+            window.refreshV1499BattleEditors();
+          };
+          gridEl.appendChild(btn);
+        }
+
+        // 選択中ドライバーの名前表示（実況タブの表示名・ゼッケンと同期）
+        const selInfo = getSyncedDriverInfo(selectedCarId);
+        if (nameLbl) {
+          nameLbl.innerHTML = `<span class="inline-block w-2 h-2 rounded-full mr-1" style="background:${selInfo.color}"></span>${selInfo.badge} ${selInfo.disp}`;
+        }
+
+        // 性格プリセットボタン群
+        const curP = state.carPersonalities?.[selectedCarId] || { typeKey: 'standard', aggression: 50, linePref: 0, skill: 0 };
+        presetEl.innerHTML = '';
+        PRESET_LIST.forEach(pr => {
+          const isAct = (curP.typeKey === pr.key);
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = isAct
+            ? 'py-1 rounded bg-cyan-600/90 text-white font-bold text-[10px] shadow'
+            : 'py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 text-[10px] border border-slate-700';
+          b.textContent = pr.label;
+          b.onclick = () => {
+            state.carPersonalities[selectedCarId] = {
+              typeKey: pr.key,
+              aggression: pr.aggression,
+              linePref: pr.linePref,
+              skill: pr.skill
+            };
+            if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+            if (typeof window.saveBattlePersonalityStorage === 'function') window.saveBattlePersonalityStorage();
+            window.refreshV1499BattleEditors();
+          };
+          presetEl.appendChild(b);
+        });
+
+        // スライダー位置と数値テキストを同期
+        const agInp = document.getElementById('inp-drv-aggr'), agVal = document.getElementById('val-drv-aggr');
+        const lnInp = document.getElementById('inp-drv-line'), lnVal = document.getElementById('val-drv-line');
+        const skInp = document.getElementById('inp-drv-skill'), skVal = document.getElementById('val-drv-skill');
+        if (agInp) { agInp.value = String(curP.aggression); agVal.textContent = `${curP.aggression}%`; }
+        if (lnInp) {
+          lnInp.value = String(curP.linePref);
+          lnVal.textContent = curP.linePref > 0 ? `+${curP.linePref} (イン)` : (curP.linePref < 0 ? `${curP.linePref} (アウト)` : '0 (中立)');
+        }
+        if (skInp) {
+          skInp.value = String(curP.skill);
+          skVal.textContent = curP.skill > 0 ? `+${curP.skill}%` : `${curP.skill}%`;
+        }
+      };
+
+      // 個別性格スライダーの入力イベントをバインド
+      function bindPersonalitySliders() {
+        const agInp = document.getElementById('inp-drv-aggr'), agVal = document.getElementById('val-drv-aggr');
+        const lnInp = document.getElementById('inp-drv-line'), lnVal = document.getElementById('val-drv-line');
+        const skInp = document.getElementById('inp-drv-skill'), skVal = document.getElementById('val-drv-skill');
+        if (!agInp || agInp.dataset.boundV1499 === 'true') return;
+        agInp.dataset.boundV1499 = 'true';
+
+        agInp.oninput = () => {
+          const cur = state.carPersonalities[selectedCarId];
+          if (!cur) return;
+          cur.aggression = parseInt(agInp.value, 10) || 0;
+          agVal.textContent = `${cur.aggression}%`;
+          if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+          if (typeof window.saveBattlePersonalityStorage === 'function') window.saveBattlePersonalityStorage();
+        };
+        lnInp.oninput = () => {
+          const cur = state.carPersonalities[selectedCarId];
+          if (!cur) return;
+          cur.linePref = parseInt(lnInp.value, 10) || 0;
+          lnVal.textContent = cur.linePref > 0 ? `+${cur.linePref} (イン)` : (cur.linePref < 0 ? `${cur.linePref} (アウト)` : '0 (中立)');
+          if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+          if (typeof window.saveBattlePersonalityStorage === 'function') window.saveBattlePersonalityStorage();
+        };
+        skInp.oninput = () => {
+          const cur = state.carPersonalities[selectedCarId];
+          if (!cur) return;
+          cur.skill = parseInt(skInp.value, 10) || 0;
+          skVal.textContent = cur.skill > 0 ? `+${cur.skill}%` : `${cur.skill}%`;
+          if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+          if (typeof window.saveBattlePersonalityStorage === 'function') window.saveBattlePersonalityStorage();
+        };
+      }
+
+      // スロット保存（SLOT 1〜6）＆ JSONファイル保存・読込との完全連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.battleCfg = JSON.parse(JSON.stringify(state.battleCfg));
+          p.carPersonalities = JSON.parse(JSON.stringify(state.carPersonalities));
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data) {
+            if (data.battleCfg) Object.assign(state.battleCfg, data.battleCfg);
+            if (data.carPersonalities) {
+              for (let id = 1; id <= 6; id++) {
+                if (data.carPersonalities[id]) {
+                  state.carPersonalities[id] = Object.assign({}, state.carPersonalities[id], data.carPersonalities[id]);
+                }
+              }
+            }
+            if (typeof window.saveBattlePersonalityStorage === 'function') window.saveBattlePersonalityStorage();
+          }
+          if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+          window.refreshV1499BattleEditors();
+        };
+      }
+
+      // 初期化＆定期同期
+      function setupAll() {
+        if (typeof window.mountV1499BattleTab === 'function') window.mountV1499BattleTab();
+        bindPersonalitySliders();
+        if (typeof window.syncAllCarPersonalities === 'function') window.syncAllCarPersonalities();
+        window.refreshV1499BattleEditors();
+      }
+
+      setupAll();
+      setTimeout(setupAll, 350);
+      setTimeout(setupAll, 800);
+      setInterval(() => {
+        const bp = document.getElementById('tab-battle');
+        if (bp && !bp.classList.contains('hidden')) {
+          bindPersonalitySliders();
+          window.refreshV1499BattleEditors();
+        }
+      }, 600);
+    })();
+    // =========================================================================
+    // 【v14.99 パート4/4：バトルタブ＆各車性格カスタマイズシステム】 ここまで
+    // =========================================================================
 
   </script>
 </body>
