@@ -17081,6 +17081,248 @@
     // =========================================================================
     // 【ブラウザ全画面表示（フルスクリーン）ワンクリック切替パッチ（v15.11）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【ウィンドウ時・全画面時のコース位置個別記憶 ＆ コース全体平行移動パッチ（v15.12）】
+    // =========================================================================
+    (function initWindowAndFullscreenCourseOffsetMemoryV1512() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+      const OFFSET_STORAGE_KEY = 'rc_circuit_view_offsets_v1';
+
+      // 1. バージョン表記更新
+      const setVer = () => {
+        const badge = document.getElementById('header-version-badge');
+        if (badge) badge.textContent = 'v15.12';
+      };
+      setVer();
+      setTimeout(setVer, 250);
+
+      // ウィンドウ時(normal)と全画面時(fullscreen)それぞれの累積移動量(dx, dy)を保持
+      state.viewCourseOffsets = state.viewCourseOffsets || {
+        normal: { dx: 0, dy: 0 },
+        fullscreen: { dx: 0, dy: 0 }
+      };
+      state.panWholeCourseMode = false;
+
+      try {
+        const raw = localStorage.getItem(OFFSET_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.normal) state.viewCourseOffsets.normal = { dx: safeNum(parsed.normal.dx, 0), dy: safeNum(parsed.normal.dy, 0) };
+          if (parsed && parsed.fullscreen) state.viewCourseOffsets.fullscreen = { dx: safeNum(parsed.fullscreen.dx, 0), dy: safeNum(parsed.fullscreen.dy, 0) };
+        }
+      } catch (e) {}
+
+      function saveViewOffsets() {
+        try {
+          localStorage.setItem(OFFSET_STORAGE_KEY, JSON.stringify(state.viewCourseOffsets));
+        } catch (e) {}
+      }
+
+      function isFullscreenActive() {
+        return Boolean(
+          document.fullscreenElement ||
+          document.webkitFullscreenElement ||
+          document.mozFullScreenElement ||
+          document.msFullscreenElement
+        );
+      }
+
+      let currentAppliedMode = isFullscreenActive() ? 'fullscreen' : 'normal';
+
+      // 2. コース全体（ウェイポイント・サンプル・車両・パーティクル）を指定量(shiftX, shiftY)だけ平行移動
+      function translateEntireCourseAndCars(shiftX, shiftY) {
+        if (Math.abs(shiftX) < 0.01 && Math.abs(shiftY) < 0.01) return;
+
+        // ウェイポイントの移動
+        if (Array.isArray(state.waypoints)) {
+          state.waypoints.forEach(p => {
+            if (p) { p.x += shiftX; p.y += shiftY; }
+          });
+        }
+        // ライン編集中に退避中のウェイポイントがあればそちらも移動
+        if (typeof savedWaypointsBackup !== 'undefined' && Array.isArray(savedWaypointsBackup)) {
+          savedWaypointsBackup.forEach(p => {
+            if (p) { p.x += shiftX; p.y += shiftY; }
+          });
+        }
+
+        // トラックサンプル座標（center と racingLine）の平行移動（計算済み形状は維持）
+        if (Array.isArray(state.trackSamples)) {
+          state.trackSamples.forEach(pt => {
+            if (!pt) return;
+            pt.x += shiftX;
+            pt.y += shiftY;
+            if (typeof pt.rx === 'number') pt.rx += shiftX;
+            if (typeof pt.ry === 'number') pt.ry += shiftY;
+          });
+        }
+
+        // 走行車両・ゴースト・パーティクルも同じ距離だけ平行移動してズレを防止
+        if (Array.isArray(state.cars)) {
+          state.cars.forEach(c => {
+            if (!c) return;
+            c.x += shiftX;
+            c.y += shiftY;
+            if (Array.isArray(c.trail)) {
+              c.trail.forEach(t => { if (t) { t.x += shiftX; t.y += shiftY; } });
+            }
+          });
+        }
+        if (Array.isArray(state.bestGhostFrames)) {
+          state.bestGhostFrames.forEach(f => {
+            if (f) { f.x += shiftX; f.y += shiftY; }
+          });
+        }
+        if (Array.isArray(state.particles)) {
+          state.particles.forEach(ptc => {
+            if (ptc) { ptc.x += shiftX; ptc.y += shiftY; }
+          });
+        }
+      }
+
+      // 3. ウィンドウ時 ⇔ 全画面時の切り替えを検知し、記憶していた位置へ自動スライド（拡大なし）
+      function switchViewModePosition(newMode) {
+        if (newMode === currentAppliedMode) return;
+        const prevOff = state.viewCourseOffsets[currentAppliedMode] || { dx: 0, dy: 0 };
+        const nextOff = state.viewCourseOffsets[newMode] || { dx: 0, dy: 0 };
+
+        const diffX = nextOff.dx - prevOff.dx;
+        const diffY = nextOff.dy - prevOff.dy;
+        translateEntireCourseAndCars(diffX, diffY);
+
+        currentAppliedMode = newMode;
+      }
+
+      const onFullscreenStateChanged = () => {
+        const nextMode = isFullscreenActive() ? 'fullscreen' : 'normal';
+        switchViewModePosition(nextMode);
+      };
+      document.addEventListener('fullscreenchange', onFullscreenStateChanged);
+      document.addEventListener('webkitfullscreenchange', onFullscreenStateChanged);
+
+      // 起動直後に記憶されたオフセットがあれば適用
+      setTimeout(() => {
+        const bootMode = isFullscreenActive() ? 'fullscreen' : 'normal';
+        currentAppliedMode = bootMode;
+        const off = state.viewCourseOffsets[bootMode];
+        if (off && (off.dx !== 0 || off.dy !== 0)) {
+          translateEntireCourseAndCars(off.dx, off.dy);
+        }
+      }, 480);
+
+      // 新規プリセット読込やリセット時は現在のモードのオフセットを0に初期化
+      if (typeof loadPreset === 'function') {
+        const _origLoadPreset = loadPreset;
+        loadPreset = function() {
+          const res = _origLoadPreset.apply(this, arguments);
+          const modeKey = isFullscreenActive() ? 'fullscreen' : 'normal';
+          state.viewCourseOffsets[modeKey] = { dx: 0, dy: 0 };
+          saveViewOffsets();
+          return res;
+        };
+      }
+
+      // 4. コース全体ドラッグ移動（Shift+ドラッグ または「コース全体移動」モード時）
+      let isPanningCourse = false;
+      let lastPanX = 0;
+      let lastPanY = 0;
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (state.mode !== 'design') return;
+        if (e.button === 2) return;
+        if (e.shiftKey || state.panWholeCourseMode) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          isPanningCourse = true;
+          lastPanX = e.clientX;
+          lastPanY = e.clientY;
+          canvas.style.cursor = 'grabbing';
+        }
+      }, true);
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isPanningCourse) return;
+        const dx = e.clientX - lastPanX;
+        const dy = e.clientY - lastPanY;
+        lastPanX = e.clientX;
+        lastPanY = e.clientY;
+
+        translateEntireCourseAndCars(dx, dy);
+
+        const modeKey = isFullscreenActive() ? 'fullscreen' : 'normal';
+        state.viewCourseOffsets[modeKey].dx += dx;
+        state.viewCourseOffsets[modeKey].dy += dy;
+      }, true);
+
+      window.addEventListener('pointerup', () => {
+        if (!isPanningCourse) return;
+        isPanningCourse = false;
+        canvas.style.cursor = state.panWholeCourseMode ? 'grab' : 'default';
+        saveViewOffsets();
+        if (typeof saveLabData === 'function') saveLabData();
+      });
+
+      // 5. 「コース」タブのコーナー編集欄に「コース全体移動」トグルボタンを追加
+      function mountPanCourseButton() {
+        const clearBtn = document.getElementById('btn-clear-course');
+        if (!clearBtn || !clearBtn.parentElement || document.getElementById('btn-pan-whole-course')) return;
+
+        const gridParent = clearBtn.parentElement;
+        const panBtn = document.createElement('button');
+        panBtn.id = 'btn-pan-whole-course';
+        panBtn.type = 'button';
+        panBtn.title = 'ONにするとドラッグでコース全体を平行移動できます（Shift+ドラッグでも可）';
+        panBtn.className = 'col-span-2 mt-1 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-200 text-xs font-semibold transition flex items-center justify-center gap-1.5';
+        panBtn.innerHTML = '<i class="fa-solid fa-up-down-left-right"></i><span>コース全体移動（ドラッグ）: OFF</span>';
+
+        panBtn.onclick = () => {
+          state.panWholeCourseMode = !state.panWholeCourseMode;
+          if (state.panWholeCourseMode) {
+            panBtn.className = 'col-span-2 mt-1 px-2.5 py-2 rounded-lg bg-cyan-500 text-slate-950 font-bold text-xs shadow transition flex items-center justify-center gap-1.5';
+            panBtn.innerHTML = '<i class="fa-solid fa-up-down-left-right"></i><span>コース全体移動（ドラッグ）: ON</span>';
+            canvas.style.cursor = 'grab';
+            if (typeof showToast === 'function') showToast('ドラッグでコース全体を移動できます（現在の画面サイズ用に自動記憶）');
+          } else {
+            panBtn.className = 'col-span-2 mt-1 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-cyan-500/40 text-cyan-200 text-xs font-semibold transition flex items-center justify-center gap-1.5';
+            panBtn.innerHTML = '<i class="fa-solid fa-up-down-left-right"></i><span>コース全体移動（ドラッグ）: OFF</span>';
+            canvas.style.cursor = 'default';
+          }
+        };
+
+        gridParent.appendChild(panBtn);
+      }
+
+      // 6. スロット保存・JSONファイル保存との連携
+      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
+        const _origCreate = createSavePayload;
+        createSavePayload = function() {
+          const p = _origCreate();
+          p.viewCourseOffsets = JSON.parse(JSON.stringify(state.viewCourseOffsets));
+          return p;
+        };
+        const _origApply = applySaveData;
+        applySaveData = function(data, silent = false) {
+          _origApply(data, silent);
+          if (data && data.viewCourseOffsets) {
+            state.viewCourseOffsets = JSON.parse(JSON.stringify(data.viewCourseOffsets));
+            saveViewOffsets();
+            const modeKey = isFullscreenActive() ? 'fullscreen' : 'normal';
+            currentAppliedMode = modeKey;
+            const off = state.viewCourseOffsets[modeKey];
+            if (off && (off.dx !== 0 || off.dy !== 0)) {
+              translateEntireCourseAndCars(off.dx, off.dy);
+            }
+          }
+        };
+      }
+
+      mountPanCourseButton();
+      setTimeout(mountPanCourseButton, 350);
+      document.addEventListener('click', () => setTimeout(mountPanCourseButton, 45));
+    })();
+    // =========================================================================
+    // 【ウィンドウ時・全画面時のコース位置個別記憶 ＆ コース全体平行移動パッチ（v15.12）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
