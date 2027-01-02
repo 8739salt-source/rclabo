@@ -2368,10 +2368,15 @@
       }
     });
 
+       const SIM_SPEED_STEPS = [1, 2, 3, 0.25, 0.5];
     el.btnSpeed.addEventListener('click', () => {
-      state.simSpeed = state.simSpeed === 1 ? 2 : (state.simSpeed === 2 ? 3 : 1);
+      const idx = SIM_SPEED_STEPS.indexOf(state.simSpeed);
+      state.simSpeed = SIM_SPEED_STEPS[(idx + 1) % SIM_SPEED_STEPS.length];
       el.btnSpeed.textContent = `${state.simSpeed}x`;
+      el.btnSpeed.classList.toggle('text-amber-300', state.simSpeed < 1);
+      el.btnSpeed.classList.toggle('text-cyan-400', state.simSpeed >= 1);
     });
+
 
     el.btnRestart.addEventListener('click', () => {
       resetCars(false);
