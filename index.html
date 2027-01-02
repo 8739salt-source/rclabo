@@ -19778,7 +19778,7 @@
         }
       };
     })();
-    // =========================================================================
+        // =========================================================================
     // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.42）】（2/4）
     // =========================================================================
     (function initDroneCamPart2V1542() {
@@ -19884,24 +19884,30 @@
           pitch: aimPitch
         };
 
-        // 5. 空と遠景グラウンドのグラデーション描画
-        const horizonY = Math.round(vh * (0.36 - Math.tan(cam.pitch) * 0.22));
-        const skyGrad = dCtx.createLinearGradient(0, 0, 0, Math.max(20, horizonY));
+        // 5. 数学的に正確な真の地平線（無限遠のY座標）を算出して空と地面を描画
+        const fov = vw * 0.78;
+        const trueHorizonY = Math.round(vh * 0.36 - Math.tan(cam.pitch) * fov);
+        const clampedHorizon = Math.max(-vh, Math.min(vh * 1.5, trueHorizonY));
+
+        const skyGrad = dCtx.createLinearGradient(0, Math.min(0, clampedHorizon), 0, Math.max(20, clampedHorizon));
         skyGrad.addColorStop(0, '#020617');
-        skyGrad.addColorStop(0.65, '#0f172a');
-        skyGrad.addColorStop(1, '#1e293b');
+        skyGrad.addColorStop(0.65, '#091224');
+        skyGrad.addColorStop(1, '#16243d');
         dCtx.fillStyle = skyGrad;
-        dCtx.fillRect(0, 0, vw, Math.max(0, horizonY));
+        dCtx.fillRect(0, 0, vw, Math.max(0, clampedHorizon));
 
-        const groundGrad = dCtx.createLinearGradient(0, Math.max(0, horizonY), 0, vh);
-        groundGrad.addColorStop(0, '#09111e');
-        groundGrad.addColorStop(1, '#050811');
+        const groundGrad = dCtx.createLinearGradient(0, Math.max(0, clampedHorizon), 0, vh);
+        groundGrad.addColorStop(0, '#0c1526');
+        groundGrad.addColorStop(0.35, '#070d19');
+        groundGrad.addColorStop(1, '#04070e');
         dCtx.fillStyle = groundGrad;
-        dCtx.fillRect(0, Math.max(0, horizonY), vw, vh);
+        dCtx.fillRect(0, Math.max(0, clampedHorizon), vw, vh);
 
-        // 6. コース路面・紅白縁石を奥から手前へペインター法（Zソート）で描画
+        // 6. コース路面・紅白縁石を奥から手前へペインター法（Zソート＋遠方フォグ）で描画
         const halfW = safeNum(state.trackWidth, 96) * 0.5;
         const kerbW = 5.5;
+        const MAX_VIEW_DEPTH = 680;
+        const FOG_START_DEPTH = 340;
         const quads = [];
 
         for (let i = 0; i < n; i++) {
@@ -19910,7 +19916,7 @@
           const midX = (p1.x + p2.x) * 0.5 - cam.x;
           const midY = (p1.y + p2.y) * 0.5 - cam.y;
           const depth = midX * cam.cos + midY * cam.sin;
-          if (depth < -20 || depth > 560) continue;
+          if (depth < -20 || depth > MAX_VIEW_DEPTH) continue;
           quads.push({ i, p1, p2, depth });
         }
 
@@ -19926,7 +19932,7 @@
           dCtx.fill();
         };
 
-        quads.forEach(({ i, p1, p2 }) => {
+        quads.forEach(({ i, p1, p2, depth }) => {
           const proj = window.projectDronePoint3D;
           const k1L = proj(p1.x - p1.nx * (halfW + kerbW), p1.y - p1.ny * (halfW + kerbW), 0, cam, vw, vh);
           const k1R = proj(p1.x + p1.nx * (halfW + kerbW), p1.y + p1.ny * (halfW + kerbW), 0, cam, vw, vh);
@@ -19945,6 +19951,11 @@
 
           const roadCol = (i <= 1) ? '#e2e8f0' : ((i % 2 === 0) ? '#1e293b' : '#243146');
           drawPoly([r1L, r1R, r2R, r2L], roadCol);
+
+          if (depth > FOG_START_DEPTH) {
+            const fogAlpha = Math.min(0.96, (depth - FOG_START_DEPTH) / (MAX_VIEW_DEPTH - FOG_START_DEPTH));
+            drawPoly([k1L, k1R, k2R, k2L], `rgba(12, 21, 38, ${fogAlpha.toFixed(3)})`);
+          }
         });
 
         // 7. 全マシンを奥（Zが大きい順）から手前へ3D描画
@@ -19960,6 +19971,7 @@
         }
       };
     })();
+
     // =========================================================================
     // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.42）】（3/4）
     // =========================================================================
