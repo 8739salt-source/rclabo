@@ -19037,618 +19037,7 @@
     // =========================================================================
     // 【注目カメラ割り込み後の通常実況停止（ロック残留）解消パッチ（v15.39）】 ここまで
     // =========================================================================
-    // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.40）】（1/4）
-    // =========================================================================
-    (function initDroneCamPart1V1540() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-      const DRONE_CFG_KEY = 'rc_circuit_dronecam_cfg_v1';
-
-      const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v15.40';
-
-      const DEFAULT_DRONE_CFG = {
-        enabled: false,       // ドローンカメラ起動 ON/OFF
-        targetCarId: 1,       // 0: 現在の1位を自動追尾 / 1〜6: 指定号車
-        height: 44,           // ドローン高度 (18〜95)
-        distance: 68,         // 後方追従距離 (35〜130)
-        swayPct: 65           // コーナー横G振り込み強さ (0〜100%)
-      };
-
-      state.droneCamCfg = Object.assign({}, DEFAULT_DRONE_CFG, state.droneCamCfg || {});
-      try {
-        const saved = localStorage.getItem(DRONE_CFG_KEY);
-        if (saved) Object.assign(state.droneCamCfg, JSON.parse(saved));
-      } catch (e) {}
-
-      window.saveDroneCamCfg = function() {
-        try { localStorage.setItem(DRONE_CFG_KEY, JSON.stringify(state.droneCamCfg)); } catch (e) {}
-        if (typeof saveLabData === 'function') { try { saveLabData(); } catch (e) {} }
-      };
-
-      // 3D透視投影ヘルパー（カメラ座標系 -> 2Dスクリーン座標）
-      window.projectDronePoint3D = function(wx, wy, wz, cam, vw, vh) {
-        const dx = wx - cam.x;
-        const dy = wy - cam.y;
-        // カメラ向き基準のローカル座標（z: 前方距離, x: 左右, y: 上下）
-        const z = dx * cam.cos + dy * cam.sin;
-        const x = -dx * cam.sin + dy * cam.cos;
-        const y = cam.z - wz;
-
-        if (z <= 4) return null; // カメラより後ろは描画しない
-        const fov = vw * 0.72;
-        const scale = fov / z;
-        // ピッチ角（見下ろし角）の簡易投影
-        const sx = vw * 0.5 + x * scale;
-        const sy = vh * 0.42 + (y * scale) - (z * cam.pitch * scale * 0.08);
-        return { sx, sy, z, scale };
-      };
-
-      // 3D立体マシン描画ヘルパー
-      window.draw3DRaceCar = function(dCtx, car, cam, vw, vh, isSubject) {
-        if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
-        const pCenter = window.projectDronePoint3D(car.x, car.y, 0, cam, vw, vh);
-        if (!pCenter || pCenter.z > 580) return;
-
-        const ang = safeNum(car.angle, 0) + safeNum(car.visualDriftAngle, 0);
-        const fx = Math.cos(ang), fy = Math.sin(ang);
-        const rx = -fy, ry = fx;
-
-        const halfL = 10.5;
-        const halfW = 5.6;
-        const bodyH = 4.2;
-
-        // 車体底面4隅と上面4隅を3D投影
-        const getCorner = (fOff, rOff, zOff) => window.projectDronePoint3D(
-          car.x + fx * fOff + rx * rOff,
-          car.y + fy * fOff + ry * rOff,
-          zOff, cam, vw, vh
-        );
-
-        const bFL = getCorner(halfL, -halfW, 1.0);
-        const bFR = getCorner(halfL, halfW, 1.0);
-        const bRL = getCorner(-halfL, -halfW, 1.0);
-        const bRR = getCorner(-halfL, halfW, 1.0);
-
-        const tFL = getCorner(halfL * 0.75, -halfW * 0.85, bodyH);
-        const tFR = getCorner(halfL * 0.75, halfW * 0.85, bodyH);
-        const tRL = getCorner(-halfL * 0.90, -halfW * 0.88, bodyH * 1.1);
-        const tRR = getCorner(-halfL * 0.90, halfW * 0.88, bodyH * 1.1);
-
-        if (!bFL || !bFR || !bRL || !bRR || !tFL || !tFR || !tRL || !tRR) return;
-
-        // 影
-        dCtx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-        dCtx.beginPath();
-        dCtx.moveTo(bFL.sx, bFL.sy + 2);
-        dCtx.lineTo(bFR.sx, bFR.sy + 2);
-        dCtx.lineTo(bRR.sx, bRR.sy + 2);
-        dCtx.lineTo(bRL.sx, bRL.sy + 2);
-        dCtx.closePath();
-        dCtx.fill();
-
-        const fillQuad = (p1, p2, p3, p4, color) => {
-          dCtx.fillStyle = color;
-          dCtx.beginPath();
-          dCtx.moveTo(p1.sx, p1.sy);
-          dCtx.lineTo(p2.sx, p2.sy);
-          dCtx.lineTo(p3.sx, p3.sy);
-          dCtx.lineTo(p4.sx, p4.sy);
-          dCtx.closePath();
-          dCtx.fill();
-        };
-
-        const baseCol = car.color || '#38bdf8';
-        // 左右側面
-        fillQuad(bFL, bRL, tRL, tFL, baseCol);
-        fillQuad(bFR, bRR, tRR, tFR, baseCol);
-        // ルーフ（上面）
-        fillQuad(tFL, tFR, tRR, tRL, baseCol);
-        // 暗い陰影オーバーレイ（立体感）
-        fillQuad(bRL, bRR, tRR, tRL, 'rgba(15, 23, 42, 0.45)');
-
-        // リアウイング（立体2段）
-        const wL = getCorner(-halfL * 1.05, -halfW * 0.95, bodyH * 1.55);
-        const wR = getCorner(-halfL * 1.05, halfW * 0.95, bodyH * 1.55);
-        const wFL = getCorner(-halfL * 0.82, -halfW * 0.95, bodyH * 1.45);
-        const wFR = getCorner(-halfL * 0.82, halfW * 0.95, bodyH * 1.45);
-        if (wL && wR && wFL && wFR) {
-          fillQuad(wFL, wFR, wR, wL, '#0f172a');
-          dCtx.strokeStyle = baseCol;
-          dCtx.lineWidth = Math.max(1, pCenter.scale * 0.4);
-          dCtx.stroke();
-        }
-
-        // 横一文字LEDブレーキランプ（減速時に鮮烈に赤く光る）
-        const ledL = getCorner(-halfL * 1.01, -halfW * 0.78, bodyH * 0.78);
-        const ledR = getCorner(-halfL * 1.01, halfW * 0.78, bodyH * 0.78);
-        if (ledL && ledR) {
-          const isLit = Boolean(car.brakeLightOn);
-          dCtx.strokeStyle = isLit ? '#ff1744' : '#7f1d1d';
-          dCtx.lineWidth = Math.max(1.5, pCenter.scale * (isLit ? 1.4 : 0.8));
-          dCtx.lineCap = 'round';
-          dCtx.beginPath();
-          dCtx.moveTo(ledL.sx, ledL.sy);
-          dCtx.lineTo(ledR.sx, ledR.sy);
-          dCtx.stroke();
-        }
-      };
-    })();
-    // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.40）】（2/4）
-    // =========================================================================
-    (function initDroneCamPart2V1540() {
-      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
-
-      let smoothCamX = 0;
-      let smoothCamY = 0;
-      let smoothCamAng = 0;
-      let swayAngle = 0;
-
-      // 現在の追従対象マシンを取得（targetCarId === 0 のときは現在の1位を追尾）
-      window.getDroneTargetCar = function() {
-        if (!Array.isArray(state.cars) || state.cars.length === 0) return null;
-        const tid = Math.round(safeNum(state.droneCamCfg?.targetCarId, 1));
-        if (tid === 0) {
-          const s = state.trackSamples;
-          const n = s ? s.length : 0;
-          let bestCar = state.cars[0];
-          let maxProg = -1;
-          state.cars.forEach(c => {
-            if (!c || !Number.isFinite(c.x) || !Number.isFinite(c.y)) return;
-            const lap = safeNum(c.raceCompletedLaps, safeNum(c.lap, 0));
-            const prog = (typeof c.totalProgress === 'number' && Number.isFinite(c.totalProgress))
-              ? c.totalProgress
-              : (n > 0 ? lap + (getNearestTrackInfo(c.x, c.y).index / n) : lap);
-            if (prog > maxProg) { maxProg = prog; bestCar = c; }
-          });
-          return bestCar;
-        }
-        return state.cars.find(c => c && c.id === tid) || state.cars[0];
-      };
-
-      // 3D空間（空・地面・コース路面・紅白縁石・スタートライン・全マシン）を1フレーム描画
-      window.renderDroneView3D = function(dCanvas, dt) {
-        if (!dCanvas) return;
-        const dCtx = dCanvas.getContext('2d');
-        if (!dCtx) return;
-
-        const rect = dCanvas.parentElement.getBoundingClientRect();
-        const vw = Math.max(160, Math.round(rect.width));
-        const vh = Math.max(110, Math.round(rect.height));
-        if (dCanvas.width !== vw || dCanvas.height !== vh) {
-          dCanvas.width = vw;
-          dCanvas.height = vh;
-        }
-
-        const targetCar = window.getDroneTargetCar();
-        const s = state.trackSamples;
-        const n = s ? s.length : 0;
-        if (!targetCar || n < 12) {
-          dCtx.fillStyle = '#070a12';
-          dCtx.fillRect(0, 0, vw, vh);
-          return;
-        }
-
-        const cfg = state.droneCamCfg;
-        const distBack = Math.max(30, safeNum(cfg.distance, 68));
-        const camHeight = Math.max(15, safeNum(cfg.height, 44));
-        const swayFactor = Math.max(0, safeNum(cfg.swayPct, 65)) / 100;
-
-        // コーナーでの横G振り込み（遅れて追従するドローンらしいカメラワーク）
-        const targetAng = safeNum(targetCar.angle, 0);
-        let angDiff = targetAng - smoothCamAng;
-        while (angDiff > Math.PI) angDiff -= Math.PI * 2;
-        while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-
-        const followSpeed = Math.max(3.5, 9.5 - swayFactor * 4.5);
-        smoothCamAng += angDiff * Math.min(1, dt * followSpeed);
-        swayAngle += (angDiff * swayFactor * 0.45 - swayAngle) * Math.min(1, dt * 6.0);
-
-        const viewAng = smoothCamAng - swayAngle * 0.35;
-        const desiredCamX = targetCar.x - Math.cos(smoothCamAng) * distBack;
-        const desiredCamY = targetCar.y - Math.sin(smoothCamAng) * distBack;
-
-        if (smoothCamX === 0 && smoothCamY === 0) {
-          smoothCamX = desiredCamX;
-          smoothCamY = desiredCamY;
-        } else {
-          smoothCamX += (desiredCamX - smoothCamX) * Math.min(1, dt * 12.0);
-          smoothCamY += (desiredCamY - smoothCamY) * Math.min(1, dt * 12.0);
-        }
-
-        const cam = {
-          x: smoothCamX,
-          y: smoothCamY,
-          z: camHeight,
-          cos: Math.cos(viewAng),
-          sin: Math.sin(viewAng),
-          pitch: Math.max(0.18, Math.min(0.65, camHeight / (distBack * 1.45)))
-        };
-
-        // 1. 空と遠景グラウンドのグラデーション描画
-        const horizonY = Math.round(vh * (0.42 - cam.pitch * 0.25));
-        const skyGrad = dCtx.createLinearGradient(0, 0, 0, Math.max(20, horizonY));
-        skyGrad.addColorStop(0, '#020617');
-        skyGrad.addColorStop(0.65, '#0f172a');
-        skyGrad.addColorStop(1, '#1e293b');
-        dCtx.fillStyle = skyGrad;
-        dCtx.fillRect(0, 0, vw, Math.max(0, horizonY));
-
-        const groundGrad = dCtx.createLinearGradient(0, Math.max(0, horizonY), 0, vh);
-        groundGrad.addColorStop(0, '#09111e');
-        groundGrad.addColorStop(1, '#050811');
-        dCtx.fillStyle = groundGrad;
-        dCtx.fillRect(0, Math.max(0, horizonY), vw, vh);
-
-        // 2. コース路面・紅白縁石を奥から手前へペインター法（Zソート）で描画
-        const halfW = safeNum(state.trackWidth, 96) * 0.5;
-        const kerbW = 5.5;
-        const quads = [];
-
-        for (let i = 0; i < n; i++) {
-          const p1 = s[i];
-          const p2 = s[(i + 1) % n];
-          const midX = (p1.x + p2.x) * 0.5 - cam.x;
-          const midY = (p1.y + p2.y) * 0.5 - cam.y;
-          const depth = midX * cam.cos + midY * cam.sin;
-          if (depth < -20 || depth > 560) continue;
-          quads.push({ i, p1, p2, depth });
-        }
-
-        quads.sort((a, b) => b.depth - a.depth);
-
-        const drawPoly = (pts, fillStyle) => {
-          if (pts.some(p => !p)) return;
-          dCtx.fillStyle = fillStyle;
-          dCtx.beginPath();
-          dCtx.moveTo(pts[0].sx, pts[0].sy);
-          for (let k = 1; k < pts.length; k++) dCtx.lineTo(pts[k].sx, pts[k].sy);
-          dCtx.closePath();
-          dCtx.fill();
-        };
-
-        quads.forEach(({ i, p1, p2 }) => {
-          const proj = window.projectDronePoint3D;
-          // 縁石（外側）
-          const k1L = proj(p1.x - p1.nx * (halfW + kerbW), p1.y - p1.ny * (halfW + kerbW), 0, cam, vw, vh);
-          const k1R = proj(p1.x + p1.nx * (halfW + kerbW), p1.y + p1.ny * (halfW + kerbW), 0, cam, vw, vh);
-          const k2L = proj(p2.x - p2.nx * (halfW + kerbW), p2.y - p2.ny * (halfW + kerbW), 0, cam, vw, vh);
-          const k2R = proj(p2.x + p2.nx * (halfW + kerbW), p2.y + p2.ny * (halfW + kerbW), 0, cam, vw, vh);
-
-          // アスファルト路面（内側）
-          const r1L = proj(p1.x - p1.nx * halfW, p1.y - p1.ny * halfW, 0, cam, vw, vh);
-          const r1R = proj(p1.x + p1.nx * halfW, p1.y + p1.ny * halfW, 0, cam, vw, vh);
-          const r2L = proj(p2.x - p2.nx * halfW, p2.y - p2.ny * halfW, 0, cam, vw, vh);
-          const r2R = proj(p2.x + p2.nx * halfW, p2.y + p2.ny * halfW, 0, cam, vw, vh);
-
-          const isRed = (Math.floor(i / 2) % 2 === 0);
-          const kerbCol = isRed ? '#ef4444' : '#f8fafc';
-          drawPoly([k1L, r1L, r2L, k2L], kerbCol);
-          drawPoly([r1R, k1R, k2R, r2R], kerbCol);
-
-          // スタートライン（i === 0 または 1）はチェッカー模様、それ以外はアスファルト
-          const roadCol = (i <= 1) ? '#e2e8f0' : ((i % 2 === 0) ? '#1e293b' : '#243146');
-          drawPoly([r1L, r1R, r2R, r2L], roadCol);
-        });
-
-        // 3. 全マシンを奥（Zが大きい順）から手前へ3D描画
-        if (Array.isArray(state.cars) && typeof window.draw3DRaceCar === 'function') {
-          const sortedCars = [...state.cars].filter(Boolean).map(c => {
-            const dz = (c.x - cam.x) * cam.cos + (c.y - cam.y) * cam.sin;
-            return { car: c, dz };
-          }).sort((a, b) => b.dz - a.dz);
-
-          sortedCars.forEach(({ car }) => {
-            window.draw3DRaceCar(dCtx, car, cam, vw, vh, car === targetCar);
-          });
-        }
-      };
-    })();
-    // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.40）】（3/4）
-    // =========================================================================
-    (function initDroneCamPart3V1540() {
-      const DRONE_POS_KEY = 'rc_circuit_dronecam_pos_v1';
-
-      window.ensureDroneCamWindow = function() {
-        let win = document.getElementById('drone-cam-3d-window');
-        if (win) return win;
-
-        win = document.createElement('div');
-        win.id = 'drone-cam-3d-window';
-        win.style.cssText = 'position:fixed;z-index:41;display:none;';
-        win.className = 'rounded-xl overflow-hidden border-2 border-cyan-400/80 bg-slate-950 shadow-2xl shadow-cyan-500/20 select-none flex flex-col';
-
-        win.innerHTML = `
-          <div id="drone-cam-header" class="h-7 px-2.5 bg-gradient-to-r from-slate-950 via-slate-900 to-cyan-950/70 border-b border-cyan-400/40 flex items-center justify-between cursor-grab active:cursor-grabbing shrink-0">
-            <div class="flex items-center gap-1.5 truncate">
-              <span class="px-1.5 py-0.5 rounded bg-cyan-400 text-slate-950 font-mono-tech font-extrabold text-[9px] tracking-wider flex items-center gap-1">
-                <i class="fa-solid fa-helicopter"></i>DRONE 3D
-              </span>
-              <span id="drone-cam-car-label" class="font-mono-tech font-bold text-xs text-white truncate">#1</span>
-              <span id="drone-cam-speed-label" class="font-mono-tech text-[10px] text-cyan-300 shrink-0">0 km/h</span>
-            </div>
-            <button id="btn-close-drone-cam" type="button" title="ドローンカメラを閉じる" class="w-6 h-6 -mr-1 rounded-md bg-rose-600/90 hover:bg-rose-500 text-white font-bold text-sm flex items-center justify-center shadow transition cursor-pointer">×</button>
-          </div>
-          <div class="relative flex-1 w-full h-full bg-slate-950 overflow-hidden">
-            <canvas id="drone-cam-canvas" class="w-full h-full block"></canvas>
-            <div class="pointer-events-none absolute top-2 left-2 w-3 h-3 border-t-2 border-l-2 border-cyan-400/70"></div>
-            <div class="pointer-events-none absolute top-2 right-2 w-3 h-3 border-t-2 border-r-2 border-cyan-400/70"></div>
-            <div class="pointer-events-none absolute bottom-2 left-2 w-3 h-3 border-b-2 border-l-2 border-cyan-400/70"></div>
-            <div class="pointer-events-none absolute bottom-2 right-2 w-3 h-3 border-b-2 border-r-2 border-cyan-400/70"></div>
-            <div class="pointer-events-none absolute bottom-1.5 left-2.5 text-[9px] font-mono-tech text-cyan-300/80 tracking-widest">CHASE DRONE VIEW</div>
-          </div>
-        `;
-        document.body.appendChild(win);
-
-        const applySizeAndPos = () => {
-          const w = Math.max(250, Math.round(window.innerWidth * 0.42));
-          const h = Math.max(165, Math.round(window.innerHeight * 0.42));
-          win.style.width = `${w}px`;
-          win.style.height = `${h}px`;
-
-          let left = 16;
-          let top = window.innerHeight - h - 44;
-          try {
-            const saved = JSON.parse(localStorage.getItem(DRONE_POS_KEY) || 'null');
-            if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
-              left = Math.max(8, Math.min(window.innerWidth - w - 8, saved.left));
-              top = Math.max(46, Math.min(window.innerHeight - h - 8, saved.top));
-            }
-          } catch (e) {}
-
-          win.style.left = `${left}px`;
-          win.style.top = `${top}px`;
-        };
-        applySizeAndPos();
-        window.addEventListener('resize', applySizeAndPos);
-
-        // ×ボタンで閉じた時はドローンカメラ設定をOFFに同期
-        document.getElementById('btn-close-drone-cam').onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (state.droneCamCfg) state.droneCamCfg.enabled = false;
-          const chk = document.getElementById('chk-dcam-enabled');
-          const lbl = document.getElementById('lbl-dcam-enabled');
-          if (chk) chk.checked = false;
-          if (lbl) {
-            lbl.textContent = 'OFF';
-            lbl.className = 'font-mono-tech font-bold text-[11px] text-slate-500';
-          }
-          if (typeof window.saveDroneCamCfg === 'function') window.saveDroneCamCfg();
-          win.style.display = 'none';
-        };
-
-        // ヘッダードラッグ移動
-        const hdr = document.getElementById('drone-cam-header');
-        let isDragging = false, offX = 0, offY = 0;
-
-        hdr.addEventListener('pointerdown', (e) => {
-          if (e.target.closest('#btn-close-drone-cam')) return;
-          e.preventDefault();
-          isDragging = true;
-          const rect = win.getBoundingClientRect();
-          offX = e.clientX - rect.left;
-          offY = e.clientY - rect.top;
-        });
-
-        window.addEventListener('pointermove', (e) => {
-          if (!isDragging) return;
-          const w = win.offsetWidth || 300;
-          const h = win.offsetHeight || 190;
-          win.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, e.clientX - offX))}px`;
-          win.style.top = `${Math.max(46, Math.min(window.innerHeight - h - 8, e.clientY - offY))}px`;
-        });
-
-        window.addEventListener('pointerup', () => {
-          if (!isDragging) return;
-          isDragging = false;
-          try {
-            const rect = win.getBoundingClientRect();
-            localStorage.setItem(DRONE_POS_KEY, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
-          } catch (e) {}
-        });
-
-        return win;
-      };
-
-      // リアルタイム3D描画ループ
-      let lastRenderTime = performance.now();
-      function stepDroneCamLoop(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastRenderTime) / 1000));
-        lastRenderTime = now;
-
-        const win = window.ensureDroneCamWindow();
-        const isCourseOnly = document.body.classList.contains('ui-course-only');
-        const shouldShow = Boolean(state && state.mode === 'sim' && state.droneCamCfg?.enabled && !isCourseOnly);
-
-        if (win) {
-          win.style.display = shouldShow ? 'flex' : 'none';
-        }
-
-        if (shouldShow && typeof window.renderDroneView3D === 'function') {
-          const dCanvas = document.getElementById('drone-cam-canvas');
-          window.renderDroneView3D(dCanvas, dt);
-
-          const targetCar = typeof window.getDroneTargetCar === 'function' ? window.getDroneTargetCar() : null;
-          if (targetCar) {
-            const prof = state.driverProfiles && state.driverProfiles[targetCar.id];
-            const badgeTxt = (prof && prof.badge && prof.badge.trim()) ? prof.badge.trim() : `#${targetCar.id}`;
-            const dispTxt = (prof && prof.display && prof.display.trim()) ? prof.display.trim() : '';
-            const lblEl = document.getElementById('drone-cam-car-label');
-            const spdEl = document.getElementById('drone-cam-speed-label');
-            const isAutoTop = (state.droneCamCfg?.targetCarId === 0);
-
-            if (lblEl) lblEl.textContent = `${isAutoTop ? '[TOP] ' : ''}${badgeTxt} ${dispTxt}`.trim();
-            if (spdEl) spdEl.textContent = `${Math.round((targetCar.speed || 0) * 0.36)} km/h`;
-          }
-        }
-
-        requestAnimationFrame(stepDroneCamLoop);
-      }
-      requestAnimationFrame(stepDroneCamLoop);
-    })();
-    // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.40）】（4/4）
-    // =========================================================================
-    (function initDroneCamPart4V1540() {
-      function mountDroneCamSectionInCameraTab() {
-        const camPane = document.getElementById('tab-camera');
-        if (!camPane || document.getElementById('drone-cam-settings-card')) return;
-
-        const c = state.droneCamCfg;
-        const card = document.createElement('div');
-        card.id = 'drone-cam-settings-card';
-        card.className = 'bg-slate-950/75 border border-cyan-500/40 rounded-xl p-2.5 space-y-2.5 text-xs mt-2.5';
-
-        card.innerHTML = `
-          <div class="flex items-center justify-between">
-            <span class="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
-              <i class="fa-solid fa-helicopter"></i>3Dドローンカメラ (CHASE 3D)
-            </span>
-            <label class="flex items-center gap-1.5 cursor-pointer">
-              <input id="chk-dcam-enabled" type="checkbox" ${c.enabled ? 'checked' : ''} class="w-4 h-4 accent-cyan-400" />
-              <span id="lbl-dcam-enabled" class="font-mono-tech font-bold text-[11px] ${c.enabled ? 'text-cyan-300' : 'text-slate-500'}">${c.enabled ? 'ON' : 'OFF'}</span>
-            </label>
-          </div>
-
-          <div>
-            <span class="text-[10px] text-slate-400 block mb-1">追従マシン指定（TOP＝1位自動追尾）</span>
-            <div id="dcam-target-grid" class="grid grid-cols-7 gap-1"></div>
-          </div>
-
-          <div>
-            <div class="flex justify-between mb-0.5">
-              <span class="text-slate-300">ドローン高度（カメラ高さ）</span>
-              <span id="val-dcam-height" class="font-mono-tech text-cyan-300 font-bold">${Math.round(c.height)}</span>
-            </div>
-            <input id="inp-dcam-height" type="range" min="18" max="95" step="1" value="${c.height}" class="w-full" />
-            <div class="flex justify-between text-[9px] text-slate-500 mt-0.5"><span>18 ローアングル</span><span>44 標準</span><span>95 ハイアングル</span></div>
-          </div>
-
-          <div>
-            <div class="flex justify-between mb-0.5">
-              <span class="text-slate-300">追従距離（車との間合い）</span>
-              <span id="val-dcam-dist" class="font-mono-tech text-cyan-300 font-bold">${Math.round(c.distance)}</span>
-            </div>
-            <input id="inp-dcam-dist" type="range" min="35" max="130" step="1" value="${c.distance}" class="w-full" />
-            <div class="flex justify-between text-[9px] text-slate-500 mt-0.5"><span>35 超接近</span><span>68 標準</span><span>130 引き映像</span></div>
-          </div>
-
-          <div>
-            <div class="flex justify-between mb-0.5">
-              <span class="text-slate-300">横G振り込み（慣性パン）</span>
-              <span id="val-dcam-sway" class="font-mono-tech text-cyan-300 font-bold">${Math.round(c.swayPct)}%</span>
-            </div>
-            <input id="inp-dcam-sway" type="range" min="0" max="100" step="5" value="${c.swayPct}" class="w-full" />
-          </div>
-        `;
-
-        camPane.appendChild(card);
-
-        // 追従対象ボタン群（TOP, #1〜#6）の描画・同期
-        window.refreshDroneTargetButtons = function() {
-          const grid = document.getElementById('dcam-target-grid');
-          if (!grid) return;
-          grid.innerHTML = '';
-
-          const targets = [
-            { id: 0, label: 'TOP' },
-            { id: 1, label: '#1' },
-            { id: 2, label: '#2' },
-            { id: 3, label: '#3' },
-            { id: 4, label: '#4' },
-            { id: 5, label: '#5' },
-            { id: 6, label: '#6' }
-          ];
-
-          targets.forEach(t => {
-            const isSel = (Math.round(state.droneCamCfg.targetCarId) === t.id);
-            const prof = (t.id >= 1 && state.driverProfiles) ? state.driverProfiles[t.id] : null;
-            const dispText = (prof && prof.badge && prof.badge.trim()) ? prof.badge.trim() : t.label;
-
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = isSel
-              ? 'py-1 rounded bg-cyan-500 text-slate-950 font-mono-tech font-bold text-[10px] shadow ring-1 ring-cyan-200 truncate'
-              : 'py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 font-mono-tech text-[10px] border border-slate-700 truncate';
-            btn.textContent = dispText;
-            btn.onclick = () => {
-              state.droneCamCfg.targetCarId = t.id;
-              if (typeof window.saveDroneCamCfg === 'function') window.saveDroneCamCfg();
-              window.refreshDroneTargetButtons();
-            };
-            grid.appendChild(btn);
-          });
-        };
-        window.refreshDroneTargetButtons();
-
-        // イベントバインド
-        const chkEn = document.getElementById('chk-dcam-enabled');
-        const lblEn = document.getElementById('lbl-dcam-enabled');
-        chkEn.onchange = () => {
-          state.droneCamCfg.enabled = chkEn.checked;
-          lblEn.textContent = chkEn.checked ? 'ON' : 'OFF';
-          lblEn.className = `font-mono-tech font-bold text-[11px] ${chkEn.checked ? 'text-cyan-300' : 'text-slate-500'}`;
-          if (chkEn.checked && state.mode !== 'sim' && typeof setMode === 'function') {
-            setMode('sim');
-          }
-          if (typeof window.saveDroneCamCfg === 'function') window.saveDroneCamCfg();
-        };
-
-        const bindRange = (id, valId, key, unit, fallback) => {
-          const inp = document.getElementById(id);
-          const valEl = document.getElementById(valId);
-          if (!inp) return;
-          inp.oninput = () => {
-            const v = parseInt(inp.value, 10);
-            state.droneCamCfg[key] = Number.isFinite(v) ? v : fallback;
-            if (valEl) valEl.textContent = `${state.droneCamCfg[key]}${unit}`;
-            if (typeof window.saveDroneCamCfg === 'function') window.saveDroneCamCfg();
-          };
-        };
-        bindRange('inp-dcam-height', 'val-dcam-height', 'height', '', 44);
-        bindRange('inp-dcam-dist', 'val-dcam-dist', 'distance', '', 68);
-        bindRange('inp-dcam-sway', 'val-dcam-sway', 'swayPct', '%', 65);
-      }
-
-      // スロット保存・ファイル保存との連携
-      if (typeof createSavePayload === 'function' && typeof applySaveData === 'function') {
-        const _origCreate = createSavePayload;
-        createSavePayload = function() {
-          const p = _origCreate();
-          p.droneCamCfg = JSON.parse(JSON.stringify(state.droneCamCfg));
-          return p;
-        };
-        const _origApply = applySaveData;
-        applySaveData = function(data, silent = false) {
-          _origApply(data, silent);
-          if (data && data.droneCamCfg) {
-            Object.assign(state.droneCamCfg, data.droneCamCfg);
-            if (typeof window.saveDroneCamCfg === 'function') window.saveDroneCamCfg();
-          }
-          const c = state.droneCamCfg;
-          const setEl = (id, prop, val) => { const el = document.getElementById(id); if (el) el[prop] = val; };
-          setEl('chk-dcam-enabled', 'checked', c.enabled);
-          setEl('lbl-dcam-enabled', 'textContent', c.enabled ? 'ON' : 'OFF');
-          setEl('inp-dcam-height', 'value', String(c.height));
-          setEl('val-dcam-height', 'textContent', String(Math.round(c.height)));
-          setEl('inp-dcam-dist', 'value', String(c.distance));
-          setEl('val-dcam-dist', 'textContent', String(Math.round(c.distance)));
-          setEl('inp-dcam-sway', 'value', String(c.swayPct));
-          setEl('val-dcam-sway', 'textContent', `${Math.round(c.swayPct)}%`);
-          if (typeof window.refreshDroneTargetButtons === 'function') window.refreshDroneTargetButtons();
-        };
-      }
-
-      mountDroneCamSectionInCameraTab();
-      setTimeout(mountDroneCamSectionInCameraTab, 400);
-      setInterval(mountDroneCamSectionInCameraTab, 500);
-    })();
-    // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.40）】 ここまで
-    // =========================================================================
+    
     // =========================================================================
     // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.42）】（1/4）
     // =========================================================================
@@ -19657,7 +19046,7 @@
       const DRONE_CFG_KEY = 'rc_circuit_dronecam_cfg_v1';
 
       const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v15.42';
+      if (badge) badge.textContent = 'v15.43';
 
       const DEFAULT_DRONE_CFG = {
         enabled: false,       // ドローンカメラ起動 ON/OFF
@@ -19699,7 +19088,7 @@
       window.draw3DRaceCar = function(dCtx, car, cam, vw, vh) {
         if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.y)) return;
         const pCenter = window.projectDronePoint3D(car.x, car.y, 0, cam, vw, vh);
-        if (!pCenter || pCenter.z > 580) return;
+        if (!pCenter || pCenter.z > 2400) return;
 
         const ang = safeNum(car.angle, 0) + safeNum(car.visualDriftAngle, 0);
         const fx = Math.cos(ang), fy = Math.sin(ang);
@@ -19779,9 +19168,9 @@
       };
     })();
         // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.42）】（2/4）
+    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.43）】（2/4）
     // =========================================================================
-    (function initDroneCamPart2V1542() {
+    (function initDroneCamPart2V1543() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
       let smoothCamX = 0;
@@ -19789,7 +19178,6 @@
       let smoothCamAng = 0;
       let swayAngle = 0;
 
-      // 現在の追従対象マシンを取得（targetCarId === 0 のときは現在の1位を追尾）
       window.getDroneTargetCar = function() {
         if (!Array.isArray(state.cars) || state.cars.length === 0) return null;
         const tid = Math.round(safeNum(state.droneCamCfg?.targetCarId, 1));
@@ -19811,7 +19199,78 @@
         return state.cars.find(c => c && c.id === tid) || state.cars[0];
       };
 
-      // 3D空間（空・地面・コース路面・紅白縁石・スタートライン・全マシン）を1フレーム描画
+      function drawPanoramaSkyline(dCtx, vw, vh, horizonY, aimAngle) {
+        if (horizonY <= -40 || horizonY >= vh + 40) return;
+        const TWO_PI = Math.PI * 2;
+        const normAng = ((aimAngle % TWO_PI) + TWO_PI) % TWO_PI;
+        const pxPerRad = vw * 0.65;
+        const cycleW = TWO_PI * pxPerRad;
+        const shiftX = normAng * pxPerRad;
+
+        dCtx.save();
+        dCtx.fillStyle = '#070e1c';
+        dCtx.beginPath();
+        dCtx.moveTo(0, horizonY + 2);
+        const step = 28;
+        for (let sx = -step; sx <= vw + step; sx += step) {
+          const worldPhase = ((sx + shiftX) / cycleW) * TWO_PI;
+          const h1 = Math.sin(worldPhase * 2.0) * 14 + Math.cos(worldPhase * 5.0 + 1.1) * 7 + Math.sin(worldPhase * 11.0) * 3;
+          dCtx.lineTo(sx, horizonY - Math.max(4, 18 + h1));
+        }
+        dCtx.lineTo(vw, horizonY + 2);
+        dCtx.closePath();
+        dCtx.fill();
+
+        for (let k = 0; k < 12; k++) {
+          const towerWorldX = (k / 12) * cycleW;
+          let screenX = (towerWorldX - shiftX) % cycleW;
+          if (screenX < 0) screenX += cycleW;
+          if (screenX <= vw + 20) {
+            const poleTopY = horizonY - 14 - (k % 3) * 4;
+            dCtx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+            dCtx.lineWidth = 1.2;
+            dCtx.beginPath();
+            dCtx.moveTo(screenX, horizonY);
+            dCtx.lineTo(screenX, poleTopY);
+            dCtx.stroke();
+            dCtx.fillStyle = 'rgba(186, 230, 253, 0.55)';
+            dCtx.fillRect(screenX - 3, poleTopY - 1.5, 6, 2.2);
+          }
+        }
+        dCtx.restore();
+      }
+
+      function drawGround3DGrid(dCtx, cam, vw, vh) {
+        const proj = window.projectDronePoint3D;
+        const gridStep = 95;
+        const range = 1140;
+        const baseX = Math.floor(cam.x / gridStep) * gridStep;
+        const baseY = Math.floor(cam.y / gridStep) * gridStep;
+
+        dCtx.save();
+        dCtx.lineWidth = 1;
+        dCtx.strokeStyle = 'rgba(30, 58, 95, 0.28)';
+
+        for (let gx = baseX - range; gx <= baseX + range; gx += gridStep) {
+          const pts = [proj(gx, baseY - range, 0, cam, vw, vh), proj(gx, cam.y + 80, 0, cam, vw, vh), proj(gx, baseY + range, 0, cam, vw, vh)].filter(Boolean);
+          if (pts.length >= 2) {
+            dCtx.beginPath();
+            dCtx.moveTo(pts[0].sx, pts[0].sy);
+            for (let i = 1; i < pts.length; i++) dCtx.lineTo(pts[i].sx, pts[i].sy);
+            dCtx.stroke();
+          }
+        }
+        for (let gy = baseY - range; gy <= baseY + range; gy += gridStep) {
+          const pts = [proj(baseX - range, gy, 0, cam, vw, vh), proj(cam.x + 80, gy, 0, cam, vw, vh), proj(baseX + range, gy, 0, cam, vw, vh)].filter(Boolean);
+          if (pts.length >= 2) {
+            dCtx.beginPath();
+            dCtx.moveTo(pts[0].sx, pts[0].sy);
+            for (let i = 1; i < pts.length; i++) dCtx.lineTo(pts[i].sx, pts[i].sy);
+            dCtx.stroke();
+          }
+        }
+        dCtx.restore();
+      }
       window.renderDroneView3D = function(dCanvas, dt) {
         if (!dCanvas) return;
         const dCtx = dCanvas.getContext('2d');
@@ -19839,12 +19298,10 @@
         const camHeight = Math.max(15, safeNum(cfg.height, 44));
         const swayFactor = Math.max(0, safeNum(cfg.swayPct, 65)) / 100;
 
-        // 1. マシンの向きとテール座標を取得
         const carAng = safeNum(targetCar.angle, 0);
         const tailX = targetCar.x - Math.cos(carAng) * 10;
         const tailY = targetCar.y - Math.sin(carAng) * 10;
 
-        // 2. カメラ方位を進行方向（テール後方からの視線）へロック＋横G振り込み
         let angDiff = carAng - smoothCamAng;
         while (angDiff > Math.PI) angDiff -= Math.PI * 2;
         while (angDiff < -Math.PI) angDiff += Math.PI * 2;
@@ -19853,7 +19310,6 @@
         smoothCamAng += angDiff * Math.min(1, dt * lockResponse);
         swayAngle += (angDiff * swayFactor * 0.55 - swayAngle) * Math.min(1, dt * 7.0);
 
-        // 3. ドローン実座標をマシンの後方 distBack に配置
         const dronePosAng = smoothCamAng - swayAngle * 0.4;
         const desiredCamX = tailX - Math.cos(dronePosAng) * distBack;
         const desiredCamY = tailY - Math.sin(dronePosAng) * distBack;
@@ -19866,7 +19322,6 @@
           smoothCamY += (desiredCamY - smoothCamY) * Math.min(1, dt * 22.0);
         }
 
-        // 4. カメラ視線を「マシンの進行方向 1台分（24px）先」へロックオン
         const ONE_CAR_AHEAD = 24;
         const lookTargetX = targetCar.x + Math.cos(carAng) * ONE_CAR_AHEAD;
         const lookTargetY = targetCar.y + Math.sin(carAng) * ONE_CAR_AHEAD;
@@ -19884,7 +19339,6 @@
           pitch: aimPitch
         };
 
-        // 5. 数学的に正確な真の地平線（無限遠のY座標）を算出して空と地面を描画
         const fov = vw * 0.78;
         const trueHorizonY = Math.round(vh * 0.36 - Math.tan(cam.pitch) * fov);
         const clampedHorizon = Math.max(-vh, Math.min(vh * 1.5, trueHorizonY));
@@ -19903,11 +19357,13 @@
         dCtx.fillStyle = groundGrad;
         dCtx.fillRect(0, Math.max(0, clampedHorizon), vw, vh);
 
-        // 6. コース路面・紅白縁石を奥から手前へペインター法（Zソート＋遠方フォグ）で描画
+        drawPanoramaSkyline(dCtx, vw, vh, clampedHorizon, aimAngle);
+        drawGround3DGrid(dCtx, cam, vw, vh);
+
         const halfW = safeNum(state.trackWidth, 96) * 0.5;
         const kerbW = 5.5;
-        const MAX_VIEW_DEPTH = 680;
-        const FOG_START_DEPTH = 340;
+        const MAX_VIEW_DEPTH = 2400;
+        const FOG_START_DEPTH = 520;
         const quads = [];
 
         for (let i = 0; i < n; i++) {
@@ -19953,12 +19409,11 @@
           drawPoly([r1L, r1R, r2R, r2L], roadCol);
 
           if (depth > FOG_START_DEPTH) {
-            const fogAlpha = Math.min(0.96, (depth - FOG_START_DEPTH) / (MAX_VIEW_DEPTH - FOG_START_DEPTH));
+            const fogAlpha = Math.min(0.68, ((depth - FOG_START_DEPTH) / (MAX_VIEW_DEPTH - FOG_START_DEPTH)) * 0.68);
             drawPoly([k1L, k1R, k2R, k2L], `rgba(12, 21, 38, ${fogAlpha.toFixed(3)})`);
           }
         });
 
-        // 7. 全マシンを奥（Zが大きい順）から手前へ3D描画
         if (Array.isArray(state.cars) && typeof window.draw3DRaceCar === 'function') {
           const sortedCars = [...state.cars].filter(Boolean).map(c => {
             const dz = (c.x - cam.x) * cam.cos + (c.y - cam.y) * cam.sin;
