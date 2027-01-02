@@ -18960,6 +18960,83 @@
     // =========================================================================
     // 【カメラ設定タブ ＆ 注目カメラ統合版（v15.37）】 ここまで
     // =========================================================================
+    // =========================================================================
+    // 【注目カメラ割り込み後の通常実況停止（ロック残留）解消パッチ（v15.39）】
+    // =========================================================================
+    (function fixHotCamSpeechResumeV1539() {
+      const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+
+      // 1. ヘッダーのバージョン表記を更新
+      const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v15.39';
+
+      // 2. 注目カメラの発声関数を、v14.65 のロック解除＆音声キュー復旧対応版へクリーン差し替え
+      window.speakHotCamCleanV1537 = function(carId, reasonType) {
+        if (!state || !state.voiceCommentaryEnabled || !('speechSynthesis' in window)) return;
+        const domChk = document.querySelector('input[data-vc-chk="enHotCam"]');
+        if (!(domChk ? domChk.checked : (state.voiceCfg?.enHotCam !== false))) return;
+
+        const synth = window.speechSynthesis;
+        try {
+          // 割り込み前に、再生中だった通常実況の onend を手動実行して v14.65 の発話ロックを確実に解除
+          if (Array.isArray(window.__activeSpeechUtterances)) {
+            const prevList = window.__activeSpeechUtterances.slice();
+            window.__activeSpeechUtterances = [];
+            prevList.forEach(u => {
+              if (!u) return;
+              const fn = u.onend;
+              u.onend = null;
+              u.onerror = null;
+              if (typeof fn === 'function') {
+                try { fn.call(u); } catch (err) {}
+              }
+            });
+          }
+          SpeechSynthesis.prototype.cancel.call(synth);
+          if (synth.paused) synth.resume();
+        } catch (e) {}
+
+        const prof = state.driverProfiles && state.driverProfiles[carId];
+        const nameA = (prof && prof.kana && prof.kana.trim()) ? prof.kana.trim() : `${carId}ごうしゃ`;
+        let rawTpl = String(state.voiceCfg?.tplHotCam || '注目カメラ起動！ペース急上昇中の{A}、激しいバトルに突入だ！ / ロックオン！猛追する{A}のオンボード映像をお届けします！');
+        if (reasonType === 'incident') rawTpl = `緊急カメラ！${nameA}にアクシデント発生！状況を追います！`;
+
+        const chosen = (typeof window.pickNonConsecutivePhrase === 'function')
+          ? window.pickNonConsecutivePhrase('hotcam_v1537', rawTpl.replace(/\{A\}/g, nameA)).replace(/[\/／|｜]/g, '').trim()
+          : rawTpl.replace(/\{A\}/g, nameA).split(/[\/／|｜]/)[0].trim();
+        if (!chosen) return;
+
+        setTimeout(() => {
+          if (!state.voiceCommentaryEnabled) return;
+          try { if (synth.paused) synth.resume(); } catch (e) {}
+
+          const u = new SpeechSynthesisUtterance(chosen);
+          u.lang = 'ja-JP';
+          const cfg = state.voiceCfg || {};
+          const found = (synth.getVoices() || []).find(v => v.name === cfg.voiceName);
+          if (found) u.voice = found;
+          u.pitch = Math.max(0.5, Math.min(2.0, safeNum(cfg.pitch, 1.15)));
+          u.rate = Math.max(0.7, Math.min(1.8, safeNum(cfg.rate, 1.25)));
+          u.volume = Math.max(0, Math.min(1, typeof cfg.volume === 'number' ? cfg.volume : 0.85));
+
+          // 注目カメラ実況の完了・エラー後も確実に通常実況へ復帰させる
+          u.onend = () => {
+            try { if (synth.paused) synth.resume(); } catch (e) {}
+          };
+          u.onerror = () => {
+            try {
+              SpeechSynthesis.prototype.cancel.call(synth);
+              if (synth.paused) synth.resume();
+            } catch (e) {}
+          };
+
+          SpeechSynthesis.prototype.speak.call(synth, u);
+        }, 70);
+      };
+    })();
+    // =========================================================================
+    // 【注目カメラ割り込み後の通常実況停止（ロック残留）解消パッチ（v15.39）】 ここまで
+    // =========================================================================
 
   </script>
 </body>
