@@ -2175,13 +2175,20 @@
       const rawDt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      if (state.mode === 'sim' && state.isRunning) {
-        const subSteps = state.simSpeed;
-        for (let s = 0; s < subSteps; s++) {
-          state.cars.forEach(car => car.update(rawDt, state.cars));
+            if (state.mode === 'sim' && state.isRunning) {
+        if (state.simSpeed < 1) {
+          const slowDt = rawDt * state.simSpeed;
+          state.cars.forEach(car => car.update(slowDt, state.cars));
           resolveCarSeparations();
+        } else {
+          const subSteps = Math.round(state.simSpeed);
+          for (let s = 0; s < subSteps; s++) {
+            state.cars.forEach(car => car.update(rawDt, state.cars));
+            resolveCarSeparations();
+          }
         }
       }
+
 
       ctx.clearRect(0, 0, canvasW, canvasH);
       drawGrid();
