@@ -18224,11 +18224,12 @@
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const CAM_CFG_KEY = 'rc_circuit_hotcam_cfg_v1';
 
-      const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v15.37';
+            const badge = document.getElementById('header-version-badge');
+      if (badge) badge.textContent = 'v15.38';
 
       const DEFAULT_CAM_CFG = {
         enabled: true,
+        condMode: 'OR',      // 'OR': どれか1つでも満たせば起動 / 'AND': ONの条件すべて一致で起動
         condSurge: true,
         condBattle: true,
         condIncident: true,
@@ -18236,6 +18237,7 @@
         cooldownLaps: 4,
         holdSec: 8
       };
+
 
       state.hotCamCfg = Object.assign({}, DEFAULT_CAM_CFG, state.hotCamCfg || {});
       try {
@@ -18443,43 +18445,74 @@
         let bestCand = null;
         let topScore = 0;
 
-        state.cars.forEach(car => {
+                state.cars.forEach(car => {
           if (!car) return;
           if (state.cars.length >= 2 && lastLockedId !== null && car.id === lastLockedId) return;
 
-          if (cfg.condIncident && (safeNum(car.crashNoControlTimer, 0) > 0.35 || Boolean(car.isOffTrack))) {
-            if (18.0 > topScore) {
-              topScore = 18.0;
-              bestCand = { car, gainSec: 0, gainPct: 0, reason: 'incident', label: 'ACCIDENT' };
-            }
+          // チェックされている条件が1つもなければ起動しない
+          if (!cfg.condSurge && !cfg.condBattle && !cfg.condIncident) return;
+
+          // 1. 各条件の成立判定を個別に計測
+          const metIncident = (safeNum(car.crashNoControlTimer, 0) > 0.35 || Boolean(car.isOffTrack));
+
+          let gainSec = 0, gainPct = 0, metSurge = false;
+          const st = lapStatsMap.get(car.id);
+          if (st && st.times.length >= 3) {
+            const tArr = st.times;
+            const baseAvg = (tArr[0] + tArr[Math.min(1, tArr.length - 2)]) * 0.5;
+            const latest = tArr[tArr.length - 1];
+            const prev = tArr[tArr.length - 2];
+            gainSec = baseAvg - latest;
+            gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
+            if ((gainPct >= 3.0 || gainSec >= 0.40) && latest <= prev * 1.003) metSurge = true;
           }
 
-          if (!car.isOffTrack && safeNum(car.crashNoControlTimer, 0) <= 0.15) {
-            const st = lapStatsMap.get(car.id);
-            let gainSec = 0, gainPct = 0, hasSurge = false;
-            if (st && st.times.length >= 3) {
-              const tArr = st.times;
-              const baseAvg = (tArr[0] + tArr[Math.min(1, tArr.length - 2)]) * 0.5;
-              const latest = tArr[tArr.length - 1];
-              const prev = tArr[tArr.length - 2];
-              gainSec = baseAvg - latest;
-              gainPct = (gainSec / Math.max(1, baseAvg)) * 100;
-              if ((gainPct >= 3.0 || gainSec >= 0.40) && latest <= prev * 1.003) hasSurge = true;
-            }
-            const btSec = safeNum(battleTimerMap.get(car.id), 0);
-            const hasBattle = (btSec >= 1.4);
+          const btSec = safeNum(battleTimerMap.get(car.id), 0);
+          const metBattle = (btSec >= 1.4);
 
-            if (cfg.condSurge && cfg.condBattle && hasSurge && hasBattle) {
-              const sc = gainPct + btSec * 2.5;
-              if (sc > topScore) { topScore = sc; bestCand = { car, gainSec, gainPct, reason: 'surge_battle', label: `-${gainSec.toFixed(2)}s` }; }
-            } else if (cfg.condSurge && hasSurge) {
-              if (gainPct > topScore) { topScore = gainPct; bestCand = { car, gainSec, gainPct, reason: 'surge', label: `-${gainSec.toFixed(2)}s` }; }
-            } else if (cfg.condBattle && hasBattle) {
-              const sc = btSec * 3.0;
-              if (sc > topScore) { topScore = sc; bestCand = { car, gainSec: 0, gainPct: 0, reason: 'battle', label: 'CLOSE BATTLE' }; }
-            }
+          // 2. OR / AND モードに応じた総合判定
+          const isAndMode = (cfg.condMode === 'AND');
+          let isMatched = false;
+
+          if (isAndMode) {
+            // AND：チェックがONになっている条件をすべて同時に満たしているか
+            const okSurge = !cfg.condSurge || metSurge;
+            const okBattle = !cfg.condBattle || metBattle;
+            const okIncident = !cfg.condIncident || metIncident;
+            isMatched = okSurge && okBattle && okIncident;
+          } else {
+            // OR：チェックがONになっている条件のうち、どれか1つでも満たしているか
+            isMatched = (cfg.condSurge && metSurge) || (cfg.condBattle && metBattle) || (cfg.condIncident && metIncident);
+          }
+
+          if (!isMatched) return;
+
+          // 3. スコアとラベルの決定
+          let score = 0;
+          let reason = 'surge';
+          let label = '';
+
+          if (cfg.condIncident && metIncident) {
+            score += 18.0;
+            reason = 'incident';
+            label = 'ACCIDENT';
+          }
+          if (cfg.condSurge && metSurge) {
+            score += gainPct;
+            if (reason !== 'incident') reason = (cfg.condBattle && metBattle) ? 'surge_battle' : 'surge';
+            label = `-${gainSec.toFixed(2)}s`;
+          }
+          if (cfg.condBattle && metBattle) {
+            score += btSec * 3.0;
+            if (!label) { reason = 'battle'; label = 'CLOSE BATTLE'; }
+          }
+
+          if (score > topScore) {
+            topScore = score;
+            bestCand = { car, gainSec, gainPct, reason, label };
           }
         });
+
 
         if (bestCand) {
           const stamp = performance.now();
@@ -18740,9 +18773,33 @@
             </div>
 
             <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 space-y-2 text-xs mt-2.5">
-              <div class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
-                <i class="fa-solid fa-filter mr-1"></i>起動条件の個別 ON / OFF
+                          <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 space-y-2 text-xs mt-2.5">
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
+                  <i class="fa-solid fa-filter mr-1"></i>起動条件
+                </span>
+                <div class="flex items-center bg-slate-900 p-0.5 rounded-lg border border-slate-700 text-[10px] font-mono-tech">
+                  <button id="btn-hcam-mode-or" type="button" class="px-2 py-0.5 rounded font-bold transition ${c.condMode !== 'AND' ? 'bg-cyan-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}">OR (いずれか)</button>
+                  <button id="btn-hcam-mode-and" type="button" class="px-2 py-0.5 rounded font-bold transition ${c.condMode === 'AND' ? 'bg-amber-400 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}">AND (すべて)</button>
+                </div>
               </div>
+              <div id="lbl-hcam-mode-desc" class="text-[9px] text-slate-400">
+                ${c.condMode === 'AND' ? '※ ONにした条件をすべて同時に満たした時に起動します' : '※ ONにした条件のどれか1つでも満たしたら起動します'}
+              </div>
+              <label class="flex items-center justify-between p-1.5 rounded bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700">
+                <span class="text-slate-200 text-[11px]">📈 ラップタイム急上昇</span>
+                <input id="chk-hcam-surge" type="checkbox" ${c.condSurge ? 'checked' : ''} class="w-3.5 h-3.5 accent-cyan-400" />
+              </label>
+              <label class="flex items-center justify-between p-1.5 rounded bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700">
+                <span class="text-slate-200 text-[11px]">⚔️ 接戦バトル発生</span>
+                <input id="chk-hcam-battle" type="checkbox" ${c.condBattle ? 'checked' : ''} class="w-3.5 h-3.5 accent-cyan-400" />
+              </label>
+              <label class="flex items-center justify-between p-1.5 rounded bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700">
+                <span class="text-slate-200 text-[11px]">💥 スピン・コースアウト</span>
+                <input id="chk-hcam-incident" type="checkbox" ${c.condIncident ? 'checked' : ''} class="w-3.5 h-3.5 accent-rose-400" />
+              </label>
+            </div>
+
               <label class="flex items-center justify-between p-1.5 rounded bg-slate-900/80 border border-slate-800 cursor-pointer hover:border-slate-700">
                 <span class="text-slate-200 text-[11px]">📈 ラップタイム急上昇</span>
                 <input id="chk-hcam-surge" type="checkbox" ${c.condSurge ? 'checked' : ''} class="w-3.5 h-3.5 accent-cyan-400" />
@@ -18848,6 +18905,20 @@
         bindChk('chk-hcam-surge', 'condSurge');
         bindChk('chk-hcam-battle', 'condBattle');
         bindChk('chk-hcam-incident', 'condIncident');
+        window.syncHotCamCondModeUI = function() {
+          const isAnd = (state.hotCamCfg.condMode === 'AND');
+          const bOr = document.getElementById('btn-hcam-mode-or');
+          const bAnd = document.getElementById('btn-hcam-mode-and');
+          const desc = document.getElementById('lbl-hcam-mode-desc');
+          if (bOr) bOr.className = `px-2 py-0.5 rounded font-bold transition ${!isAnd ? 'bg-cyan-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`;
+          if (bAnd) bAnd.className = `px-2 py-0.5 rounded font-bold transition ${isAnd ? 'bg-amber-400 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}`;
+          if (desc) desc.textContent = isAnd ? '※ ONにした条件をすべて同時に満たした時に起動します' : '※ ONにした条件のどれか1つでも満たしたら起動します';
+        };
+
+        const bOr = document.getElementById('btn-hcam-mode-or');
+        const bAnd = document.getElementById('btn-hcam-mode-and');
+        if (bOr) bOr.onclick = () => { state.hotCamCfg.condMode = 'OR'; window.syncHotCamCondModeUI(); if (typeof window.saveHotCamCfg === 'function') window.saveHotCamCfg(); };
+        if (bAnd) bAnd.onclick = () => { state.hotCamCfg.condMode = 'AND'; window.syncHotCamCondModeUI(); if (typeof window.saveHotCamCfg === 'function') window.saveHotCamCfg(); };
 
         const bindRange = (id, valId, key, unit, fallback) => {
           const inp = document.getElementById(id);
@@ -18886,6 +18957,7 @@
           setEl('chk-hcam-surge', 'checked', c.condSurge);
           setEl('chk-hcam-battle', 'checked', c.condBattle);
           setEl('chk-hcam-incident', 'checked', c.condIncident);
+             if (typeof window.syncHotCamCondModeUI === 'function') window.syncHotCamCondModeUI();
           setEl('inp-hcam-cdsec', 'value', String(c.cooldownSec));
           setEl('val-hcam-cdsec', 'textContent', `${c.cooldownSec}秒`);
           setEl('inp-hcam-cdlaps', 'value', String(c.cooldownLaps));
