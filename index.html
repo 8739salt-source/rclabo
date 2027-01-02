@@ -19039,14 +19039,14 @@
     // =========================================================================
     
     // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.43）】（1/4）
+    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.45）】（1/4）
     // =========================================================================
     (function initDroneCamPart1V1542() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
       const DRONE_CFG_KEY = 'rc_circuit_dronecam_cfg_v1';
 
       const badge = document.getElementById('header-version-badge');
-      if (badge) badge.textContent = 'v15.43';
+      if (badge) badge.textContent = 'v15.45';
 
       const DEFAULT_DRONE_CFG = {
         enabled: false,       // ドローンカメラ起動 ON/OFF
@@ -19067,7 +19067,7 @@
         if (typeof saveLabData === 'function') { try { saveLabData(); } catch (e) {} }
       };
 
-      // 3D透視投影ヘルパー（カメラの向き・ピッチ角に応じて立体投影）
+            // 3D透視投影ヘルパー（機体ロール傾き・ピッチ角・焦点距離を反映した立体投影）
       window.projectDronePoint3D = function(wx, wy, wz, cam, vw, vh) {
         const dx = wx - cam.x;
         const dy = wy - cam.y;
@@ -19079,10 +19079,19 @@
         const fov = vw * 0.78;
         const scale = fov / z;
         const pitchShift = Math.tan(cam.pitch) * z;
-        const sx = vw * 0.5 + x * scale;
-        const sy = vh * 0.36 + (y - pitchShift) * scale;
+
+        // 投影後のローカル画面座標
+        const rawX = x * scale;
+        const rawY = (y - pitchShift) * scale;
+
+        // ドローン機体のロール角（横傾き）を適用
+        const rCos = cam.rollCos !== undefined ? cam.rollCos : 1;
+        const rSin = cam.rollSin !== undefined ? cam.rollSin : 0;
+        const sx = vw * 0.5 + (rawX * rCos - rawY * rSin);
+        const sy = vh * 0.36 + (rawX * rSin + rawY * rCos);
         return { sx, sy, z, scale };
       };
+
 
       // 3D立体マシン描画ヘルパー
       window.draw3DRaceCar = function(dCtx, car, cam, vw, vh) {
@@ -19167,10 +19176,10 @@
         }
       };
     })();
-       // =========================================================================
-    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.44）】（2/4）
     // =========================================================================
-    (function initDroneCamPart2V1544() {
+    // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.45）】（2/4）
+    // =========================================================================
+    (function initDroneCamPart2V1545() {
       const safeNum = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
 
       let smoothCamX = 0;
@@ -19181,6 +19190,12 @@
       let smoothLookY = 0;
       let lastTrackedCarId = null;
       let switchGlideTimer = 0;
+
+      // リアル空撮物理用の状態変数（前後慣性ラグ・機体ロール・速度感応高度）
+      let prevCarSpeed = 0;
+      let accelLagDist = 0;
+      let smoothRoll = 0;
+      let smoothSpeedRatio = 0;
 
       window.getDroneTargetCar = function() {
         if (!Array.isArray(state.cars) || state.cars.length === 0) return null;
@@ -19203,8 +19218,8 @@
         return state.cars.find(c => c && c.id === tid) || state.cars[0];
       };
 
-      function drawPanoramaSkyline(dCtx, vw, vh, horizonY, aimAngle) {
-        if (horizonY <= -40 || horizonY >= vh + 40) return;
+      function drawPanoramaSkyline(dCtx, vw, vh, horizonY, aimAngle, rollAngle) {
+        if (horizonY <= -80 || horizonY >= vh + 80) return;
         const TWO_PI = Math.PI * 2;
         const normAng = ((aimAngle % TWO_PI) + TWO_PI) % TWO_PI;
         const pxPerRad = vw * 0.65;
@@ -19212,16 +19227,20 @@
         const shiftX = normAng * pxPerRad;
 
         dCtx.save();
+        dCtx.translate(vw * 0.5, vh * 0.36);
+        dCtx.rotate(rollAngle);
+        dCtx.translate(-vw * 0.5, -vh * 0.36);
+
         dCtx.fillStyle = '#070e1c';
         dCtx.beginPath();
-        dCtx.moveTo(0, horizonY + 2);
+        dCtx.moveTo(-vw * 0.3, horizonY + 2);
         const step = 28;
-        for (let sx = -step; sx <= vw + step; sx += step) {
+        for (let sx = -vw * 0.3; sx <= vw * 1.3; sx += step) {
           const worldPhase = ((sx + shiftX) / cycleW) * TWO_PI;
           const h1 = Math.sin(worldPhase * 2.0) * 14 + Math.cos(worldPhase * 5.0 + 1.1) * 7 + Math.sin(worldPhase * 11.0) * 3;
           dCtx.lineTo(sx, horizonY - Math.max(4, 18 + h1));
         }
-        dCtx.lineTo(vw, horizonY + 2);
+        dCtx.lineTo(vw * 1.3, horizonY + 2);
         dCtx.closePath();
         dCtx.fill();
 
@@ -19229,7 +19248,7 @@
           const towerWorldX = (k / 12) * cycleW;
           let screenX = (towerWorldX - shiftX) % cycleW;
           if (screenX < 0) screenX += cycleW;
-          if (screenX <= vw + 20) {
+          if (screenX <= vw * 1.2) {
             const poleTopY = horizonY - 14 - (k % 3) * 4;
             dCtx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
             dCtx.lineWidth = 1.2;
@@ -19298,16 +19317,38 @@
         }
 
         const cfg = state.droneCamCfg;
-        const distBack = Math.max(30, safeNum(cfg.distance, 68));
-        const camHeight = Math.max(15, safeNum(cfg.height, 44));
+        const baseDistBack = Math.max(30, safeNum(cfg.distance, 68));
+        const baseCamHeight = Math.max(15, safeNum(cfg.height, 44));
         const swayFactor = Math.max(0, safeNum(cfg.swayPct, 65)) / 100;
+        const maxSpd = Math.max(50, safeNum(state.carSpec?.maxSpeed, 340));
 
+        // 車両切替時のスムーズ飛行遷移
         if (lastTrackedCarId !== targetCar.id) {
           if (lastTrackedCarId !== null) switchGlideTimer = 0.75;
           lastTrackedCarId = targetCar.id;
+          prevCarSpeed = safeNum(targetCar.speed, 0);
         }
         if (switchGlideTimer > 0) switchGlideTimer = Math.max(0, switchGlideTimer - dt);
         const isGliding = switchGlideTimer > 0;
+
+        // ① 加減速の前後慣性ラグ（急加速で引き離され、急ブレーキでグッと近づく）
+        const curSpd = Math.hypot(safeNum(targetCar.vx, 0), safeNum(targetCar.vy, 0)) || safeNum(targetCar.speed, 0);
+        const longAccel = (curSpd - prevCarSpeed) / Math.max(0.005, dt);
+        prevCarSpeed = curSpd;
+
+        const targetLag = Math.max(-16, Math.min(18, (longAccel / maxSpd) * 14));
+        accelLagDist += (targetLag - accelLagDist) * Math.min(1, dt * 6.5);
+        const dynamicDistBack = Math.max(24, baseDistBack + accelLagDist);
+
+        // ③ 高速時の低空ダイブ効果（スピードが上がるほど地面スレスレに下がり迫力アップ）
+        const spdRatio = Math.min(1.25, curSpd / maxSpd);
+        smoothSpeedRatio += (spdRatio - smoothSpeedRatio) * Math.min(1, dt * 4.5);
+        const diveScale = 1.0 - smoothSpeedRatio * 0.24; // 最高速時に約24%低空化
+
+        // ④ ローター風圧による微細なホバリング浮遊ゆらぎ
+        const nowSec = performance.now() * 0.001;
+        const hoverBobZ = Math.sin(nowSec * 3.1) * 1.1 + Math.cos(nowSec * 5.3) * 0.5;
+        const hoverSwayLat = Math.sin(nowSec * 2.4) * 1.4;
 
         const carAng = safeNum(targetCar.angle, 0);
         const tailX = targetCar.x - Math.cos(carAng) * 10;
@@ -19321,9 +19362,16 @@
         smoothCamAng += angDiff * Math.min(1, dt * lockResponse);
         swayAngle += (angDiff * swayFactor * 0.55 - swayAngle) * Math.min(1, dt * 7.0);
 
+        // ② 旋回時の機体バンク角（地平線がコーナリングに合わせて最大約11度傾くFPV空撮感）
+        const desiredRoll = Math.max(-0.20, Math.min(0.20, -angDiff * (0.14 + swayFactor * 0.16) * (0.5 + 0.5 * smoothSpeedRatio)));
+        smoothRoll += (desiredRoll - smoothRoll) * Math.min(1, dt * 7.5);
+
         const dronePosAng = smoothCamAng - swayAngle * 0.4;
-        const desiredCamX = tailX - Math.cos(dronePosAng) * distBack;
-        const desiredCamY = tailY - Math.sin(dronePosAng) * distBack;
+        const latNormX = -Math.sin(dronePosAng);
+        const latNormY = Math.cos(dronePosAng);
+
+        const desiredCamX = tailX - Math.cos(dronePosAng) * dynamicDistBack + latNormX * hoverSwayLat;
+        const desiredCamY = tailY - Math.sin(dronePosAng) * dynamicDistBack + latNormY * hoverSwayLat;
 
         if (smoothCamX === 0 && smoothCamY === 0) {
           smoothCamX = desiredCamX;
@@ -19350,7 +19398,7 @@
         const aimAngle = Math.atan2(smoothLookY - smoothCamY, smoothLookX - smoothCamX);
         const horizDistToLook = Math.max(20, Math.hypot(smoothLookX - smoothCamX, smoothLookY - smoothCamY));
         const glideLift = isGliding ? Math.sin((switchGlideTimer / 0.75) * Math.PI) * 14 : 0;
-        const activeZ = camHeight + glideLift;
+        const activeZ = Math.max(12, baseCamHeight * diveScale + hoverBobZ + glideLift);
         const aimPitch = Math.atan2(activeZ * 0.85, horizDistToLook);
 
         const cam = {
@@ -19359,28 +19407,38 @@
           z: activeZ,
           cos: Math.cos(aimAngle),
           sin: Math.sin(aimAngle),
-          pitch: aimPitch
+          pitch: aimPitch,
+          rollCos: Math.cos(smoothRoll),
+          rollSin: Math.sin(smoothRoll)
         };
 
+        // 機体ロール角に合わせて空と地面の背景も傾けて描画
         const fov = vw * 0.78;
         const trueHorizonY = Math.round(vh * 0.36 - Math.tan(cam.pitch) * fov);
         const clampedHorizon = Math.max(-vh, Math.min(vh * 1.5, trueHorizonY));
 
-        const skyGrad = dCtx.createLinearGradient(0, Math.min(0, clampedHorizon), 0, Math.max(20, clampedHorizon));
+        dCtx.save();
+        dCtx.translate(vw * 0.5, vh * 0.36);
+        dCtx.rotate(smoothRoll);
+        dCtx.translate(-vw * 0.5, -vh * 0.36);
+
+        const padW = vw * 0.4;
+        const skyGrad = dCtx.createLinearGradient(0, Math.min(-vh * 0.3, clampedHorizon), 0, Math.max(20, clampedHorizon));
         skyGrad.addColorStop(0, '#020617');
         skyGrad.addColorStop(0.65, '#091224');
         skyGrad.addColorStop(1, '#16243d');
         dCtx.fillStyle = skyGrad;
-        dCtx.fillRect(0, 0, vw, Math.max(0, clampedHorizon));
+        dCtx.fillRect(-padW, -vh * 0.4, vw + padW * 2, Math.max(0, clampedHorizon + vh * 0.4));
 
-        const groundGrad = dCtx.createLinearGradient(0, Math.max(0, clampedHorizon), 0, vh);
+        const groundGrad = dCtx.createLinearGradient(0, Math.max(0, clampedHorizon), 0, vh * 1.4);
         groundGrad.addColorStop(0, '#0c1526');
         groundGrad.addColorStop(0.35, '#070d19');
         groundGrad.addColorStop(1, '#04070e');
         dCtx.fillStyle = groundGrad;
-        dCtx.fillRect(0, Math.max(0, clampedHorizon), vw, vh);
+        dCtx.fillRect(-padW, Math.max(-vh * 0.4, clampedHorizon), vw + padW * 2, vh * 1.8);
+        dCtx.restore();
 
-        drawPanoramaSkyline(dCtx, vw, vh, clampedHorizon, aimAngle);
+        drawPanoramaSkyline(dCtx, vw, vh, clampedHorizon, aimAngle, smoothRoll);
         drawGround3DGrid(dCtx, cam, vw, vh);
 
         const halfW = safeNum(state.trackWidth, 96) * 0.5;
@@ -19449,6 +19507,7 @@
         }
       };
     })();
+
     // =========================================================================
     // 【独立3Dドローンカメラ（DRONE CAM 3D）統合システム（v15.44）】（3/4）
     // =========================================================================
