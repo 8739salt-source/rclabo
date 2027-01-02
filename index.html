@@ -16180,7 +16180,6 @@
         if (badge) badge.textContent = 'v15.04';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 描画直前（initCleanSlideGlowEffect が動く ctx.restore のコンマ0秒前）に確実に 0 へ上書き
       const _prevRestore = ctx.restore.bind(ctx);
@@ -16208,7 +16207,6 @@
         if (badge) badge.textContent = 'v15.06';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. 古い「2灯ブレーキランプ（本体側 x=-14.5 ＆ v14.90側 x=-14.8）」と「2灯丸ハロー」をすべてスキップ
       const _rawArc = CanvasRenderingContext2D.prototype.arc;
@@ -16376,7 +16374,7 @@
         if (badge) badge.textContent = 'v15.07';
       };
       setVer();
-      setTimeout(setVer, 250);
+      
 
       // 不感帯（遊び幅）：この範囲内の横間隔なら一切の横補正・反発を行わずピタッと並走させる
       const DEADZONE_MIN_LAT = 18.5;
@@ -16570,7 +16568,7 @@
         if (badge) badge.textContent = 'v15.08';
       };
       setVer();
-      setTimeout(setVer, 250);
+      
 
       state.slipDistCars = safeNum(state.slipDistCars, 3.5);
       state.slipHalfWidth = safeNum(state.slipHalfWidth, 38);
@@ -16826,7 +16824,6 @@
         if (badge) badge.textContent = 'v15.09';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. 本体 RCCar.prototype.update をラップ：
       //    ① 車速感応ステアリング特性（中速はクイック、高速になるほど直進安定性が増し重厚に曲がる）
@@ -16991,7 +16988,6 @@
         if (badge) badge.textContent = 'v15.11';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       function isFullscreenNow() {
         return Boolean(
@@ -17093,7 +17089,6 @@
         if (badge) badge.textContent = 'v15.12';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // ウィンドウ時(normal)と全画面時(fullscreen)それぞれの累積移動量(dx, dy)を保持
       state.viewCourseOffsets = state.viewCourseOffsets || {
@@ -17332,7 +17327,6 @@
         if (badge) badge.textContent = 'v15.13';
       };
       setVer();
-      setTimeout(setVer, 250);
 
             // 2. スクロールバーの見た目を完全に非表示にし、ヘッダー高さもスリム(44px)に統一
       const styleId = 'header-thick-thumb-style-v1513';
@@ -17414,7 +17408,6 @@
         if (badge) badge.textContent = 'v15.14';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. 本体 RCCar.prototype.update をラップ：
       //    ① 他車ランダム性能・性格スキル・立ち上がりボーナスを含めた「真の物理最高速」を算出して v15.02 の過剰ロックを解除
@@ -17533,7 +17526,6 @@
         if (badge) badge.textContent = 'v15.15';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // デフォルトは 0（OFF）。1〜20周に設定するとその周回ごとに自動再抽選を実行
       state.autoRerollLaps = Math.max(0, Math.min(20, Math.round(safeNum(state.autoRerollLaps, 0))));
@@ -17890,7 +17882,6 @@
         if (badge) badge.textContent = 'v15.20';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. 起動直後（0ms〜450msの間）に v15.12 が保存済み座標へさらに二重加算しようとした分を即座に打ち消し＆初期化
       const isFs = Boolean(
@@ -17947,7 +17938,6 @@
         if (badge) badge.textContent = 'v15.22';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. マシン頭上の注目マーカー描画を「3番：クロスチェッカーフラッグ・エンブレム」へ差し替え
       //    （v15.16パート2の古い黄色三角フラッグ描画を上書き）
@@ -18070,7 +18060,6 @@
         if (badge) badge.textContent = 'v15.24';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. リセット（スタート整列）直後に各車の前後間隔を従来の3倍へ再配置
       function apply3xGridPositions() {
@@ -18161,7 +18150,6 @@
         if (badge) badge.textContent = 'v15.28';
       };
       setVer();
-      setTimeout(setVer, 250);
 
       // 2. 全画面用オフセット専用の独立バックアップから復元（v15.20の初期化に消されないように保護）
       function loadFsBackup() {
